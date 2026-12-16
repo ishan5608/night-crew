@@ -86,7 +86,7 @@ cp -r ../night-crew-kit/. .
 git add -A && git commit -m "Planning kit: spec, build plan, Tirion prompts" && git push -u origin main
 ```
 
-- [ ] Import `night-crew` into SonarQube Cloud. Note its project key in Project facts.
+- [x] Import `night-crew` into SonarQube Cloud. Note its project key in Project facts. (Done: `ishan5608_night-crew`, auto-imported 00:10 IST Dec 17.)
 - [x] (Done Dec 17, 00:02 IST: `ishan5608_boltons-nightcrew`, 22 issues on Sonar way core; switch it to Sonar way comprehensive, see PROGRESS notes) Import the target copy `boltons-nightcrew` too (moved here from P0.3; automatic analysis is fine for now). Note
       its project key as `{{SONAR_PROJECT_TARGET}}` (SonarQube's default is `<org>_<repo>`, so probably
       `ishan5608_boltons-nightcrew`; check it) and the open-issue count. Step 01's prompt already needs this key.

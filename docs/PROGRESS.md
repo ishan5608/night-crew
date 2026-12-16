@@ -23,7 +23,7 @@ Never put a token or key in this table.
 | `{{SONAR_REGION}}` | eu | eu or us |
 | `{{SONAR_HOST}}` | https://sonarcloud.io | change if your organization is in the US region |
 | `{{SONAR_ORG}}` | ishan5608| organization key |
-| `{{SONAR_PROJECT_NIGHTCREW}}` | ishan5608_boltons-nightcrew| project key for night-crew (after S0) |
+| `{{SONAR_PROJECT_NIGHTCREW}}` | ishan5608_night-crew | project key for night-crew (after S0) |
 | `{{SONAR_PROJECT_TARGET}}` | ishan5608_boltons-nightcrew | project key for the target copy |
 | `{{SONAR_CHECK_NAME}}` | | the SonarQube check's name on PRs (after Y2) |
 | `{{PROVIDER}}` | anthropic | model provider for Omega, e.g. google, openai, openrouter |
@@ -124,3 +124,35 @@ Never put a token or key in this table.
   This changes only the target's rule set, never night-crew's quality gate (rule 05).
   Suggested `skipRules` with comprehensive: `python:S1135` (TODO comments) and `python:S1542` (renaming public functions
   breaks boltons' API).
+- **Dec 17 · S0 progress:** repo `ishan5608/night-crew` created 00:09:49 IST with the kit (commit `791e031`). SonarQube imported it
+  automatically as `ishan5608_night-crew` (first analysis 00:10 IST, docs only, gate `NONE`). Its TypeScript rules stay on the
+  org default (Sonar way core); the quality gate is the default "Sonar way" and is never changed (rule 05).
+- **Dec 17 · Target rules:** the free plan only allows the org default per project, so the **org's Python default** was set to
+  **Sonar way comprehensive** (00:21 IST). It also applies to the user's other Python projects (Billbo, staleguard,
+  Course_Forge, ecosort) at their next scan; issues from new rules are backdated, so their new-code gates aren't affected.
+  Re-scan triggered with an empty commit `ba6e14f` on boltons-nightcrew.
+- **Dec 17, 00:22 IST · Target re-scan with Sonar way comprehensive:** **339 open issues** (320 smells, 13 bugs,
+  6 vulnerabilities), 0 hotspots. Top rules: S1135 TODO 77 · S3626 redundant jump 58 · S3776 cognitive complexity 41 ·
+  S1172 unused parameter 12 · S9073 11 · S3415 10 · S117 local naming 10 · S125 commented-out code 9 · S1481 unused local 9 ·
+  S1192 duplicated string 8 · S1940 inverted boolean 8 · S4144 duplicate function 7. After skips that's ~250 workable items,
+  several nights of work. Suggested `skipRules`: `python:S1135` (TODOs aren't safe to "fix"), `python:S1172` (removing parameters
+  changes boltons' public API), `python:S1542` (renaming public functions). S3776 refactors are the most demo-worthy Tirion work.
+- **Dec 17, 00:25 IST · Vortex blocked:** Tirion `/config vortex` signed in and saved the connection (org `ishan5608`), then
+  stopped with "Vortex is not enabled for organization 'ishan5608'". Sonar's docs: Vortex needs **a separate subscription on
+  an Enterprise or annual Team plan**; it's "Not available" on Free, and the only path is Sonar sales (no toggle; the org's AI
+  capabilities page only has Hunter Agent). The hackathon page assumes it works on a free org, so **ask the organizers (WeMakeDevs
+  Discord, Tirion channel) whether participants' orgs get Vortex**. Until then, Tirion runs without it ("prompts go ahead
+  without it"). The crew's SonarQube gate is unaffected: CI analysis + PR gate via the Web API don't need Vortex. Note that
+  CLAUDE.md's `tirion vortex status` rule would stop step 01; S1 (research only) can go ahead now.
+- **Dec 17, 00:42 IST · Vortex answer:** the Tirion team (AbbasNS, https://github.com/tirioncode/tirion/discussions/4, Dec 15) says
+  **Vortex won't be available for the hackathon** without a paid subscription; "Tirion works normally without it". The suggested
+  free-plan route is the **hosted SonarQube MCP server** in Tirion, e.g. `tirion mcp add sonarqube_ci --user --transport http --url
+  <hosted MCP URL for the org's region> --bearer-token-env-var SONARQUBE_TOKEN --http-header SONARQUBE_ORG=ishan5608 --enabled-tool
+  get_project_quality_gate_status --enabled-tool search_sonar_issues_in_projects --required`, plus one `allow` rule per tool,
+  `MCP(mcp__sonarqube_ci__<tool>)`, so headless `fail-on-ask` runs work. (The thread's example URL is the US one; check the EU URL.)
+  Reply posted (by Claude, with the user's OK) in WeMakeDevs Discord → Night Shift → #questions thread "Night Shift: quality gate,
+  Vortex on free plan, spec origin", asking the organizers to confirm Tirion + SonarQube MCP + CI analysis on a free org is OK and
+  which gate is "the event's gate". **To do:** replace CLAUDE.md's `tirion vortex status` precondition with the MCP check.
+- **Dec 17 · Decision:** wait for the organizers' reply in the Discord thread before setting up the SonarQube MCP server or
+  changing CLAUDE.md's Vortex precondition. Meanwhile S1 (research and `docs/OMEGA_NOTES.md`, no Tirion) can go ahead. Step 01
+  waits for this decision.
