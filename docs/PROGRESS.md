@@ -46,9 +46,9 @@ Never put a token or key in this table.
 - [ ] S0 [YOU] Create the repo, add the kit, import **both** repos into SonarQube (night-crew + boltons-nightcrew), `/config vortex` (all done except Vortex: blocked, waiting for the organizers; see notes)
 - [x] S1 [CC] Verify tools, read Omega docs, write `docs/OMEGA_NOTES.md` (Dec 17; plus `docs/TARGET_NOTES.md`; prompts 01, 04, 07, 09 updated)
 - [ ] 01 [TIRION] Scaffold and CI
-- [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green
+- [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green (secret set Dec 17 00:58 IST; the rest after step 01)
 - [ ] T1 [TIRION] Target repo CI with coverage
-- [ ] Y2 [YOU] Target: CI-based analysis, secret, branch protection
+- [ ] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret set Dec 17 00:59 IST; the rest after T1 and the first PR)
 - [ ] 02 [TIRION] State store and run log
 - [ ] 03 [TIRION] SonarQube client and Scout (`npm run scout` lists 60+ items)
 - [ ] H1 [YOU] Review new hotspots on night-crew
