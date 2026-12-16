@@ -9,8 +9,9 @@ Omega step can call: inputs in, result out, no global state.
 1. `preflight(cmdPrefix)`: run `<cmd> vortex status` (exit 1 → throw `VortexNotReadyError`) and
    `<cmd> doctor --json` (parse `{ schema, command, data | error }`; throw on `error`).
 2. `runFix({ cmdPrefix, briefPath, cwd, timeoutSec, vortexProject, sessionId?, onSpawn? })`:
-   - args: `--prompt @<briefPath> --cd <cwd> --prompt-permission-mode fail-on-ask --timeout <timeoutSec>
-     --format result-json`, plus `--resume <sessionId>` when given;
+   - args: `--prompt @<briefPath> --cd <cwd> --access auto --prompt-permission-mode fail-on-ask --timeout <timeoutSec>
+     --format result-json`, plus `--resume <sessionId>` when given (`--access auto` was verified in
+     `docs/OMEGA_NOTES.md` section 4: it edits files and runs pytest with no ask);
    - env: everything from `process.env` plus `TIRION_VORTEX_PROJECT=<vortexProject>`;
    - run through `exec.ts` with `timeoutMs = (timeoutSec + 60) * 1000` and pass `onSpawn` through;
    - parse stdout as one JSON object `{ final_text, outcome, session_id, usage }`;

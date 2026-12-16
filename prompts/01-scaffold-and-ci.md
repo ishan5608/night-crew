@@ -8,6 +8,8 @@ Build the base of Night Crew, a TypeScript project. Create only what this step l
 
 1. `package.json`: `"type": "module"`, `"engines": { "node": ">=22.18" }`.
    - dependencies: the Omega packages and exact versions in `docs/OMEGA_NOTES.md` (exact, no `^`), `zod`, `dotenv`.
+     Omega comes only from the `@future-agi` scope (`@future-agi/omega-core` 1.4.2). Never install anything from
+     `@omega/*`, even though the cookbook imports `@omega/core`.
    - devDependencies: `typescript`, `tsx`, `vitest`, `@vitest/coverage-v8`, `eslint`, `typescript-eslint`,
      `@types/node`.
    - scripts: `typecheck` (`tsc --noEmit`), `lint` (`eslint .`), `test` (`vitest run --coverage`).
@@ -19,7 +21,8 @@ Build the base of Night Crew, a TypeScript project. Create only what this step l
    targetRepo `{{TARGET_REPO}}`, upstreamRepo `{{UPSTREAM_REPO}}`, targetDir `{{TARGET_DIR}}`,
    testDir `{{TARGET_TEST_DIR}}`, Python `{{TARGET_PYTHON}}`, sonar baseUrl `{{SONAR_HOST}}`,
    organization `{{SONAR_ORG}}`, targetProjectKey `{{SONAR_PROJECT_TARGET}}`, models `{{MODEL_PLANNER}}`,
-   `{{MODEL_VERIFIER}}`, `{{MODEL_REPORTER}}`, timezone `{{TIMEZONE}}`.
+   `{{MODEL_VERIFIER}}`, `{{MODEL_REPORTER}}`, timezone `{{TIMEZONE}}`, and `skipRules` / `skipPaths` from
+   `docs/TARGET_NOTES.md`. `.env.example` names `GEMINI_API_KEY` (Omega reads that name for `google:` models).
 7. `src/lib/config.ts`: a zod schema for the whole config; `loadConfig(path?)` reads the file, loads `.env` with
    dotenv, and throws one clear error that lists every invalid field.
 8. `src/lib/exec.ts`: `run(cmd: string[], opts: { cwd?: string; timeoutMs: number; env?: Record<string, string>;

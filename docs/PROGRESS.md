@@ -43,8 +43,8 @@ Never put a token or key in this table.
 - [x] P0.4 [YOU] Fill in Project facts (every row fillable before the hackathon; the rest are filled in S0, S1, Y2 and M1)
 
 ### Day 1 · Thu Dec 17
-- [ ] S0 [YOU] Create the repo, add the kit, import **both** repos into SonarQube (night-crew + boltons-nightcrew), `/config vortex`
-- [ ] S1 [CC] Verify tools, read Omega docs, write `docs/OMEGA_NOTES.md`
+- [ ] S0 [YOU] Create the repo, add the kit, import **both** repos into SonarQube (night-crew + boltons-nightcrew), `/config vortex` (all done except Vortex: blocked, waiting for the organizers; see notes)
+- [x] S1 [CC] Verify tools, read Omega docs, write `docs/OMEGA_NOTES.md` (Dec 17; plus `docs/TARGET_NOTES.md`; prompts 01, 04, 07, 09 updated)
 - [ ] 01 [TIRION] Scaffold and CI
 - [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green
 - [ ] T1 [TIRION] Target repo CI with coverage
@@ -55,7 +55,7 @@ Never put a token or key in this table.
 
 ### Day 2 · Fri Dec 18
 - [ ] 04 [TIRION] Tirion wrapper
-- [ ] A1 [CC + YOU] Tirion access check in the target folder
+- [x] A1 [CC + YOU] Tirion access check in the target folder (done early Dec 17: `--access auto` + `fail-on-ask` works; sandbox blocks sockets; see OMEGA_NOTES §4)
 - [ ] 05 [TIRION] git and GitHub helpers, Builder
 - [ ] 06 [TIRION] Gatekeeper and the simple runner
 - [ ] M1 [YOU + CC] First real fixes, manual restart, `docs/MEASUREMENTS.md`
@@ -96,6 +96,7 @@ Never put a token or key in this table.
 
 | Step | Date | Tirion session ids | Cost (USD) | Gate | Notes |
 | --- | --- | --- | --- | --- | --- |
+| S1 | Dec 17 | probe `sess_cbe2d53a2d7f27ea` (A1) | 0 (Claude plan, estimate only) | n/a (docs only) | Omega 1.4.2 verified, OMEGA_NOTES + TARGET_NOTES written, prompts 01/04/07/09 updated |
 
 ## Runs
 
