@@ -1,0 +1,37 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(tirion:*)",
+      "Bash(npm test)",
+      "Bash(npm run typecheck)",
+      "Bash(npm run lint)",
+      "Bash(npm run scout)",
+      "Bash(npm run log:check:*)",
+      "Bash(npm run secret-scan)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(gh run list:*)",
+      "Bash(gh run view:*)",
+      "Bash(gh run watch:*)",
+      "Bash(gh pr view:*)",
+      "Bash(gh pr list:*)",
+      "Bash(gh pr checks:*)",
+      "Bash(jq:*)"
+    ],
+    "deny": [
+      "Edit(./src/**)",
+      "Edit(./tests/**)",
+      "Edit(./scripts/**)",
+      "Edit(./.github/**)",
+      "Edit(./package.json)",
+      "Edit(./package-lock.json)",
+      "Edit(./tsconfig.json)",
+      "Edit(./eslint.config.js)",
+      "Edit(./vitest.config.ts)",
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  }
+}
