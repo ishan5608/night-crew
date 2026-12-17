@@ -57,7 +57,7 @@ Never put a token or key in this table.
 - [x] 04 [TIRION] Tirion wrapper
 - [x] A1 [CC + YOU] Tirion access check in the target folder (done early Dec 17: `--access auto` + `fail-on-ask` works; sandbox blocks sockets; see OMEGA_NOTES §4)
 - [x] 05 [TIRION] git and GitHub helpers, Builder
-- [ ] 06 [TIRION] Gatekeeper and the simple runner
+- [x] 06 [TIRION] Gatekeeper and the simple runner
 - [ ] M1 [YOU + CC] First real fixes, manual restart, `docs/MEASUREMENTS.md`
 
 ### Day 3 · Sat Dec 19
@@ -103,6 +103,7 @@ Never put a token or key in this table.
 | 03 | Dec 17 | `sess_5dea5074353b65eb` (+ fix1 SPEC 5.2 kind order and CLI output, fix2 four S8786 regexes) | 2.95 (Claude plan, estimate) | **Passed**, 0 issues after fix2 (new coverage 93.8%) | Live scout of the target, read-only: 144 queued (83 smell, 40 complexity, 15 coverage, 5 bug, 1 security) + 8 NEEDS_PERSON. Token optional (anonymous reads work on public projects) |
 | 04 | Dec 17 | `sess_a5f759c014bdfd16` (+ fix1 S8786 trimEnd) | 0.87 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 93.9%) | Prompt updated first with Tirion's real result JSON (outcome object, usage.turn.estimated_usd_micros). 148 tests, tirion.ts 100% lines |
 | 05 | Dec 17 | `sess_d91a293ffb7a6655` (+ fix1 reuse the Planner's brief, fix2 S8786) | 3.88 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 94.6%) | Prompt tightened first: briefConstraints in config, untracked files in rule checks and staging, absolute brief path. 212 tests. Checked: --repo on every gh call, upstream refused, cleanup only in targetDir; `gh pr checks --json name,state,bucket` works on gh 2.107. AGENTS.md now bans S8786-style regexes |
+| 06 | Dec 17 | `sess_bbb707d5a13225d4` | 3.29 (Claude plan, estimate) | **Passed** first try, 0 issues (new coverage 94.3%) | Prompt tightened first: `gh pr checks --required` (verified on gh 2.107), gate_warning for non-required checks such as the 3.7–3.14 matrix, rule text via sonar.ruleDetails, minimal preflight. Merge only when required checks pass and the SonarQube gate is OK; 257 tests |
 
 ## Runs
 
@@ -196,3 +197,4 @@ checks inside Tirion. When the organizers reply:
   Requirement: a public GitHub repo imported into SonarQube Cloud, with the quality gate passing on `main`; submit the
   SonarQube project link. We already meet it, so CLAUDE.md, BUILD_PLAN's [FILM] step and RUNBOOK no longer mention
   Vortex. `requireVortex` stays false; the SonarQube MCP server isn't needed.
+- **Dec 17 · Decide at M1:** whether the target's `3.7` job (tests.yaml matrix) becomes a required check. Watch it on the first real PR.
