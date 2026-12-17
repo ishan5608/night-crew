@@ -8,6 +8,9 @@ Read `AGENTS.md` and `docs/SPEC.md` sections 5.1, 5.2 (coverage row) and 5.3.1 f
    `<python> -m coverage run -m pytest -q -p no:cacheprovider`, then
    `<python> -m coverage json -o <night-crew>/state/cov/baseline.json` (absolute path), with `COVERAGE_FILE` set
    inside `state/cov/`. Parse per-file `percent_covered`. Cache it; refresh after each merge and once per run.
+   Only measure the baseline between items, when the target tree is clean (never in the middle of an item), and
+   check out the branch that was checked out before once it's done. Coverage keys look like `boltons/x.py` because
+   the target's `pyproject.toml` sets `relative_files = true`.
 2. `checkCoverageItem(item, branchResultPath)`: after Tirion, run the same commands on the branch, writing
    `state/cov/<id>.json`. Pass only if:
    - all tests pass;
