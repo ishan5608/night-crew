@@ -58,7 +58,7 @@ Never put a token or key in this table.
 - [x] A1 [CC + YOU] Tirion access check in the target folder (done early Dec 17: `--access auto` + `fail-on-ask` works; sandbox blocks sockets; see OMEGA_NOTES §4)
 - [x] 05 [TIRION] git and GitHub helpers, Builder
 - [x] 06 [TIRION] Gatekeeper and the simple runner
-- [ ] M1 [YOU + CC] First real fixes, manual restart, `docs/MEASUREMENTS.md` (1/3 done: dry run `2026-12-17-2311` and first real fix `2026-12-17-2315` merged PR #2; still to do: `--max-items 3`, the manual pull-the-plug test, MEASUREMENTS.md, budget)
+- [ ] M1 [YOU + CC] First real fixes, manual restart, `docs/MEASUREMENTS.md` (all done except agreeing the budget: 6 merged PRs #2–#7, no help, no item redone after a SIGKILL mid-Tirion)
 
 ### Day 3 · Sat Dec 19
 - [ ] 07 [TIRION] Planner and verifier
@@ -208,3 +208,10 @@ checks inside Tirion. When the organizers reply:
   Known gap: Tirion cost isn't added to `CrewState.budgetSpentUsd` yet (step 09). `runs/` isn't gitignored by design:
   commit run folders only after `log:check`, and never `git add -A` while runs exist.
 - **Dec 17 · `3.7` is now a required check** on the target's `main` (user's decision after PR #2), so a fix can't merge if it breaks Python 3.7. Details in `docs/TARGET_NOTES.md`.
+- **Dec 17, 23:22–23:39 IST · M1 done (except the budget):** run `2026-12-17-2322` merged 3 items with no help (PRs #3–#5).
+  **Pull-the-plug test:** run `2026-12-17-2333` was **SIGKILLed** at 23:33:49 while Tirion fixed NC-001 (Tirion left running as an
+  orphan). The restart detected it, stopped leftover child 90278, discarded the edits, kept the **same run id** (`restarts: 1`),
+  printed "Resuming NC-001 at BRANCHED … Skipping 4 items already merged", then merged NC-001 (#6) and NC-052 (#7). No item
+  redone. Gaps for step 11: no "stopped at / down for" before the first heartbeat; the killed Tirion session id isn't recorded.
+  Reviewed diffs #3–#5: behaviour kept (even NaN/ZeroDivisionError edge cases). Averages: 2.8 min/item, Tirion 52 s, gate
+  1.6 min, ~$0.09 est. See `docs/MEASUREMENTS.md`. Suggested `budgetUsd` 40 (waiting for the user).
