@@ -1,0 +1,279 @@
+/** SonarQube Cloud Web API client (SPEC 11.2). Read-only; paged; retries network errors, 5xx and 429. */
+import { z } from "zod";
+
+export const PAGE_SIZE = 500;
+const PR_PAGE_SIZE = 100;
+/** Waits between tries, in ms: 3 retries after the first request, then `SonarUnavailableError`. */
+export const RETRY_DELAYS_MS: readonly number[] = [2000, 4000, 8000];
+const REQUEST_TIMEOUT_MS = 30_000;
+
+export type FetchLike = (url: string, init: { headers: Record<string, string>; signal?: AbortSignal }) => Promise<Response>;
+
+export interface SonarClientOptions {
+  fetch?: FetchLike;
+  sleep?: (ms: number) => Promise<void>;
+  warn?: (msg: string) => void;
+}
+
+export class SonarUnavailableError extends Error {
+  constructor(
+    readonly url: string,
+    readonly reason: string,
+  ) {
+    super(`SonarQube unavailable after ${RETRY_DELAYS_MS.length + 1} tries: ${reason} (${url})`);
+    this.name = "SonarUnavailableError";
+  }
+}
+
+export class SonarApiError extends Error {
+  constructor(
+    readonly url: string,
+    readonly status: number,
+  ) {
+    super(`SonarQube answered HTTP ${status} for ${url}`);
+    this.name = "SonarApiError";
+  }
+}
+
+// ---- response shapes (only the fields we use; unknown fields pass through) ----
+
+const pagingSchema = z.object({ pageIndex: z.number().optional(), pageSize: z.number().optional(), total: z.number() });
+
+const impactSchema = z.object({ softwareQuality: z.string(), severity: z.string().optional() });
+
+const issueSchema = z.object({
+  key: z.string(),
+  rule: z.string(),
+  severity: z.string().optional(),
+  message: z.string().optional(),
+  component: z.string(),
+  type: z.string().optional(),
+  impacts: z.array(impactSchema).optional(),
+  line: z.number().optional(),
+  textRange: z.object({ startLine: z.number(), endLine: z.number() }).optional(),
+});
+
+const issuesPageSchema = z.object({
+  total: z.number().optional(),
+  paging: pagingSchema.optional(),
+  issues: z.array(issueSchema),
+});
+
+const hotspotSchema = z.object({
+  key: z.string(),
+  component: z.string(),
+  message: z.string().optional(),
+  ruleKey: z.string().optional(),
+  vulnerabilityProbability: z.string().optional(),
+  securityCategory: z.string().optional(),
+  line: z.number().optional(),
+  textRange: z.object({ startLine: z.number(), endLine: z.number() }).optional(),
+});
+
+const hotspotsPageSchema = z.object({ paging: pagingSchema, hotspots: z.array(hotspotSchema) });
+
+const measureSchema = z.object({ metric: z.string(), value: z.string().optional() });
+
+const treePageSchema = z.object({
+  paging: pagingSchema,
+  components: z.array(z.object({ key: z.string(), measures: z.array(measureSchema).default([]) })),
+});
+
+const componentSchema = z.object({
+  component: z.object({ key: z.string(), measures: z.array(measureSchema).default([]) }),
+});
+
+const gateSchema = z.object({ projectStatus: z.object({ status: z.string() }) });
+
+const ruleSchema = z.object({
+  rule: z.object({
+    key: z.string(),
+    name: z.string(),
+    htmlDesc: z.string().optional(),
+    mdDesc: z.string().optional(),
+    descriptionSections: z.array(z.object({ key: z.string().optional(), content: z.string() })).optional(),
+  }),
+});
+
+export type SonarIssue = z.infer<typeof issueSchema>;
+export type SonarHotspot = z.infer<typeof hotspotSchema>;
+
+export interface FileCoverage {
+  path: string;
+  coverage: number | null;
+  uncoveredLines: number | null;
+}
+
+export interface ProjectMeasures {
+  bugs: number | null;
+  vulnerabilities: number | null;
+  codeSmells: number | null;
+  hotspots: number | null;
+  coverage: number | null;
+}
+
+export type GateStatus = "OK" | "ERROR" | "NONE";
+
+export interface RuleDetails {
+  key: string;
+  name: string;
+  description: string;
+}
+
+// ---- helpers ----
+
+/** `project:path/to/file.py` → `path/to/file.py` (everything up to the first `:` is dropped). */
+export function filePathOf(componentKey: string): string {
+  const i = componentKey.indexOf(":");
+  return i === -1 ? componentKey : componentKey.slice(i + 1);
+}
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
+
+/** HTML → plain text: drop tags, decode common entities, collapse whitespace. */
+export function stripHtml(html: string): string {
+  return html
+    .replace(/<(br|\/p|\/li|\/h\d|\/pre|\/div)[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#39|amp|lt|gt|quot|apos|nbsp);/g, (_m, name: string) => ENTITIES[name] ?? "")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\s*\n\s*/g, "\n")
+    .trim();
+}
+
+function measureNumber(measures: ReadonlyArray<z.infer<typeof measureSchema>>, metric: string): number | null {
+  const value = measures.find((m) => m.metric === metric)?.value;
+  if (value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type Params = Record<string, string | number | undefined>;
+
+export class SonarClient {
+  private readonly baseUrl: string;
+  private readonly fetchFn: FetchLike;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly token: string | undefined;
+
+  constructor(baseUrl: string, token?: string, opts: SonarClientOptions = {}) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.token = token && token.length > 0 ? token : undefined;
+    this.fetchFn = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.sleep = opts.sleep ?? defaultSleep;
+    if (!this.token) {
+      (opts.warn ?? console.warn)("SONAR_TOKEN is empty: sending anonymous SonarQube requests (public projects only)");
+    }
+  }
+
+  private url(path: string, params: Params): string {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined) qs.set(k, String(v));
+    return `${this.baseUrl}${path}?${qs.toString()}`;
+  }
+
+  private headers(): Record<string, string> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    return headers;
+  }
+
+  /** GET with retries; parses the body with `schema`. */
+  async get<T>(path: string, params: Params, schema: z.ZodType<T>): Promise<T> {
+    const url = this.url(path, params);
+    let reason = "";
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+      if (attempt > 0) await this.sleep(RETRY_DELAYS_MS[attempt - 1] ?? 0);
+      let res: Response;
+      try {
+        res = await this.fetchFn(url, { headers: this.headers(), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      } catch (err) {
+        reason = err instanceof Error ? err.message : String(err);
+        continue;
+      }
+      if (res.ok) return schema.parse(await res.json());
+      if (!isRetryableStatus(res.status)) throw new SonarApiError(url, res.status);
+      reason = `HTTP ${res.status}`;
+    }
+    throw new SonarUnavailableError(url, reason);
+  }
+
+  /** Fetch every page: `p = 1..` until `p * ps >= total`. */
+  private async paged<P, I>(
+    path: string,
+    params: Params,
+    pageSize: number,
+    schema: z.ZodType<P>,
+    pick: (page: P) => { items: I[]; total: number },
+  ): Promise<I[]> {
+    const out: I[] = [];
+    for (let p = 1; ; p++) {
+      const { items, total } = pick(await this.get(path, { ...params, ps: pageSize, p }, schema));
+      out.push(...items);
+      if (p * pageSize >= total || items.length === 0) return out;
+    }
+  }
+
+  searchIssues(opts: { projectKey: string; pullRequest?: string | number }): Promise<SonarIssue[]> {
+    const pageSize = opts.pullRequest === undefined ? PAGE_SIZE : PR_PAGE_SIZE;
+    const params = { componentKeys: opts.projectKey, pullRequest: opts.pullRequest, resolved: "false" };
+    return this.paged("/api/issues/search", params, pageSize, issuesPageSchema, (page) => ({
+      items: page.issues,
+      total: page.paging?.total ?? page.total ?? 0,
+    }));
+  }
+
+  searchHotspots(projectKey: string): Promise<SonarHotspot[]> {
+    const params = { projectKey, status: "TO_REVIEW" };
+    return this.paged("/api/hotspots/search", params, PAGE_SIZE, hotspotsPageSchema, (page) => ({
+      items: page.hotspots,
+      total: page.paging.total,
+    }));
+  }
+
+  async fileCoverage(projectKey: string): Promise<FileCoverage[]> {
+    const params = { component: projectKey, metricKeys: "coverage,uncovered_lines", qualifiers: "FIL" };
+    const components = await this.paged("/api/measures/component_tree", params, PAGE_SIZE, treePageSchema, (page) => ({
+      items: page.components,
+      total: page.paging.total,
+    }));
+    return components.map((c) => ({
+      path: filePathOf(c.key),
+      coverage: measureNumber(c.measures, "coverage"),
+      uncoveredLines: measureNumber(c.measures, "uncovered_lines"),
+    }));
+  }
+
+  async projectMeasures(projectKey: string): Promise<ProjectMeasures> {
+    const metricKeys = "bugs,vulnerabilities,code_smells,coverage,security_hotspots";
+    const { component } = await this.get("/api/measures/component", { component: projectKey, metricKeys }, componentSchema);
+    return {
+      bugs: measureNumber(component.measures, "bugs"),
+      vulnerabilities: measureNumber(component.measures, "vulnerabilities"),
+      codeSmells: measureNumber(component.measures, "code_smells"),
+      hotspots: measureNumber(component.measures, "security_hotspots"),
+      coverage: measureNumber(component.measures, "coverage"),
+    };
+  }
+
+  async qualityGate(opts: { projectKey: string; pullRequest?: string | number }): Promise<GateStatus> {
+    const params = { projectKey: opts.projectKey, pullRequest: opts.pullRequest };
+    const { projectStatus } = await this.get("/api/qualitygates/project_status", params, gateSchema);
+    if (projectStatus.status === "OK" || projectStatus.status === "ERROR") return projectStatus.status;
+    return "NONE";
+  }
+
+  async ruleDetails(key: string, organization: string): Promise<RuleDetails> {
+    const { rule } = await this.get("/api/rules/show", { key, organization }, ruleSchema);
+    const html = rule.htmlDesc ?? rule.descriptionSections?.map((s) => s.content).join("\n") ?? rule.mdDesc ?? "";
+    return { key: rule.key, name: rule.name, description: stripHtml(html) };
+  }
+}

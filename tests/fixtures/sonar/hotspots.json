@@ -1,0 +1,21 @@
+{
+  "paging": { "pageIndex": 1, "pageSize": 500, "total": 2 },
+  "hotspots": [
+    {
+      "key": "HS-1",
+      "component": "proj:boltons/iterutils.py",
+      "ruleKey": "python:S4790",
+      "message": "Make sure this weak hash algorithm is not used in a sensitive context here.",
+      "vulnerabilityProbability": "LOW",
+      "line": 1533
+    },
+    {
+      "key": "HS-2",
+      "component": "proj:boltons/socketutils.py",
+      "ruleKey": "python:S5332",
+      "message": "Using http protocol is insecure.",
+      "vulnerabilityProbability": "MEDIUM",
+      "textRange": { "startLine": 40, "endLine": 41 }
+    }
+  ]
+}

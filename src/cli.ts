@@ -1,0 +1,80 @@
+/** Command line entry point (SPEC 12). `tsx src/cli.ts <command>`. */
+import { pathToFileURL } from "node:url";
+import { MemoryCrew, MemoryItems, scan, type SonarReader } from "./agents/scout.js";
+import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
+import { SonarClient } from "./lib/sonar.js";
+import { readJson } from "./lib/state.js";
+import type { CrewState, ItemKind, WorkItem } from "./lib/types.js";
+
+export const ITEMS_PATH = "state/items.json";
+export const CREW_PATH = "state/crew.json";
+const TOP = 20;
+
+export interface CliDeps {
+  loadConfig: (path: string) => CrewConfig;
+  makeSonar: (config: CrewConfig) => SonarReader;
+  readItems: () => WorkItem[];
+  readCrew: () => CrewState | undefined;
+  out: (line: string) => void;
+}
+
+export const defaultDeps: CliDeps = {
+  loadConfig,
+  makeSonar: (config) => new SonarClient(config.sonar.baseUrl, process.env.SONAR_TOKEN),
+  readItems: () => readJson<{ items: WorkItem[] }>(ITEMS_PATH, { items: [] }).items,
+  readCrew: () => readJson<CrewState | undefined>(CREW_PATH, undefined),
+  out: (line) => console.log(line),
+};
+
+function itemLine(item: WorkItem): string {
+  return [item.id, item.kind.padEnd(10), (item.rule ?? "-").padEnd(22), item.title].join("  ");
+}
+
+export function formatScoutReport(items: readonly WorkItem[]): string[] {
+  const queued = items.filter((i) => i.state === "QUEUED").sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+  const totals = new Map<ItemKind, number>();
+  for (const item of queued) totals.set(item.kind, (totals.get(item.kind) ?? 0) + 1);
+  const needsPerson = items.filter((i) => i.state === "NEEDS_PERSON").length;
+  return [
+    `Top ${Math.min(TOP, queued.length)} of ${queued.length} queued items:`,
+    ...queued.slice(0, TOP).map(itemLine),
+    "",
+    "Totals per kind:",
+    ...[...totals.entries()].sort((a, b) => b[1] - a[1]).map(([kind, n]) => `  ${kind.padEnd(10)} ${n}`),
+    `  ${"total".padEnd(10)} ${queued.length}`,
+    `Needs a person: ${needsPerson}`,
+  ];
+}
+
+/** `scout`: read-only scan against the existing state; nothing is saved. */
+export async function scoutCommand(deps: CliDeps, configPath = DEFAULT_CONFIG_PATH): Promise<void> {
+  const config = deps.loadConfig(configPath);
+  const items = new MemoryItems(deps.readItems());
+  const crew = new MemoryCrew(deps.readCrew() ?? { runId: "scout", startedAt: "", restarts: 0, budgetSpentUsd: 0, consecutiveFailures: 0, nextItemNumber: 1 });
+  const { added } = await scan({ config, sonar: deps.makeSonar(config), items, crew });
+  deps.out(`Scan added ${added.length} new items (read-only: nothing saved).`);
+  for (const line of formatScoutReport(items.list())) deps.out(line);
+}
+
+export async function main(argv: readonly string[], deps: CliDeps = defaultDeps): Promise<number> {
+  const [command] = argv;
+  if (command === "scout") {
+    await scoutCommand(deps);
+    return 0;
+  }
+  deps.out(`usage: tsx src/cli.ts scout   (unknown command: ${command ?? "none"})`);
+  return 2;
+}
+
+const entry = process.argv[1];
+if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (err: unknown) => {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exitCode = 1;
+    },
+  );
+}

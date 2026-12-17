@@ -1,0 +1,12 @@
+{
+  "component": {
+    "key": "proj",
+    "measures": [
+      { "metric": "bugs", "value": "4" },
+      { "metric": "vulnerabilities", "value": "1" },
+      { "metric": "code_smells", "value": "330" },
+      { "metric": "security_hotspots", "value": "2" },
+      { "metric": "coverage", "value": "75.2" }
+    ]
+  }
+}

@@ -41,6 +41,7 @@
   "maxGapMinutes": 10,
   "requireVortex": false,
   "skipRules": ["python:S1135", "python:S1172", "python:S1542", "python:S107", "text:S8565"],
+  "needsPersonRules": ["python:S4790", "python:S2612", "pythonsecurity:S8707", "python:S1244"],
   "skipPaths": ["tests/**", "misc/**", "docs/**", "pyproject.toml"],
   "flakyTests": [],
   "coverage": { "fileThreshold": 80, "minUncoveredLines": 10, "minGainPoints": 1, "maxQueued": 15 },

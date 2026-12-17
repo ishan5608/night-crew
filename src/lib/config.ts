@@ -46,6 +46,7 @@ export const configSchema = z
     maxGapMinutes: posInt,
     requireVortex: z.boolean().default(false),
     skipRules: z.array(nonEmpty),
+    needsPersonRules: z.array(nonEmpty).default([]),
     skipPaths: z.array(nonEmpty),
     flakyTests: z.array(nonEmpty),
     coverage: z

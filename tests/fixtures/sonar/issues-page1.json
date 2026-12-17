@@ -1,0 +1,23 @@
+{
+  "total": 501,
+  "paging": { "pageIndex": 1, "pageSize": 500, "total": 501 },
+  "issues": [
+    {
+      "key": "AX-cx1",
+      "rule": "python:S3776",
+      "severity": "CRITICAL",
+      "message": "Refactor this function to reduce its Cognitive Complexity from 30 to the 15 allowed.",
+      "component": "proj:boltons/iterutils.py",
+      "type": "CODE_SMELL",
+      "textRange": { "startLine": 120, "endLine": 120 }
+    },
+    {
+      "key": "AX-bug1",
+      "rule": "pythonbugs:S2583",
+      "component": "proj:boltons/cacheutils.py",
+      "message": "Fix this condition that always evaluates to true.",
+      "impacts": [{ "softwareQuality": "RELIABILITY", "severity": "HIGH" }],
+      "textRange": { "startLine": 686, "endLine": 686 }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "rule": {
+    "key": "python:S3776",
+    "name": "Cognitive Complexity of functions should not be too high",
+    "htmlDesc": "<p>Cognitive Complexity is a measure of how hard the control flow of a function is to understand.</p>\n<ul><li>Use &lt;b&gt; &amp; friends</li></ul>"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "paging": { "pageIndex": 1, "pageSize": 500, "total": 5 },
+  "baseComponent": { "key": "proj" },
+  "components": [
+    {
+      "key": "proj:boltons/strutils.py",
+      "measures": [{ "metric": "coverage", "value": "55.0" }, { "metric": "uncovered_lines", "value": "120" }]
+    },
+    {
+      "key": "proj:boltons/ioutils.py",
+      "measures": [{ "metric": "coverage", "value": "70.5" }, { "metric": "uncovered_lines", "value": "40" }]
+    },
+    {
+      "key": "proj:boltons/fileutils.py",
+      "measures": [{ "metric": "coverage", "value": "79.0" }, { "metric": "uncovered_lines", "value": "5" }]
+    },
+    {
+      "key": "proj:boltons/dictutils.py",
+      "measures": [{ "metric": "coverage", "value": "95.0" }, { "metric": "uncovered_lines", "value": "12" }]
+    },
+    {
+      "key": "proj:tests/test_strutils.py",
+      "measures": [{ "metric": "coverage", "value": "10.0" }, { "metric": "uncovered_lines", "value": "300" }]
+    }
+  ]
+}

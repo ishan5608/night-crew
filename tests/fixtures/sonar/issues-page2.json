@@ -1,0 +1,15 @@
+{
+  "total": 501,
+  "paging": { "pageIndex": 2, "pageSize": 500, "total": 501 },
+  "issues": [
+    {
+      "key": "AX-vul1",
+      "rule": "pythonsecurity:S8707",
+      "severity": "BLOCKER",
+      "message": "Change this code to not construct the path from user-controlled data.",
+      "component": "proj:boltons/jsonutils.py",
+      "type": "VULNERABILITY",
+      "textRange": { "startLine": 252, "endLine": 252 }
+    }
+  ]
+}

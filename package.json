@@ -10,7 +10,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --coverage"
+    "test": "vitest run --coverage",
+    "scout": "tsx src/cli.ts scout"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.2",
