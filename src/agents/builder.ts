@@ -27,6 +27,8 @@ export interface BuilderItems {
 
 export interface BuilderCrew {
   update(patch: Partial<CrewState>): CrewState;
+  /** Needed to add Tirion's cost to `budgetSpentUsd`; without it the crew total isn't updated. */
+  load?(): CrewState | undefined;
 }
 
 export type GitPort = Pick<
@@ -429,6 +431,7 @@ export class Builder {
     const item = this.mustGet(id);
     const sessions = result.sessionId ? [...item.tirionSessionIds, result.sessionId] : item.tirionSessionIds;
     const saved = this.items.upsert({ ...item, tirionSessionIds: sessions, costUsd: item.costUsd + (result.costUsd ?? 0) });
+    this.addSpend(result.costUsd ?? 0);
     this.emit("tirion_end", saved, `Tirion ended: ${result.status}${result.outcomeStatus ? ` (${result.outcomeStatus})` : ""}.`, {
       sessionId: result.sessionId,
       costUsd: result.costUsd,
@@ -493,6 +496,12 @@ export class Builder {
     if (await this.git.localBranchExists(branch)) return this.git.headSha(branch);
     await this.git.fetch();
     return (await this.git.remoteBranchExists(branch)) ? this.git.headSha(`origin/${branch}`) : null;
+  }
+
+  /** Add Tirion's estimated cost to the crew's `budgetSpentUsd` (step 09's budget reads it). */
+  private addSpend(usd: number): void {
+    const state = usd > 0 ? this.crew.load?.() : undefined;
+    if (state) this.crew.update({ budgetSpentUsd: state.budgetSpentUsd + usd });
   }
 
   /** Save the child pid in `CrewState.childPid` while `fn` runs, and clear it after. */

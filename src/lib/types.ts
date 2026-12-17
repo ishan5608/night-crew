@@ -28,6 +28,8 @@ export interface WorkItem {
   reworkBaseSha?: string;        // branch head when a gate failure sent it to REWORK
   tirionSessionIds: string[];
   costUsd: number;               // Tirion + model spend on this item
+  modelCalls?: number;           // Omega model calls (Planner, Verifier) for this item; absent means 0
+  tokens?: number;               // tokens those calls used; absent means 0
   lastFailure?: string;          // short reason, fed back to the Builder on retry
   skipReason?: string;
   needsPersonReason?: string;
@@ -46,6 +48,7 @@ export interface CrewState {
   childPid?: number;             // running Tirion or test process, so a restart can stop a leftover
   restarts: number;
   budgetSpentUsd: number;
+  modelCallsUsed?: number;       // Omega model calls this run (free-tier Gemini costs $0, so calls are the cap); absent means 0
   consecutiveFailures: number;
   nextItemNumber: number;
 }

@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Builder } from "./agents/builder.js";
 import { Gatekeeper, type GateSonar, type GitHubPort } from "./agents/gatekeeper.js";
+import { computeFanIn, Planner, prioritize } from "./agents/planner.js";
 import { scan, type SonarReader } from "./agents/scout.js";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
 import { run } from "./lib/exec.js";
@@ -13,6 +14,7 @@ import { Git } from "./lib/git.js";
 import { GitHub } from "./lib/github.js";
 import { acquireLock, AlreadyRunningError, isAlive, releaseLock, type LockInfo } from "./lib/lock.js";
 import { RunLog } from "./lib/log.js";
+import type { ProviderFromModel } from "./lib/omega.js";
 import { SonarClient, type RuleDetails } from "./lib/sonar.js";
 import { CrewStateStore, ItemStore } from "./lib/state.js";
 import { hms, minutesBetween, nowIso } from "./lib/time.js";
@@ -78,6 +80,8 @@ export interface CrewDeps {
   heartbeatMs?: number;
   /** Stops a leftover child process. */
   kill?: (pid: number) => void;
+  /** Model providers for the Planner and Verifier; tests pass a scripted model. */
+  providerFromModel?: ProviderFromModel;
 }
 
 export interface CrewPaths {
@@ -164,8 +168,11 @@ interface Ctx {
   git: Git;
   github: GitHubPort;
   sonar: CrewSonar;
+  planner: Planner;
   builder: Builder;
   gatekeeper: Gatekeeper;
+  /** Fan-in per target file, recomputed after each scan. */
+  fanIn: Map<string, number>;
 }
 
 interface Opened {
@@ -296,10 +303,8 @@ function stopReason(ctx: Ctx, processed: number): string | null {
 /** The resumed item first, then QUEUED or unfinished items in priority order. */
 function nextItem(ctx: Ctx, seen: ReadonlySet<string>): WorkItem | undefined {
   const current = ctx.crew.load()?.currentItemId;
-  const candidates = ctx.items
-    .list((i) => isUnfinished(i) && !seen.has(i.id))
-    .sort((a, b) => Number(b.id === current) - Number(a.id === current) || a.priority - b.priority || a.id.localeCompare(b.id));
-  return candidates[0];
+  const candidates = ctx.items.list((i) => isUnfinished(i) && !seen.has(i.id));
+  return candidates.find((i) => i.id === current) ?? prioritize(candidates, ctx.fanIn)[0];
 }
 
 async function stepOnce(ctx: Ctx, item: WorkItem): Promise<WorkItem> {
@@ -310,10 +315,7 @@ async function stepOnce(ctx: Ctx, item: WorkItem): Promise<WorkItem> {
 async function processItem(ctx: Ctx, id: string): Promise<WorkItem | undefined> {
   ctx.crew.update({ currentItemId: id });
   let item = ctx.items.get(id);
-  if (item?.state === "QUEUED") {
-    item = ctx.items.transition(id, "PLANNED", "template brief (the Planner comes in step 07)");
-    ctx.log.event("planner", "plan_fallback", "No Planner yet: the Builder writes the template brief.", { item: id });
-  }
+  if (item?.state === "QUEUED") item = await ctx.planner.plan(id);
   for (let i = 0; item && isUnfinished(item) && i < MAX_STEPS_PER_ITEM; i++) {
     if (existsSync(ctx.paths.stop)) break;
     const before = item.state;
@@ -329,6 +331,16 @@ async function scanSafely(ctx: Ctx): Promise<void> {
     await scan({ config: ctx.config, sonar: ctx.sonar, items: ctx.items, crew: ctx.crew, log: ctx.log, runDir: ctx.log.runDir, now: ctx.now });
   } catch (err) {
     ctx.log.event("scout", "error", `Scan failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  ctx.fanIn = fanInSafely(ctx.config.targetDir);
+}
+
+/** Fan-in for the Planner's ordering; an unreadable target gives an empty map (ordering falls back to id). */
+function fanInSafely(targetDir: string): Map<string, number> {
+  try {
+    return computeFanIn(targetDir);
+  } catch {
+    return new Map();
   }
 }
 
@@ -360,6 +372,8 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
   const github = deps.github ?? new GitHub(config, { runner, cwd: config.targetDir });
   const common = { config, items, crew, stateDir: paths.state, runner, log: opened.log, dryRun: flags.dryRun };
   const sleep = deps.sleep ? { sleep: deps.sleep } : {};
+  const models = deps.providerFromModel ? { providerFromModel: deps.providerFromModel } : {};
+  const ruleText = ruleTextLookup(deps.sonar, config.sonar.organization);
   return {
     config,
     flags,
@@ -372,8 +386,10 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
     git: new Git(config, { runner }),
     github,
     sonar: deps.sonar,
-    builder: new Builder({ ...common, ...sleep, github, ruleText: ruleTextLookup(deps.sonar, config.sonar.organization) }),
-    gatekeeper: new Gatekeeper({ ...common, ...sleep, github, sonar: deps.sonar, now: () => now().getTime() }),
+    planner: new Planner({ config, items, crew, stateDir: paths.state, log: opened.log, ruleText, ...models }),
+    builder: new Builder({ ...common, ...sleep, github, ruleText }),
+    gatekeeper: new Gatekeeper({ ...common, ...sleep, ...models, github, sonar: deps.sonar, now: () => now().getTime() }),
+    fanIn: new Map(),
   };
 }
 

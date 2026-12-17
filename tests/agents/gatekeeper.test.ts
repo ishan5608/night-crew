@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { scriptedModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { tirionSummaryPath } from "../../src/agents/builder.js";
 import {
@@ -152,6 +153,7 @@ function gatekeeper(opts: Partial<GatekeeperOptions> = {}): Gatekeeper {
       clock += ms;
     },
     now: () => clock,
+    verify: passVerifier,
     ...opts,
   });
 }
@@ -414,6 +416,37 @@ describe("gate failures", () => {
     expect(eventNames()).toContain("verifier_reject");
     const silent = await gatekeeper({ verify: async () => ({ ok: false, reasons: [] }) }).step("NC-014");
     expect(silent.state).toBe("REWORK");
+  });
+
+  it("a verifier ok can't override a failed rule check", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    world.numstat = `1\t1\t${FILE}\n2\t0\tboltons/other.py\n`;
+    let asked = 0;
+    const out = await gatekeeper({ verify: async () => (asked++, { ok: true, reasons: [] }) }).step("NC-014");
+    expect(out.state).toBe("REWORK");
+    expect(asked).toBe(0);
+    expect(eventNames()).not.toContain("verifier_ok");
+  });
+
+  it("uses the Omega verifier by default and logs its rejection", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    const model = (id: string) => scriptedModel({ id, turns: ['{"ok": false, "reasons": ["touches unrelated code"]}'] });
+    const out = await gatekeeper({ verify: undefined, providerFromModel: model }).step("NC-014");
+    expect(out.state).toBe("REWORK");
+    expect(out.lastFailure).toContain("touches unrelated code");
+    expect(out.modelCalls).toBe(1);
+    expect(eventNames()).toContain("verifier_reject");
+  });
+
+  it("logs verifier_skipped and lets the deterministic checks pass when no model answers", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    const out = await gatekeeper({ verify: async () => ({ ok: true, reasons: [], skipped: true, detail: "429" }) }).step("NC-014");
+    expect(out.state).toBe("GATE_PASSED");
+    expect(eventNames()).toContain("verifier_skipped");
+    expect(eventNames()).not.toContain("verifier_ok");
   });
 });
 

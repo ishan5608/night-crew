@@ -8,12 +8,18 @@ import type { CrewConfig } from "../lib/config.js";
 import { Git, removedTestDefLines, type DiffStat } from "../lib/git.js";
 import type { GitHub, PrCheck, PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
+import type { ProviderFromModel, UsageCrew } from "../lib/omega.js";
 import { filePathOf, type GateStatus, type SonarIssue } from "../lib/sonar.js";
 import { nowIso } from "../lib/time.js";
 import type { Runner } from "../lib/tirion.js";
 import type { ItemState, WorkItem } from "../lib/types.js";
 import { allowedFilesIn, briefFromTemplate, tirionSummaryPath, type BuilderCrew, type BuilderItems } from "./builder.js";
 import { isTestFile, matchesAny } from "./scout.js";
+import { createVerifier } from "./verifier.js";
+
+function isUsageCrew(crew: BuilderCrew): crew is BuilderCrew & UsageCrew {
+  return typeof crew.load === "function";
+}
 
 export const POLL_MS = 30_000;
 export const GATE_WAIT_LOG_MS = 5 * 60_000;
@@ -38,9 +44,15 @@ export interface GateSonar {
 export interface VerifyResult {
   ok: boolean;
   reasons: string[];
+  /** The model that answered. */
+  model?: string;
+  /** No model answered (after retries and the fallback model): the deterministic checks decide. */
+  skipped?: boolean;
+  /** Why it was skipped. */
+  detail?: string;
 }
 
-/** The verifier hook (step 07 puts the Omega verifier agent here). It can only reject. */
+/** The verifier hook (the Omega verifier agent by default). It can only reject. */
 export type Verifier = (item: WorkItem, diff: string) => Promise<VerifyResult>;
 
 export const passVerifier: Verifier = () => Promise.resolve({ ok: true, reasons: [] });
@@ -56,7 +68,10 @@ export interface GatekeeperOptions {
   git?: GatekeeperGit;
   runner?: Runner;
   log?: RunLog;
+  /** Defaults to the Omega verifier (`createVerifier`). */
   verify?: Verifier;
+  /** Model providers for the default verifier; tests pass a scripted model. */
+  providerFromModel?: ProviderFromModel;
   sleep?: (ms: number) => Promise<void>;
   /** Milliseconds clock, replaceable in tests. */
   now?: () => number;
@@ -191,7 +206,15 @@ export class Gatekeeper {
     this.sonar = opts.sonar;
     this.git = opts.git ?? new Git(opts.config, opts.runner ? { runner: opts.runner } : {});
     this.log = opts.log;
-    this.verify = opts.verify ?? passVerifier;
+    this.verify =
+      opts.verify ??
+      createVerifier({
+        config: opts.config,
+        stateDir: opts.stateDir,
+        items: opts.items,
+        ...(isUsageCrew(opts.crew) ? { crew: opts.crew } : {}),
+        ...(opts.providerFromModel ? { providerFromModel: opts.providerFromModel } : {}),
+      });
     this.sleep = opts.sleep ?? defaultSleep;
     this.now = opts.now ?? (() => Date.now());
     this.dryRun = opts.dryRun ?? false;
@@ -289,7 +312,11 @@ export class Gatekeeper {
       this.emit("verifier_reject", item, `Verifier rejected the change: ${verdict.reasons.join("; ")}`);
       return this.gateFailure(item, verdict.reasons.length > 0 ? verdict.reasons : ["verifier rejected the change"]);
     }
-    this.emit("verifier_ok", item, "Verifier accepted the change.");
+    if (verdict.skipped) {
+      this.emit("verifier_skipped", item, "Verifier model unavailable; the deterministic checks decide.", { detail: verdict.detail });
+    } else {
+      this.emit("verifier_ok", item, "Verifier accepted the change.", verdict.model ? { model: verdict.model } : undefined);
+    }
     this.emit("gate_pass", item, `Required checks and the SonarQube gate passed on PR #${pr.number}.`);
     return this.items.transition(item.id, "GATE_PASSED", `PR #${pr.number}`);
   }

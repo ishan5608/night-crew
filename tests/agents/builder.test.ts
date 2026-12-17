@@ -202,6 +202,13 @@ describe("fix", () => {
     expect(readFileSync(tirionSummaryPath(stateDir, "NC-014"), "utf8")).toBe("Removed the jump.\n");
   });
 
+  it("adds Tirion's cost to the crew's budgetSpentUsd", async () => {
+    crew.update({ budgetSpentUsd: 1 });
+    world.tirion.push(goodFix({ costMicros: 250_000 }));
+    await builder().step("NC-014");
+    expect(crew.load()?.budgetSpentUsd).toBeCloseTo(1.25);
+  });
+
   it("writes a brief with every constraint and passes Tirion its absolute path", async () => {
     world.tirion.push(goodFix());
     const relState = relative(process.cwd(), stateDir);

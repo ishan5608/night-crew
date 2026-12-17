@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { functionModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   crewPaths,
@@ -65,6 +66,8 @@ function deps(patch: Partial<CrewDeps> = {}): CrewDeps {
     now: () => NOW,
     sleep: async () => undefined,
     kill: (pid) => killed.push(pid),
+    // No real model: every Planner and Verifier call fails, so they fall back (template brief, verifier skipped).
+    providerFromModel: (model) => functionModel({ id: model, respond: () => new Error("429 rate limited") }),
     ...patch,
   };
 }
