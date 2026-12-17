@@ -1,0 +1,76 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ConfigError, DEFAULT_CONFIG_PATH, loadConfig, parseConfig } from "../../src/lib/config.js";
+
+const realConfig = (): Record<string, unknown> =>
+  JSON.parse(readFileSync(DEFAULT_CONFIG_PATH, "utf8")) as Record<string, unknown>;
+
+let dir: string | undefined;
+function writeTemp(content: string): string {
+  dir = mkdtempSync(join(tmpdir(), "nc-config-"));
+  const file = join(dir, "crew.config.json");
+  writeFileSync(file, content);
+  return file;
+}
+
+afterEach(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  dir = undefined;
+});
+
+function errorOf(fn: () => unknown): ConfigError {
+  try {
+    fn();
+  } catch (err) {
+    if (err instanceof ConfigError) return err;
+    throw err;
+  }
+  throw new Error("expected a ConfigError");
+}
+
+describe("loadConfig", () => {
+  it("loads the real config file", () => {
+    const cfg = loadConfig();
+    expect(cfg.targetRepo).toBe("ishan5608/boltons-nightcrew");
+    expect(cfg.requireVortex).toBe(false);
+    expect(cfg.models.reporter).toBe("google:gemini-3.5-flash");
+    expect(cfg.skipRules).toContain("python:S1135");
+  });
+
+  it("names targetRepo when it is missing", () => {
+    const raw = realConfig();
+    delete raw.targetRepo;
+    const err = errorOf(() => loadConfig(writeTemp(JSON.stringify(raw))));
+    expect(err.message).toContain("targetRepo");
+    expect(err.fields).toContain("targetRepo");
+  });
+
+  it("names the field holding an invalid number", () => {
+    const raw = realConfig();
+    raw.testTimeoutSec = -5;
+    const err = errorOf(() => loadConfig(writeTemp(JSON.stringify(raw))));
+    expect(err.message).toContain("testTimeoutSec");
+    expect(err.fields).toContain("testTimeoutSec");
+  });
+
+  it("lists every invalid field in one error", () => {
+    const raw = realConfig();
+    raw.maxHours = "eight";
+    (raw.coverage as Record<string, unknown>).fileThreshold = 200;
+    const err = errorOf(() => parseConfig(raw));
+    expect(err.fields).toEqual(expect.arrayContaining(["maxHours", "coverage.fileThreshold"]));
+  });
+
+  it("defaults requireVortex to false", () => {
+    const raw = realConfig();
+    delete raw.requireVortex;
+    expect(parseConfig(raw).requireVortex).toBe(false);
+  });
+
+  it("reports unreadable or malformed files clearly", () => {
+    expect(() => loadConfig(writeTemp("{ not json"))).toThrow(/Cannot read config/);
+    expect(() => loadConfig(join(tmpdir(), "nc-missing-config.json"))).toThrow(ConfigError);
+  });
+});

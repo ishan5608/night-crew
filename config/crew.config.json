@@ -1,0 +1,48 @@
+{
+  "timezone": "Asia/Kolkata",
+  "targetRepo": "ishan5608/boltons-nightcrew",
+  "upstreamRepo": "mahmoud/boltons",
+  "targetDir": "/home/mori_56/hackathon/nightshift-2026/nightcrew-target",
+  "testDir": "tests",
+  "branchPrefix": "nightcrew/",
+  "pythonCmd": ["/home/mori_56/hackathon/nightshift-2026/nightcrew-target/.venv/bin/python"],
+  "testCmd": [
+    "/home/mori_56/hackathon/nightshift-2026/nightcrew-target/.venv/bin/python",
+    "-m",
+    "pytest",
+    "-q",
+    "-p",
+    "no:cacheprovider"
+  ],
+  "testTimeoutSec": 600,
+  "sonar": {
+    "baseUrl": "https://sonarcloud.io",
+    "organization": "ishan5608",
+    "targetProjectKey": "ishan5608_boltons-nightcrew"
+  },
+  "tirion": { "command": ["tirion"], "timeoutSec": 900 },
+  "models": {
+    "planner": "google:gemini-3.5-flash-lite",
+    "verifier": "google:gemini-3.5-flash-lite",
+    "reporter": "google:gemini-3.5-flash"
+  },
+  "maxHours": 8,
+  "maxAttemptsPerItem": 2,
+  "gateWaitMinutes": 20,
+  "maxChangedLines": 150,
+  "budgetUsd": 5,
+  "budgetStopFraction": 0.9,
+  "pauseAfterFailures": 5,
+  "pauseMinutes": 15,
+  "stopAfterFailures": 10,
+  "scoutIntervalMinutes": 30,
+  "minMinutesPerItem": 0,
+  "minQueueToStart": 20,
+  "maxGapMinutes": 10,
+  "requireVortex": false,
+  "skipRules": ["python:S1135", "python:S1172", "python:S1542", "python:S107", "text:S8565"],
+  "skipPaths": ["tests/**", "misc/**", "docs/**", "pyproject.toml"],
+  "flakyTests": [],
+  "coverage": { "fileThreshold": 80, "minUncoveredLines": 10, "minGainPoints": 1, "maxQueued": 15 },
+  "report": { "postIssue": false }
+}
