@@ -14,8 +14,8 @@ stand-ins or keyless scripted provider in tests.
      per item"), model `config.models.planner`, built with `createProviderFromModel` + `withRefusedRetry`, and
      `promptCaching: false` on the agent (Gemini rejects prompt-cache keys; `docs/OMEGA_NOTES.md` section 3).
      A model error after retries counts as an invalid output. Input: rule details from `sonar.ruleDetails`, the
-     code 30 lines either side, the template brief from SPEC 5.2, and every line under "Constraints every brief
-     must carry" in `docs/TARGET_NOTES.md` (always copied into the brief). Output validated with zod:
+     code 30 lines either side, the template brief from SPEC 5.2, and every line of `config.briefConstraints`
+     (always copied into the brief, as in step 05). Output validated with zod:
      `{ title, do, dont: string[], doneWhen, allowedFiles: string[] }`. `allowedFiles` must be a subset of what
      the per-kind table allows; anything else is invalid. Two invalid outputs → `briefFromTemplate` and log
      `plan_fallback`. Write the brief to `state/briefs/<id>.md` with the "Do not commit, push, or create
