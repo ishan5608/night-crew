@@ -45,8 +45,8 @@ Never put a token or key in this table.
 ### Day 1 · Thu Dec 17
 - [ ] S0 [YOU] Create the repo, add the kit, import **both** repos into SonarQube (night-crew + boltons-nightcrew), `/config vortex` (all done except Vortex: blocked, waiting for the organizers; see notes)
 - [x] S1 [CC] Verify tools, read Omega docs, write `docs/OMEGA_NOTES.md` (Dec 17; plus `docs/TARGET_NOTES.md`; prompts 01, 04, 07, 09 updated)
-- [ ] 01 [TIRION] Scaffold and CI
-- [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green (secret set Dec 17 00:58 IST; the rest after step 01)
+- [x] 01 [TIRION] Scaffold and CI
+- [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green (secret set 00:58 IST; automatic analysis off 17:35 IST; CI scan + gate **Passed** 17:45 IST; still to do: create `.env` from `.env.example`)
 - [ ] T1 [TIRION] Target repo CI with coverage
 - [ ] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret set Dec 17 00:59 IST; the rest after T1 and the first PR)
 - [ ] 02 [TIRION] State store and run log
@@ -97,6 +97,7 @@ Never put a token or key in this table.
 | Step | Date | Tirion session ids | Cost (USD) | Gate | Notes |
 | --- | --- | --- | --- | --- | --- |
 | S1 | Dec 17 | probe `sess_cbe2d53a2d7f27ea` (A1) | 0 (Claude plan, estimate only) | n/a (docs only) | Omega 1.4.2 verified, OMEGA_NOTES + TARGET_NOTES written, prompts 01/04/07/09 updated |
+| 01 | Dec 17 | `sess_d4a08f91ee155330` (+ fix1 CI action versions, fix2 SonarQube S4036) | 2.13 (Claude plan, estimate) | **Passed** (new code: coverage 92.6%, 0 issues) | Vortex unavailable (free plan). SonarQube found S4036 in exec.ts; Tirion fixed it in the same session |
 
 ## Runs
 
