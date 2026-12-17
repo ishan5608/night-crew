@@ -8,6 +8,7 @@ import {
   SonarUnavailableError,
   filePathOf,
   stripHtml,
+  trimTrailingSlashes,
   type FetchLike,
 } from "../../src/lib/sonar.js";
 
@@ -55,6 +56,25 @@ describe("helpers", () => {
     expect(filePathOf("proj:boltons/a.py")).toBe("boltons/a.py");
     expect(filePathOf("proj:dir/x:y.py")).toBe("dir/x:y.py");
     expect(filePathOf("plain.py")).toBe("plain.py");
+  });
+
+  it("drops trailing slashes", () => {
+    expect(trimTrailingSlashes("https://sonar.example///")).toBe("https://sonar.example");
+    expect(trimTrailingSlashes("a/b")).toBe("a/b");
+    expect(trimTrailingSlashes("///")).toBe("");
+    expect(trimTrailingSlashes("")).toBe("");
+  });
+
+  it("strips tags, trims lines and collapses blank lines", () => {
+    expect(stripHtml("<p class=\"x\">a</p>\n\n  \t<b>b</b> \t \n\t c  <br/>  \n\n")).toBe("a\nb\nc");
+    expect(stripHtml("  x <i>y</i>  z  ")).toBe("x y z");
+    expect(stripHtml("a < b <c")).toBe("a < b <c");
+  });
+
+  it("uses the base URL without trailing slashes", async () => {
+    const fake = fakeFetch(() => fixture("measures.json"));
+    await new SonarClient("https://sonar.example//", "t", { fetch: fake.fetch }).projectMeasures("proj");
+    expect(fake.calls[0]?.url.href.startsWith("https://sonar.example/api/measures/component?")).toBe(true);
   });
 
   it("turns HTML into plain text", () => {

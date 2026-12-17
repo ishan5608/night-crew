@@ -98,6 +98,8 @@ describe("helpers", () => {
     expect(isTestFile("pkg/a_test.py")).toBe(true);
     expect(isTestFile("src/x.test.ts")).toBe(true);
     expect(isTestFile("spec/a.py", "spec")).toBe(true);
+    expect(isTestFile("spec/a.py", "spec//")).toBe(true);
+    expect(isTestFile("specs/a.py", "spec/")).toBe(false);
     expect(isTestFile("boltons/testutils.py")).toBe(false);
   });
 

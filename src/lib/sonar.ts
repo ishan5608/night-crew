@@ -122,6 +122,22 @@ export interface RuleDetails {
 
 // ---- helpers ----
 
+/** Drop every trailing `/` (a loop, not a regex, to avoid backtracking). */
+export function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charAt(end - 1) === "/") end--;
+  return s.slice(0, end);
+}
+
+/** Trim each line, drop empty lines and join with `\n` (collapses blank lines and edge whitespace). */
+function tidyLines(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .join("\n");
+}
+
 /** `project:path/to/file.py` → `path/to/file.py` (everything up to the first `:` is dropped). */
 export function filePathOf(componentKey: string): string {
   const i = componentKey.indexOf(":");
@@ -132,13 +148,12 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 
 /** HTML → plain text: drop tags, decode common entities, collapse whitespace. */
 export function stripHtml(html: string): string {
-  return html
+  const text = html
     .replace(/<(br|\/p|\/li|\/h\d|\/pre|\/div)[^>]*>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
+    .replace(/<[^<>]*>/g, "")
     .replace(/&(#39|amp|lt|gt|quot|apos|nbsp);/g, (_m, name: string) => ENTITIES[name] ?? "")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\s*\n\s*/g, "\n")
-    .trim();
+    .replace(/[ \t]+/g, " ");
+  return tidyLines(text);
 }
 
 function measureNumber(measures: ReadonlyArray<z.infer<typeof measureSchema>>, metric: string): number | null {
@@ -165,7 +180,7 @@ export class SonarClient {
   private readonly token: string | undefined;
 
   constructor(baseUrl: string, token?: string, opts: SonarClientOptions = {}) {
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.baseUrl = trimTrailingSlashes(baseUrl);
     this.token = token && token.length > 0 ? token : undefined;
     this.fetchFn = opts.fetch ?? ((url, init) => fetch(url, init));
     this.sleep = opts.sleep ?? defaultSleep;

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
 import type { RunLog } from "../lib/log.js";
 import type { FileCoverage, GateStatus, ProjectMeasures, SonarHotspot, SonarIssue } from "../lib/sonar.js";
-import { filePathOf } from "../lib/sonar.js";
+import { filePathOf, trimTrailingSlashes } from "../lib/sonar.js";
 import { nowIso } from "../lib/time.js";
 import type { CrewState, ItemKind, ItemState, MetricsSnapshot, WorkItem } from "../lib/types.js";
 
@@ -102,7 +102,7 @@ export function matchesAny(path: string, globs: readonly string[]): boolean {
 const TEST_FILE = /(^|\/)(tests?|__tests__)\/|(^|\/)test_[^/]*\.py$|_test\.py$|\.(test|spec)\.[jt]sx?$|(^|\/)conftest\.py$/;
 
 export function isTestFile(path: string, testDir?: string): boolean {
-  if (testDir && (path === testDir || path.startsWith(`${testDir.replace(/\/+$/, "")}/`))) return true;
+  if (testDir && (path === testDir || path.startsWith(`${trimTrailingSlashes(testDir)}/`))) return true;
   return TEST_FILE.test(path);
 }
 
