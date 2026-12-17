@@ -102,8 +102,10 @@ OTLP export (recipe 57): `CompositeTraceSink`, `InMemoryTraceSink`, `resolveOtel
   library code.
 - **Gemini rejects `prompt_cache_key`**, which Omega's OpenAI-compatible route adds when a run passes
   `promptCacheKey`. `omega chat --backend google` is broken by this in 1.3.0 and still in 1.4.2. In our code: never
-  pass `promptCacheKey`, and set `promptCaching: false` on every agent. *Unverified with a live library call so
-  far*: do one real call in step 07 before relying on it.
+  pass `promptCacheKey`, and set `promptCaching: false` on every agent. **Verified live (Dec 17, step 07):** `runAgent({ ..., model: "google:gemini-3.5-flash-lite", promptCaching: false,
+  output: zodSchema }, input)` returned schema-valid JSON in `content` in 1.9 s, with `usage` = `{ inputTokens: 89, outputTokens: 18,
+  totalTokens: 107 }` and no `prompt_cache_key` error. `createProviderFromModel(m, { retry: withRefusedRetry({ maxRetries }),
+  timeoutMs })` plugs in through `runAgent`'s `providerFromModel` option.
 - Retries: `withRefusedRetry(options)` retries refused (rate-limited) requests.
 - Models and free-tier limits (AI Studio, Dec 16): Planner and Verifier `google:gemini-3.5-flash-lite` (15
   requests/min, 250K input tokens/min, **500 requests/day**). Reporter `google:gemini-3.5-flash`, which is served by

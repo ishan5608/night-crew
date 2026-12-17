@@ -11,8 +11,13 @@ stand-ins or keyless scripted provider in tests.
      fan-in, then id). `computeFanIn(targetDir, files)`: for each module, count target `.py` files that import it
      (simple regex on `import x` and `from x import`), cached per scan.
    - `writeBrief(item)`: an Omega agent named `planner` (description: "Orders the queue and writes a fix brief
-     per item"), model `config.models.planner`, built with `createProviderFromModel` + `withRefusedRetry`, and
-     `promptCaching: false` on the agent (Gemini rejects prompt-cache keys; `docs/OMEGA_NOTES.md` section 3).
+     per item"), model `config.models.planner`. **Verified pattern** (live Gemini call through Omega 1.4.2, Dec 17):
+     `runAgent({ id, name, instructions, model, promptCaching: false, output: zodSchema }, input,
+     { providerFromModel })` with `providerFromModel = (m) => createProviderFromModel(m, { retry:
+     withRefusedRetry({ maxRetries: 3 }), timeoutMs: 60_000 })`, all from `@future-agi/omega-core`. The answer is
+     JSON in `out.content` (parse it with the same zod schema), and tokens are in `out.usage`
+     (`inputTokens`, `outputTokens`, `totalTokens`). Make `providerFromModel` injectable so tests pass a scripted
+     model from `@future-agi/omega-core/testing`.
      A model error after retries counts as an invalid output. Input: rule details from `sonar.ruleDetails`, the
      code 30 lines either side, the template brief from SPEC 5.2, and every line of `config.briefConstraints`
      (always copied into the brief, as in step 05). Output validated with zod:
@@ -28,7 +33,8 @@ stand-ins or keyless scripted provider in tests.
    retries, try `config.models.reporter` once, then log `verifier_skipped` and let the deterministic checks decide.
 3. Usage: Gemini free-tier calls cost $0 and Omega has no Gemini prices, so count model calls and tokens instead.
    Add `modelCalls` and `tokens` to the item and `modelCallsUsed` to `CrewState` (extend `src/lib/types.ts`).
-   `item.costUsd` and `CrewState.budgetSpentUsd` still take Tirion's estimated `usage`.
+   `item.costUsd` and `CrewState.budgetSpentUsd` still take Tirion's estimated `usage`. Known gap from M1: the
+   Builder sets `item.costUsd` but never adds it to `CrewState.budgetSpentUsd`. Add it there (step 09's budget needs it).
 4. Wire the Planner into the simple runner: QUEUED items get `writeBrief`, then go to PLANNED.
 
 ## Tests
