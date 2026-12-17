@@ -26,10 +26,10 @@ Never put a token or key in this table.
 | `{{SONAR_PROJECT_NIGHTCREW}}` | ishan5608_night-crew | project key for night-crew (after S0) |
 | `{{SONAR_PROJECT_TARGET}}` | ishan5608_boltons-nightcrew | project key for the target copy |
 | `{{SONAR_CHECK_NAME}}` | | the SonarQube check's name on PRs (after Y2) |
-| `{{PROVIDER}}` | anthropic | model provider for Omega, e.g. google, openai, openrouter |
-| `{{MODEL_PLANNER}}` | anthropic:claude-sonnet-5-5 | `vendor:model`, a cheap model |
-| `{{MODEL_VERIFIER}}` | anthropic:claude-sonnet-5-5 | `vendor:model` |
-| `{{MODEL_REPORTER}}` | anthropic:claude-haiku-5-5 | `vendor:model` |
+| `{{PROVIDER}}` | google | model provider for Omega, e.g. google, openai, openrouter |
+| `{{MODEL_PLANNER}}` | google:gemini-3.5-flash-lite | `vendor:model`, a cheap model |
+| `{{MODEL_VERIFIER}}` | google:gemini-3.5-flash-lite | `vendor:model` |
+| `{{MODEL_REPORTER}}` | google:gemini-3.5-flash | `vendor:model` |
 | `{{BUDGET_USD}}` | | set after M1 from `docs/MEASUREMENTS.md` |
 | `{{TIMEZONE}}` | Asia/Kolkata | |
 | `{{OMEGA_VERSION}}` | | filled in by Claude Code in S1 |
@@ -116,6 +116,12 @@ Never put a token or key in this table.
 - **Dec 16 · SonarQube:** org `ishan5608`, EU host (checked on sonarcloud.io). The target's SonarQube import moved from
   P0.3 to S0, so both SonarQube projects are created after 12:01 AM on Dec 17 (rule 02). `{{SONAR_PROJECT_TARGET}}` is
   needed from step 01 on, so fill it in during S0.
+- **Dec 16 · Omega models (restored Dec 17):** the user chose the **Gemini free tier** ($0) for Omega; Tirion stays on
+  the Claude plan. Planner and Verifier use `google:gemini-3.5-flash-lite` (15 requests/min, 500/day); Reporter uses
+  `google:gemini-3.5-flash`, which is served by 3.6 Flash (5 requests/min, **20/day**), so only 1–3 batched calls a
+  night. Both returned 200 on the user's key; the 2.5 models return 404. Details, the `prompt_cache_key` bug,
+  `GEMINI_API_KEY` and the call caps: `docs/OMEGA_NOTES.md` section 3. (These rows and notes were lost on Dec 17 when
+  an older copy of this file overwrote the newer one, and were restored from OMEGA_NOTES and the decision log.)
 - **Dec 17, 00:02 IST · Target imported into SonarQube** (`ishan5608_boltons-nightcrew`, automatic analysis, after the 00:01
   start). First scan: **22 open issues** (13 bugs, 6 vulnerabilities, 3 code smells), 0 hotspots, gate `NONE` (no new code yet).
   Cause: the org's default Python profile is **Sonar way core** (314 rules), which has none of the maintainability rules
