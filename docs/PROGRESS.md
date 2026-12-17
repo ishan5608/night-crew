@@ -62,7 +62,7 @@ Never put a token or key in this table.
 
 ### Day 3 · Sat Dec 19
 - [x] 07 [TIRION] Planner and verifier
-- [ ] 08 [TIRION] Coverage items
+- [x] 08 [TIRION] Coverage items
 - [ ] 09 [TIRION] The crew on Omega
 - [ ] 10 [TIRION] Reporter and morning report
 - [ ] R1 [YOU] Rehearsal run, 2 to 3 hours
@@ -105,6 +105,7 @@ Never put a token or key in this table.
 | 05 | Dec 17 | `sess_d91a293ffb7a6655` (+ fix1 reuse the Planner's brief, fix2 S8786) | 3.88 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 94.6%) | Prompt tightened first: briefConstraints in config, untracked files in rule checks and staging, absolute brief path. 212 tests. Checked: --repo on every gh call, upstream refused, cleanup only in targetDir; `gh pr checks --json name,state,bucket` works on gh 2.107. AGENTS.md now bans S8786-style regexes |
 | 06 | Dec 17 | `sess_bbb707d5a13225d4` | 3.29 (Claude plan, estimate) | **Passed** first try, 0 issues (new coverage 94.3%) | Prompt tightened first: `gh pr checks --required` (verified on gh 2.107), gate_warning for non-required checks such as the 3.7–3.14 matrix, rule text via sonar.ruleDetails, minimal preflight. Merge only when required checks pass and the SonarQube gate is OK; 257 tests |
 | 07 | Dec 17 | `sess_e40fab1aac662e96` | 3.10 (Claude plan, estimate) | **Passed** first try, 0 issues (new coverage 94.5%) | Before Tirion: live Gemini call through Omega's runAgent verified the pattern (zod output, promptCaching false, usage tokens). After: the live Planner wrote NC-011's brief with Gemini in 8 s, no fallback, naming the function. 288 tests. budgetSpentUsd gap fixed |
+| 08 | Dec 17 | `sess_bfc146445c09d257` (+ fix1 .gitignore anchoring) | 2.44 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 94.6%) | Review caught `coverage/` in .gitignore hiding tests/fixtures/coverage/ (CI would have failed). 314 tests. Live baseline on the target: 30 files in 3.7 s, matches SonarQube per file (excutils 42.2, fileutils 59.3, urlutils 61.2, mboxutils 0, setutils 72.8), branch restored |
 
 ## Runs
 
