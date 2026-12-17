@@ -18,7 +18,7 @@ as touching the agents.
 - [ ] Pause automatic updates and restarts for the night.
 - [ ] Make sure the internet stays on all night. If your hostel Wi-Fi switches off at night, find out tonight and
       set up another connection.
-- [ ] Logins: `gh auth status`, `tirion vortex status`, one SonarQube API call (Claude Code can do it), and your
+- [ ] Logins: `gh auth status`, one SonarQube API call (Claude Code can do it), and your
       model provider's remaining balance.
 - [ ] `npm run scout`: at least 60 open items.
 - [ ] Target repo on a clean, up-to-date `main`.
@@ -60,7 +60,7 @@ Practise this until it's boring, and film one good take for the video.
 1. One-line pitch and the SonarQube quality gate badge for `night-crew`.
 2. Results: the headline from the best morning report, a link to its `runs/` folder, SonarQube before/after.
 3. How it works: architecture diagram and one line per agent.
-4. How Tirion and SonarQube are used: `prompts/` shows Tirion built each step; Vortex checks; the Builder calls
+4. How Tirion and SonarQube are used: `prompts/` shows Tirion built each step; SonarQube CI checks and the quality gate on every push and PR (findings Tirion fixed: S4036, S8786); the Builder calls
    `tirion --prompt`; branch protection requires the SonarQube check.
 5. How Omega is used: five roles, crash-safe workflows, work queue, budget, approval policy, trace file.
 6. Run it yourself: requirements, config, `npm run crew`, `npm run crew:dry`, the `STOP` file.
@@ -74,7 +74,7 @@ Practise this until it's boring, and film one good take for the video.
 | Time | Show | Say |
 | --- | --- | --- |
 | 0:00 to 0:15 | Morning report headline | Night Crew fixed this many issues in a real Python library while I slept |
-| 0:15 to 0:55 | The [FILM] Tirion session: Vortex check rows, then the green gate on night-crew | Every line of Night Crew was built with Tirion and checked by SonarQube |
+| 0:15 to 0:55 | The [FILM] Tirion session, then SonarQube's CI check and the green gate on night-crew | Every line of Night Crew was built with Tirion and checked by SonarQube |
 | 0:55 to 1:40 | The night sped up in tmux; one PR the SonarQube check let through, one it blocked | Every change goes through Tirion, and nothing merges until SonarQube passes |
 | 1:40 to 2:25 | Pull-the-plug, live: close the terminal mid-fix, reopen, `npm run crew`, the resume line | It picks up where it stopped and skips finished work |
 | 2:25 to 2:50 | SonarQube before and after; the "didn't make it" part of the report | What it fixed, and what it honestly couldn't |

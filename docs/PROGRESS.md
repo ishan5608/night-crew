@@ -43,10 +43,10 @@ Never put a token or key in this table.
 - [x] P0.4 [YOU] Fill in Project facts (every row fillable before the hackathon; the rest are filled in S0, S1, Y2 and M1)
 
 ### Day 1 · Thu Dec 17
-- [ ] S0 [YOU] Create the repo, add the kit, import **both** repos into SonarQube (night-crew + boltons-nightcrew), `/config vortex` (all done except Vortex: blocked, waiting for the organizers; see notes)
+- [x] S0 [YOU] Create the repo, add the kit, import **both** repos into SonarQube (night-crew + boltons-nightcrew), `/config vortex` (Vortex dropped: organizers confirmed it isn't needed, Dec 17)
 - [x] S1 [CC] Verify tools, read Omega docs, write `docs/OMEGA_NOTES.md` (Dec 17; plus `docs/TARGET_NOTES.md`; prompts 01, 04, 07, 09 updated)
 - [x] 01 [TIRION] Scaffold and CI
-- [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green (secret set 00:58 IST; automatic analysis off 17:35 IST; CI scan + gate **Passed** 17:45 IST; still to do: create `.env` from `.env.example`)
+- [x] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green (secret set 00:58 IST; automatic analysis off 17:35 IST; CI scan + gate **Passed** 17:45 IST; `.env` created and checked 19:10 IST: SonarQube token valid, Gemini key works)
 - [x] T1 [TIRION] Target repo CI with coverage
 - [x] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret 00:59 IST; automatic analysis off 17:55 IST; probe PR #1 registered checks `tests` + `SonarCloud Code Analysis`; main protected ~18:10 IST, admins included; PR #1 closed unmerged. The "failing test can't merge" half gets checked at M1)
 - [x] 02 [TIRION] State store and run log
@@ -169,7 +169,7 @@ Never put a token or key in this table.
   changing CLAUDE.md's Vortex precondition. Meanwhile S1 (research and `docs/OMEGA_NOTES.md`, no Tirion) can go ahead. Step 01
   waits for this decision.
 
-## Vortex switch-back list
+## Vortex switch-back list (resolved Dec 17: Vortex not needed, nothing to switch back)
 
 Decided Dec 17 (user): build without Vortex rather than wait for the organizers. Nothing built in the meantime
 needs redoing: CI analysis and the quality gate check the whole codebase on every push, and Vortex or MCP only adds
@@ -191,3 +191,7 @@ checks inside Tirion. When the organizers reply:
   `SonarCloud Code Analysis`, up-to-date not required, **admins included**, no force push or deletion. Direct pushes
   to the target's `main` no longer work for anyone, this account included, so any later target change (CI tweaks
   too) goes through a PR. The probe PR #1 showed `mergeStateStatus: CLEAN` once both checks passed.
+- **Dec 17, 18:58 IST · Organizers' answer** (Kunal Kushwaha, @everyone in the WeMakeDevs Discord): Vortex isn't needed.
+  Requirement: a public GitHub repo imported into SonarQube Cloud, with the quality gate passing on `main`; submit the
+  SonarQube project link. We already meet it, so CLAUDE.md, BUILD_PLAN's [FILM] step and RUNBOOK no longer mention
+  Vortex. `requireVortex` stays false; the SonarQube MCP server isn't needed.

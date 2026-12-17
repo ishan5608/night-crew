@@ -260,7 +260,7 @@ Done when the rehearsal ran without crashing, or you know exactly why it crashed
 
 ## Day 6 · Tue Dec 22: demo video and README
 
-- [ ] [FILM] One small, real improvement built live in Tirion with Vortex checks visible, for example "add a
+- [ ] [FILM] One small, real improvement built live in Tirion showing SonarQube's CI check and the green quality gate on the result (no Vortex: not needed, organizers Dec 17), for example "add a
       per-rule summary table to the morning report". Claude Code writes the prompt; you run `tirion` and record.
 - [ ] [YOU] Record and edit the demo video (script in `docs/RUNBOOK.md`). Upload as unlisted on YouTube.
 - [ ] [CC] Finish the README with the video link, results and screenshots.
