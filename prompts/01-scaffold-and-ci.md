@@ -21,8 +21,8 @@ Build the base of Night Crew, a TypeScript project. Create only what this step l
    targetRepo `{{TARGET_REPO}}`, upstreamRepo `{{UPSTREAM_REPO}}`, targetDir `{{TARGET_DIR}}`,
    testDir `{{TARGET_TEST_DIR}}`, Python `{{TARGET_PYTHON}}`, sonar baseUrl `{{SONAR_HOST}}`,
    organization `{{SONAR_ORG}}`, targetProjectKey `{{SONAR_PROJECT_TARGET}}`, models `{{MODEL_PLANNER}}`,
-   `{{MODEL_VERIFIER}}`, `{{MODEL_REPORTER}}`, timezone `{{TIMEZONE}}`, and `skipRules` / `skipPaths` from
-   `docs/TARGET_NOTES.md`. `.env.example` names `GEMINI_API_KEY` (Omega reads that name for `google:` models).
+   `{{MODEL_VERIFIER}}`, `{{MODEL_REPORTER}}`, timezone `{{TIMEZONE}}`, `skipRules` / `skipPaths` from
+   `docs/TARGET_NOTES.md`, and `requireVortex: false` (boolean, default false). `.env.example` names `GEMINI_API_KEY` (Omega reads that name for `google:` models).
 7. `src/lib/config.ts`: a zod schema for the whole config; `loadConfig(path?)` reads the file, loads `.env` with
    dotenv, and throws one clear error that lists every invalid field.
 8. `src/lib/exec.ts`: `run(cmd: string[], opts: { cwd?: string; timeoutMs: number; env?: Record<string, string>;

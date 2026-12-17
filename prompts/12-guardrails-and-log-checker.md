@@ -12,7 +12,8 @@ Read `AGENTS.md` and `docs/SPEC.md` sections 8.4 and 10 first.
      errors, without using an attempt;
    - pacing with `minMinutesPerItem`;
    - masking: one test runs a whole fake run and asserts no token-like string reaches either log file.
-2. **Preflight** at start, before any work: `gh auth status`; `tirion vortex status`; a SonarQube call with the
+2. **Preflight** at start, before any work: `gh auth status`; `tirion vortex status` (a failure only logs
+   `vortex_unavailable` unless `config.requireVortex` is true); a SonarQube call with the
    token; the model provider key is set; the target folder is on a clean `main` equal to `origin/main`; the queue
    has at least `minQueueToStart` items after a scan. If any check fails, log `preflight_fail` with the reason,
    print a clear message, and exit 1 without starting. Log `preflight_ok` otherwise.

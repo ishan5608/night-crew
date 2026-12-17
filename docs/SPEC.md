@@ -543,7 +543,7 @@ settings (`$TIRION_HOME/config/user-settings.toml`).
 | Network drops | Tirion exit 75, SonarQube/GitHub network errors: wait 1, 2, 4... up to 10 min | Doesn't use an attempt |
 | Secrets | Tokens only in env; masked in every log line | `mask.ts`: exact values of env vars named `*TOKEN*`, `*KEY*`, `*SECRET*`, plus patterns `sq[pua]_[A-Za-z0-9]{20,}`, `gh[pousr]_[A-Za-z0-9]{20,}`, `sk-[A-Za-z0-9_-]{20,}`, `AIza[0-9A-Za-z_-]{30,}` |
 | Pacing | `minMinutesPerItem` (0 = off) | For provider rate limits |
-| Preflight | Refuse to start unless all pass | `gh auth status`; `tirion vortex status`; SonarQube token works; provider key present; target on clean, current `main`; queue ≥ `minQueueToStart` |
+| Preflight | Refuse to start unless all pass | `gh auth status`; `tirion vortex status` (warning only, unless `requireVortex`: Vortex isn't on the Free plan); SonarQube token works; provider key present; target on clean, current `main`; queue ≥ `minQueueToStart` |
 
 ---
 

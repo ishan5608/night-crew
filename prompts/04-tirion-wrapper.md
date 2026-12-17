@@ -6,7 +6,9 @@ Omega step can call: inputs in, result out, no global state.
 
 ## Create `src/lib/tirion.ts`
 
-1. `preflight(cmdPrefix)`: run `<cmd> vortex status` (exit 1 → throw `VortexNotReadyError`) and
+1. `preflight(cmdPrefix, { requireVortex })`: run `<cmd> vortex status`; exit 1 → throw `VortexNotReadyError` only
+   when `config.requireVortex` is true (default **false**, because Vortex isn't on the Free plan), otherwise
+   return `vortexReady: false` and let the caller log `vortex_unavailable` once. Then run
    `<cmd> doctor --json` (parse `{ schema, command, data | error }`; throw on `error`).
 2. `runFix({ cmdPrefix, briefPath, cwd, timeoutSec, vortexProject, sessionId?, onSpawn? })`:
    - args: `--prompt @<briefPath> --cd <cwd> --access auto --prompt-permission-mode fail-on-ask --timeout <timeoutSec>
@@ -33,7 +35,8 @@ forever when `FAKE_TIRION_HANG=1`. Use `cmdPrefix: ['node', 'tests/fixtures/fake
 - `TIRION_VORTEX_PROJECT` reaches the child.
 - Bad JSON → failed with `rawStdout`.
 - A hang is killed at the timeout.
-- `preflight` throws `VortexNotReadyError` when `vortex status` exits 1.
+- `preflight` throws `VortexNotReadyError` when `vortex status` exits 1 and `requireVortex` is true; otherwise it
+  returns `vortexReady: false`.
 
 ## Done when
 

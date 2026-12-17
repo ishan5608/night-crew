@@ -14,7 +14,8 @@ unchecked step in `docs/PROGRESS.md`.
 3. Check the step's prompt in `prompts/` against the code so far and `docs/OMEGA_NOTES.md`. Improve it if
    needed (under about 60 lines) and commit the prompt change. Then write `.tirion/<step>.filled.md` with
    every `{{PLACEHOLDER}}` replaced from Project facts. If a fact is missing, ask the human and stop.
-4. Run `tirion vortex status`, then run Tirion headless exactly as `CLAUDE.md` says. Save the result JSON.
+4. Run `tirion vortex status` (if it isn't ready, continue and note "Vortex unavailable" in the step log; see
+   `CLAUDE.md`), then run Tirion headless exactly as `CLAUDE.md` says. Save the result JSON.
 5. Run `npm run typecheck`, `npm run lint`, `npm test` (if they exist yet), then use the `reviewer` subagent
    on the uncommitted diff.
 6. If there are failures or the reviewer says NEEDS FIXES, write `.tirion/<step>.fixK.md` with the exact

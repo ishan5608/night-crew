@@ -157,3 +157,22 @@ Never put a token or key in this table.
 - **Dec 17 · Decision:** wait for the organizers' reply in the Discord thread before setting up the SonarQube MCP server or
   changing CLAUDE.md's Vortex precondition. Meanwhile S1 (research and `docs/OMEGA_NOTES.md`, no Tirion) can go ahead. Step 01
   waits for this decision.
+
+## Vortex switch-back list
+
+Decided Dec 17 (user): build without Vortex rather than wait for the organizers. Nothing built in the meantime
+needs redoing: CI analysis and the quality gate check the whole codebase on every push, and Vortex or MCP only adds
+checks inside Tirion. When the organizers reply:
+
+- **If they say the hosted SonarQube MCP server is fine:**
+  1. `tirion mcp add sonarqube_ci --user --transport http --url <EU hosted MCP URL> --bearer-token-env-var
+     SONARQUBE_TOKEN --http-header SONARQUBE_ORG=ishan5608 --enabled-tool get_project_quality_gate_status
+     --enabled-tool search_sonar_issues_in_projects --required`, plus one `allow` rule per tool,
+     `MCP(mcp__sonarqube_ci__<tool>)` (discussion #4). Confirm the EU URL first.
+  2. prompts/05 Builder brief: "before finishing, check the target's issues and quality gate with the sonarqube_ci tools".
+  3. BUILD_PLAN Day 6 [FILM] and RUNBOOK lines 21, 63, 77: say "SonarQube MCP checks" instead of "Vortex checks".
+- **If they give the org Vortex access:** rerun `/config vortex` (the connection is already saved, choose "Retry
+  Vortex setup"); set `requireVortex: true` in `config/crew.config.json`; change CLAUDE.md's `vortex status` line
+  back to "stop and tell the human"; restore `.claude/commands/next-step.md` step 4 and prompts 04 and 12's
+  preflight wording.
+- **Either way:** the README ("How Tirion and SonarQube are used") states exactly what was used and when.
