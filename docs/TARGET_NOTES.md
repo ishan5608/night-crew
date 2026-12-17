@@ -49,3 +49,14 @@ S5779 `formatutils.py:184` (assert inside try/except AssertionError), pythonbugs
 S3776 complexity refactors are the most demo-worthy Tirion work.
 
 **Workload:** roughly 150–190 workable items after skips, about 4–5 nights at ~40 items a night.
+
+## CI checks on the crew's PRs (Dec 17, after M1's first PR)
+
+- **Required on `main`** (branch protection, admins included): `tests` (CI), `SonarCloud Code Analysis`, and **`3.7`**
+  (from `tests.yaml`, on ubuntu-22.04). `3.7` is the real check that a fix stays Python 3.7-compatible. The
+  Gatekeeper's `gh pr checks --required` picks all three up.
+- **Known non-blocking failures:** `3.8` and `3.9` fail at `actions/setup-python` on every PR (the current ubuntu
+  runner no longer installs those EOL Pythons). This is infrastructure, not the crew's changes. Expect a `gate_warning` for them
+  on every item, and say so once in the morning report. `Mac` is often still queued at merge time.
+- A PR that changed only `docs/**`, `*.md` or `*.rst` would never get a `3.7` result (`tests.yaml` ignores those paths)
+  and would wait until the gate times out. The crew never makes such PRs.

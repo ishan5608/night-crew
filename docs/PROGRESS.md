@@ -207,3 +207,4 @@ checks inside Tirion. When the organizers reply:
   ubuntu runner can't install those EOL versions), which is infrastructure, not our change, and fails on every PR; Mac was still queued.
   Known gap: Tirion cost isn't added to `CrewState.budgetSpentUsd` yet (step 09). `runs/` isn't gitignored by design:
   commit run folders only after `log:check`, and never `git add -A` while runs exist.
+- **Dec 17 · `3.7` is now a required check** on the target's `main` (user's decision after PR #2), so a fix can't merge if it breaks Python 3.7. Details in `docs/TARGET_NOTES.md`.
