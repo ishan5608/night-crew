@@ -44,6 +44,11 @@
   "needsPersonRules": ["python:S4790", "python:S2612", "pythonsecurity:S8707", "python:S1244"],
   "skipPaths": ["tests/**", "misc/**", "docs/**", "pyproject.toml"],
   "flakyTests": [],
+  "briefConstraints": [
+    "boltons declares `requires-python >=3.7`: no walrus (3.8), no `match` (3.10), no `list[int]`-style generics (3.9), no `hashlib.*(usedforsecurity=...)` (3.9), no `str.removeprefix` (3.9).",
+    "Public API is off-limits: don't rename, remove or reorder public functions, methods, classes or parameters.",
+    "Inside Tirion's sandbox, run tests with `-k \"not netstring\"`: Tirion blocks sockets, so the two `test_socketutils_netstring*` tests always fail there (they pass outside). The Gatekeeper runs the full suite."
+  ],
   "coverage": { "fileThreshold": 80, "minUncoveredLines": 10, "minGainPoints": 1, "maxQueued": 15 },
   "report": { "postIssue": false }
 }

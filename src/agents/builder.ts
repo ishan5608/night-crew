@@ -1,0 +1,514 @@
+/**
+ * Builder (SPEC 5.3 and the Builder rows of section 6): PLANNED → BRANCHED → FIXED → TESTED, and REWORK → FIXED.
+ * Every step checks git (and GitHub, when given) before it acts, so each step is safe to run twice.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { CrewConfig } from "../lib/config.js";
+import { run } from "../lib/exec.js";
+import { Git } from "../lib/git.js";
+import type { PullRequest } from "../lib/github.js";
+import type { RunLog } from "../lib/log.js";
+import { runFix, type RunFixResult, type Runner } from "../lib/tirion.js";
+import type { Brief, CrewState, ItemState, WorkItem } from "../lib/types.js";
+import { isTestFile, matchesAny } from "./scout.js";
+
+/** Waits before rerunning Tirion after exit 75; a fourth connection loss counts as an attempt. */
+export const RETRY_DELAYS_MS: readonly number[] = [60_000, 120_000, 240_000];
+const TAIL_CHARS = 600;
+const FINAL_LINE = "Do not commit, push, or create branches.";
+
+export interface BuilderItems {
+  get(id: string): WorkItem | undefined;
+  upsert(item: WorkItem): WorkItem;
+  transition(id: string, to: ItemState, note?: string, opts?: { reconcile?: boolean }): WorkItem;
+}
+
+export interface BuilderCrew {
+  update(patch: Partial<CrewState>): CrewState;
+}
+
+export type GitPort = Pick<
+  Git,
+  | "fetch"
+  | "remoteBranchExists"
+  | "localBranchExists"
+  | "commitsAhead"
+  | "checkoutFresh"
+  | "checkout"
+  | "currentBranch"
+  | "headSha"
+  | "changedFiles"
+  | "isDirty"
+  | "discardChanges"
+  | "diffStat"
+  | "deletedFiles"
+  | "removedTestDefs"
+  | "stageFiles"
+  | "commit"
+  | "deleteLocalBranch"
+>;
+
+export interface PrFinder {
+  findPr(branch: string): Promise<PullRequest | null>;
+}
+
+export interface BuilderOptions {
+  config: CrewConfig;
+  items: BuilderItems;
+  crew: BuilderCrew;
+  /** Night Crew's `state/` folder; made absolute. */
+  stateDir: string;
+  git?: GitPort;
+  github?: PrFinder;
+  /** Runs Tirion and the tests (`exec.run` by default). */
+  runner?: Runner;
+  log?: RunLog;
+  sleep?: (ms: number) => Promise<void>;
+  /** Rule description for the brief (`api/rules/show`); the SonarQube message is used when absent. */
+  ruleText?: (rule: string) => Promise<string>;
+  /** Everything runs except `push`. */
+  dryRun?: boolean;
+}
+
+type Outcome = { kind: "ok" } | { kind: "fail"; reason: string } | { kind: "needs_person"; reason: string };
+
+// ---- brief ----
+
+function linesText(item: WorkItem): string {
+  return item.lines ? `${item.lines[0]}-${item.lines[1]}` : "";
+}
+
+function where(item: WorkItem): string {
+  const lines = linesText(item);
+  return lines ? `${item.file}:${lines}` : item.file;
+}
+
+function doLine(item: WorkItem, testDir: string): string {
+  const message = item.message ? ` (${item.message})` : "";
+  switch (item.kind) {
+    case "complexity":
+      return `Reduce the cognitive complexity of the function at ${where(item)} to 15 or less by extracting helpers${message}. Keep behaviour identical.`;
+    case "hotspot":
+      return "Review this security hotspot. If it's a real risk, fix it with the smallest change. If it's safe as written, change nothing and start your final answer with `SAFE:` and the reason.";
+    case "coverage": {
+      const pct = item.coverageBefore === undefined ? "" : ` (coverage now ${item.coverageBefore}%)`;
+      return `Write new tests for ${item.file}${pct} in ${testDir}, matching the repo's test style. Don't change any non-test file, use the network, or sleep.`;
+    }
+    default:
+      return `Fix finding ${item.rule ?? "(no rule)"}${message} at ${where(item)}. Keep behaviour identical.`;
+  }
+}
+
+function dontLines(item: WorkItem): string[] {
+  if (item.kind === "coverage") {
+    return ["change any non-test file", "use the network or sleep", "commit, push or create branches"];
+  }
+  return ["rename or change public functions", "edit or delete tests", "touch other files", "commit, push or create branches"];
+}
+
+/** The template brief of SPEC 5.2 (the Planner replaces it with a model-written one). */
+export function briefFromTemplate(item: WorkItem, ruleText: string, testDir = "tests"): Brief {
+  const brief: Brief = {
+    itemId: item.id,
+    title: item.title,
+    file: item.file,
+    do: doLine(item, testDir),
+    dont: dontLines(item),
+    doneWhen: "the test suite passes and SonarQube finds no new issues in the changed code.",
+    allowedFiles: item.kind === "coverage" ? [`${testDir.replace(/\/+$/, "")}/**`] : [item.file],
+  };
+  if (item.rule !== undefined) brief.rule = item.rule;
+  if (ruleText.trim() !== "") brief.ruleSummary = ruleText.trim();
+  if (item.lines !== undefined) brief.lines = item.lines;
+  if (item.lastFailure !== undefined) brief.previousFailure = item.lastFailure;
+  return brief;
+}
+
+/** Brief as the Markdown file Tirion reads. Always ends with the constraints and the no-commit line. */
+export function renderBrief(brief: Brief, constraints: readonly string[]): string {
+  const head = brief.rule ? `${brief.itemId} · ${brief.rule}` : brief.itemId;
+  const lines = brief.lines ? `, lines ${brief.lines[0]}-${brief.lines[1]}` : "";
+  const out = [`Item: ${head} · ${brief.title}`, `File: ${brief.file}${lines}`];
+  if (brief.ruleSummary) out.push(`Rule: ${brief.ruleSummary}`);
+  out.push(
+    `Do: ${brief.do}`,
+    `Don't: ${brief.dont.join(", ")}.`,
+    `Allowed files: ${brief.allowedFiles.join(", ")}`,
+    `Done when: ${brief.doneWhen}`,
+  );
+  if (brief.previousFailure) out.push(`Previous attempt failed because: ${brief.previousFailure}`);
+  if (constraints.length > 0) out.push("", "Constraints:", ...constraints.map((c) => `- ${c}`));
+  out.push("", FINAL_LINE);
+  return `${out.join("\n")}\n`;
+}
+
+const FAILURE_PREFIX = "Previous attempt failed because:";
+
+/**
+ * Update an existing brief (e.g. the Planner's) for a retry: exactly one `Previous attempt failed because:` line
+ * when `lastFailure` is set (placed before the "Constraints:" block, else at the end), and the no-commit line last.
+ */
+export function refreshBrief(text: string, lastFailure?: string): string {
+  const body = text
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== FINAL_LINE && !(lastFailure !== undefined && line.startsWith(FAILURE_PREFIX)));
+  while (body.length > 0 && body[body.length - 1]?.trim() === "") body.pop();
+  if (lastFailure !== undefined) {
+    const failure = `${FAILURE_PREFIX} ${lastFailure}`;
+    const at = body.indexOf("Constraints:");
+    if (at === -1) body.push(failure);
+    else body.splice(body[at - 1]?.trim() === "" ? at - 1 : at, 0, failure);
+  }
+  return `${[...body, "", FINAL_LINE].join("\n")}\n`;
+}
+
+/** The `Allowed files:` line of a brief file, or null when it has none. */
+export function allowedFilesIn(text: string): string[] | null {
+  const line = text.split(/\r?\n/).find((l) => l.startsWith("Allowed files:"));
+  if (line === undefined) return null;
+  const files = line
+    .slice("Allowed files:".length)
+    .split(",")
+    .map((f) => f.trim().replace(/^`|`$/g, ""))
+    .filter((f) => f !== "");
+  return files.length > 0 ? files : null;
+}
+
+export function commitMessage(item: WorkItem): string {
+  const keys = item.sonarKeys.length > 0 ? ` [sonar ${item.sonarKeys.join(", ")}]` : "";
+  return `${item.id}: ${item.title}${keys}`;
+}
+
+export function isSafeAnswer(text: string | null): boolean {
+  return (text ?? "").trimStart().startsWith("SAFE:");
+}
+
+function tail(text: string): string {
+  const t = text.trim();
+  return t.length > TAIL_CHARS ? `…${t.slice(-TAIL_CHARS)}` : t;
+}
+
+function envWith(extra: Record<string, string>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  return { ...env, ...extra };
+}
+
+const PR_STATE: Readonly<Record<string, ItemState>> = { OPEN: "PR_OPEN", MERGED: "MERGED" };
+
+function tirionFailure(result: RunFixResult): string {
+  const detail = tail(result.finalText ?? result.stderrTail);
+  const outcome = result.outcomeStatus ? ` (${result.outcomeStatus})` : "";
+  return `Tirion ${result.status}${outcome}${detail ? `: ${detail}` : ""}`;
+}
+
+const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+// ---- builder ----
+
+export class Builder {
+  private readonly config: CrewConfig;
+  private readonly items: BuilderItems;
+  private readonly crew: BuilderCrew;
+  private readonly stateDir: string;
+  private readonly git: GitPort;
+  private readonly github: PrFinder | undefined;
+  private readonly runner: Runner;
+  private readonly log: RunLog | undefined;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly ruleText: ((rule: string) => Promise<string>) | undefined;
+
+  constructor(opts: BuilderOptions) {
+    this.config = opts.config;
+    this.items = opts.items;
+    this.crew = opts.crew;
+    this.stateDir = resolve(opts.stateDir);
+    this.runner = opts.runner ?? run;
+    this.git = opts.git ?? new Git(opts.config, { runner: this.runner, dryRun: opts.dryRun ?? false });
+    this.github = opts.github;
+    this.log = opts.log;
+    this.sleep = opts.sleep ?? defaultSleep;
+    this.ruleText = opts.ruleText;
+  }
+
+  /** Run the Builder step for the item's current state; other states are left alone. */
+  async step(id: string): Promise<WorkItem> {
+    const item = this.mustGet(id);
+    switch (item.state) {
+      case "PLANNED":
+        return this.branch(item);
+      case "BRANCHED":
+        return this.fix(item);
+      case "FIXED":
+        return this.test(item);
+      case "REWORK":
+        return this.rework(item);
+      default:
+        return item;
+    }
+  }
+
+  briefPath(id: string): string {
+    return join(this.stateDir, "briefs", `${id}.md`);
+  }
+
+  // ---- PLANNED → BRANCHED ----
+
+  async branch(item: WorkItem): Promise<WorkItem> {
+    const branch = this.branchOf(item);
+    await this.git.fetch();
+    const jumped = await this.jumpToPr(item, branch);
+    if (jumped) return jumped;
+    const ahead = (await this.git.remoteBranchExists(branch)) ? await this.git.commitsAhead(`origin/${branch}`) : 0;
+    if (ahead > 0) {
+      this.emit("reconciled", item, `origin/${branch} already has ${ahead} commit(s) ahead of origin/main; skipping to FIXED.`);
+      return this.items.transition(item.id, "FIXED", `remote branch ${ahead} ahead`);
+    }
+    await this.git.checkoutFresh(branch);
+    this.emit("branch_created", item, `No remote work found; created ${branch} from origin/main.`);
+    return this.items.transition(item.id, "BRANCHED");
+  }
+
+  private async jumpToPr(item: WorkItem, branch: string): Promise<WorkItem | null> {
+    const pr = this.github ? await this.github.findPr(branch) : null;
+    const to = pr ? PR_STATE[pr.state.toUpperCase()] : undefined;
+    if (!pr || !to) return null;
+    this.items.upsert({ ...this.mustGet(item.id), prNumber: pr.number, prUrl: pr.url });
+    this.emit("reconciled", item, `PR #${pr.number} for ${branch} is ${pr.state}; moving to ${to}.`);
+    return this.items.transition(item.id, to, `PR #${pr.number} ${pr.state}`, { reconcile: true });
+  }
+
+  // ---- BRANCHED → FIXED ----
+
+  async fix(item: WorkItem): Promise<WorkItem> {
+    const branch = this.branchOf(item);
+    const ahead = (await this.git.localBranchExists(branch)) ? await this.git.commitsAhead(branch) : 0;
+    if (ahead > 0) {
+      this.emit("reconciled", item, `${branch} already has ${ahead} commit(s) ahead of origin/main; skipping to FIXED.`);
+      return this.items.transition(item.id, "FIXED", `local branch ${ahead} ahead`);
+    }
+    await this.cleanTree(item);
+    await this.ensureOnBranch(branch, true);
+    const outcome = await this.tirionAndCommit(item);
+    if (outcome.kind === "ok") return this.items.transition(item.id, "FIXED");
+    if (outcome.kind === "needs_person") return this.needsPerson(item.id, outcome.reason);
+    return this.failedAttempt(item.id, outcome.reason);
+  }
+
+  // ---- FIXED → TESTED ----
+
+  async test(item: WorkItem): Promise<WorkItem> {
+    await this.ensureOnBranch(this.branchOf(item), false);
+    const covDir = join(this.stateDir, "cov");
+    mkdirSync(covDir, { recursive: true });
+    const res = await this.withChild((onSpawn) =>
+      this.runner(this.config.testCmd, {
+        cwd: this.config.targetDir,
+        env: envWith({ COVERAGE_FILE: join(covDir, `.coverage.${item.id}`) }),
+        timeoutMs: this.config.testTimeoutSec * 1000,
+        onSpawn,
+      }),
+    );
+    if (res.code === 0 && !res.timedOut) {
+      this.emit("tests_pass", item, `Tests passed in ${Math.round(res.durationMs / 1000)} s.`);
+      return this.items.transition(item.id, "TESTED");
+    }
+    const why = res.timedOut ? `timed out after ${this.config.testTimeoutSec} s` : `exit ${String(res.code)}`;
+    const reason = `tests failed (${why}): ${tail(res.stdout || res.stderr)}`;
+    this.emit("tests_fail", item, `Tests failed (${why}).`, { tail: tail(res.stdout || res.stderr) });
+    return this.failedAttempt(item.id, reason);
+  }
+
+  // ---- REWORK → FIXED ----
+
+  async rework(item: WorkItem): Promise<WorkItem> {
+    const branch = this.branchOf(item);
+    const head = await this.branchHead(branch);
+    if (item.reworkBaseSha !== undefined && head !== null && head !== item.reworkBaseSha) {
+      this.emit("reconciled", item, `${branch} moved past ${item.reworkBaseSha.slice(0, 8)}; skipping to FIXED.`);
+      return this.items.transition(item.id, "FIXED", "branch head moved since rework started");
+    }
+    this.emit("rework", item, `Reworking ${branch} on top of ${(head ?? "?").slice(0, 8)}: ${item.lastFailure ?? "no reason given"}`);
+    await this.cleanTree(item);
+    await this.ensureOnBranch(branch, false);
+    const outcome = await this.tirionAndCommit(item);
+    if (outcome.kind === "ok") return this.items.transition(item.id, "FIXED", "rework commit");
+    return this.failedAttempt(item.id, outcome.reason);
+  }
+
+  // ---- shared steps ----
+
+  private async tirionAndCommit(item: WorkItem): Promise<Outcome> {
+    const brief = await this.writeBrief(item);
+    const result = await this.runTirion(item.id);
+    if (typeof result === "string") return { kind: "fail", reason: result };
+    const changed = await this.git.changedFiles();
+    if (changed.length === 0) return this.emptyDiff(item, result);
+    const problem = await this.ruleCheck(changed, brief.allowedFiles);
+    if (problem !== null) {
+      this.emit("rule_check_fail", this.mustGet(item.id), `Rule check failed: ${problem}`);
+      return { kind: "fail", reason: problem };
+    }
+    await this.git.stageFiles(changed);
+    const sha = await this.git.commit(commitMessage(item));
+    this.emit("committed", item, `Committed ${changed.length} file(s) as ${sha.slice(0, 8)}.`, { files: changed, sha });
+    return { kind: "ok" };
+  }
+
+  private emptyDiff(item: WorkItem, result: RunFixResult): Outcome {
+    if (item.kind === "hotspot" && isSafeAnswer(result.finalText)) {
+      return { kind: "needs_person", reason: (result.finalText ?? "").trim() };
+    }
+    return { kind: "fail", reason: "Tirion finished without changing any file" };
+  }
+
+  /** Reuse an existing brief file (the Planner's), refreshing its failure line; write the template only when missing. */
+  private async writeBrief(item: WorkItem): Promise<Brief> {
+    const path = this.briefPath(item.id);
+    if (existsSync(path)) {
+      const text = readFileSync(path, "utf8");
+      writeFileSync(path, refreshBrief(text, item.lastFailure));
+      const brief = briefFromTemplate(item, item.message ?? "", this.config.testDir);
+      return { ...brief, allowedFiles: allowedFilesIn(text) ?? brief.allowedFiles };
+    }
+    const brief = briefFromTemplate(item, await this.ruleSummary(item), this.config.testDir);
+    mkdirSync(join(this.stateDir, "briefs"), { recursive: true });
+    writeFileSync(path, renderBrief(brief, this.config.briefConstraints));
+    return brief;
+  }
+
+  private async ruleSummary(item: WorkItem): Promise<string> {
+    if (item.rule === undefined || this.ruleText === undefined) return item.message ?? "";
+    try {
+      return await this.ruleText(item.rule);
+    } catch {
+      return item.message ?? "";
+    }
+  }
+
+  /** Run Tirion; exit 75 reruns after 1, 2, 4 minutes without using an attempt. Returns a failure reason on failure. */
+  private async runTirion(id: string): Promise<RunFixResult | string> {
+    for (let rerun = 0; ; rerun++) {
+      const result = await this.runTirionOnce(id);
+      if (result.status === "done") return result;
+      if (result.status !== "retryable") return tirionFailure(result);
+      const delay = RETRY_DELAYS_MS[rerun];
+      if (delay === undefined) return `Tirion lost the provider connection ${rerun + 1} times (exit 75)`;
+      this.emit("tirion_retryable", this.mustGet(id), `Tirion lost the provider connection; rerun in ${delay / 60_000} min.`);
+      await this.sleep(delay);
+    }
+  }
+
+  private async runTirionOnce(id: string): Promise<RunFixResult> {
+    const before = this.mustGet(id);
+    this.emit("tirion_start", before, `Tirion started fixing ${before.rule ?? before.kind} (attempt ${before.attempts + 1}).`);
+    const result = await this.withChild((onSpawn) =>
+      runFix({
+        cmdPrefix: this.config.tirion.command,
+        briefPath: this.briefPath(id),
+        cwd: this.config.targetDir,
+        timeoutSec: this.config.tirion.timeoutSec,
+        vortexProject: this.config.sonar.targetProjectKey,
+        onSpawn,
+        runner: this.runner,
+      }),
+    );
+    const item = this.mustGet(id);
+    const sessions = result.sessionId ? [...item.tirionSessionIds, result.sessionId] : item.tirionSessionIds;
+    const saved = this.items.upsert({ ...item, tirionSessionIds: sessions, costUsd: item.costUsd + (result.costUsd ?? 0) });
+    this.emit("tirion_end", saved, `Tirion ended: ${result.status}${result.outcomeStatus ? ` (${result.outcomeStatus})` : ""}.`, {
+      sessionId: result.sessionId,
+      costUsd: result.costUsd,
+      durationMs: result.durationMs,
+    });
+    return result;
+  }
+
+  private async ruleCheck(changed: string[], allowed: readonly string[]): Promise<string | null> {
+    const outside = changed.filter((f) => !matchesAny(f, allowed));
+    if (outside.length > 0) return `changed files outside allowedFiles (${allowed.join(", ")}): ${outside.join(", ")}`;
+    const stat = await this.git.diffStat("HEAD");
+    if (stat.changedLines > this.config.maxChangedLines) {
+      return `changed ${stat.changedLines} lines, more than maxChangedLines ${this.config.maxChangedLines}`;
+    }
+    const deletedTests = (await this.git.deletedFiles("HEAD")).filter((f) => isTestFile(f, this.config.testDir));
+    if (deletedTests.length > 0) return `deleted test files: ${deletedTests.join(", ")}`;
+    const removed = await this.git.removedTestDefs("HEAD");
+    if (removed.length > 0) return `removed test functions: ${removed.map((l) => l.replace(/^-\s*/, "")).join("; ")}`;
+    return null;
+  }
+
+  /** Attempt rules: attempts++, lastFailure; back to PLANNED, or SKIPPED at the limit or once the branch is published. */
+  private async failedAttempt(id: string, reason: string): Promise<WorkItem> {
+    const item = this.mustGet(id);
+    const attempts = item.attempts + 1;
+    const published = item.prNumber !== undefined || item.state === "REWORK";
+    const skip = attempts >= this.config.maxAttemptsPerItem || published;
+    this.items.upsert({ ...item, attempts, lastFailure: reason, ...(skip ? { skipReason: reason } : {}) });
+    await this.git.discardChanges();
+    if (skip) {
+      this.emit("skipped", this.mustGet(id), `Skipped after ${attempts} attempt(s): ${reason}`);
+      return this.items.transition(id, "SKIPPED", reason);
+    }
+    await this.git.deleteLocalBranch(this.branchOf(item));
+    this.emit("retry", this.mustGet(id), `Attempt ${attempts} failed: ${reason}. Back to PLANNED.`);
+    return this.items.transition(id, "PLANNED", reason);
+  }
+
+  private async needsPerson(id: string, reason: string): Promise<WorkItem> {
+    const item = this.items.upsert({ ...this.mustGet(id), needsPersonReason: reason });
+    await this.git.discardChanges();
+    await this.git.deleteLocalBranch(this.branchOf(item));
+    this.emit("needs_person", item, `Needs a person: ${reason}`);
+    return this.items.transition(id, "NEEDS_PERSON", reason);
+  }
+
+  private async cleanTree(item: WorkItem): Promise<void> {
+    if (!(await this.git.isDirty())) return;
+    await this.git.discardChanges();
+    this.emit("cleanup", item, "Discarded unfinished edits in the target tree.");
+  }
+
+  private async ensureOnBranch(branch: string, fresh: boolean): Promise<void> {
+    if ((await this.git.currentBranch()) === branch) return;
+    if (fresh) await this.git.checkoutFresh(branch);
+    else await this.git.checkout(branch);
+  }
+
+  /** Local branch head, else the remote one, else null. */
+  private async branchHead(branch: string): Promise<string | null> {
+    if (await this.git.localBranchExists(branch)) return this.git.headSha(branch);
+    await this.git.fetch();
+    return (await this.git.remoteBranchExists(branch)) ? this.git.headSha(`origin/${branch}`) : null;
+  }
+
+  /** Save the child pid in `CrewState.childPid` while `fn` runs, and clear it after. */
+  private async withChild<T>(fn: (onSpawn: (pid: number) => void) => Promise<T>): Promise<T> {
+    try {
+      return await fn((pid) => this.crew.update({ childPid: pid }));
+    } finally {
+      this.crew.update({ childPid: undefined });
+    }
+  }
+
+  private branchOf(item: WorkItem): string {
+    if (item.branch !== undefined) return item.branch;
+    const branch = `${this.config.branchPrefix}${item.id}`;
+    this.items.upsert({ ...item, branch });
+    return branch;
+  }
+
+  private mustGet(id: string): WorkItem {
+    const item = this.items.get(id);
+    if (!item) throw new Error(`unknown item ${id}`);
+    return item;
+  }
+
+  private emit(event: string, item: WorkItem, msg: string, data?: Record<string, unknown>): void {
+    const fields = { item: item.id, attempt: item.attempts + 1, ...(data ? { data } : {}) };
+    this.log?.event("builder", event, msg, fields);
+  }
+}

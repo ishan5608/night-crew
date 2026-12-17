@@ -49,6 +49,7 @@ export const configSchema = z
     needsPersonRules: z.array(nonEmpty).default([]),
     skipPaths: z.array(nonEmpty),
     flakyTests: z.array(nonEmpty),
+    briefConstraints: z.array(nonEmpty).default([]),
     coverage: z
       .object({
         fileThreshold: z.number().min(0).max(100),
