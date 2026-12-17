@@ -49,7 +49,7 @@ Never put a token or key in this table.
 - [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green (secret set 00:58 IST; automatic analysis off 17:35 IST; CI scan + gate **Passed** 17:45 IST; still to do: create `.env` from `.env.example`)
 - [x] T1 [TIRION] Target repo CI with coverage
 - [x] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret 00:59 IST; automatic analysis off 17:55 IST; probe PR #1 registered checks `tests` + `SonarCloud Code Analysis`; main protected ~18:10 IST, admins included; PR #1 closed unmerged. The "failing test can't merge" half gets checked at M1)
-- [ ] 02 [TIRION] State store and run log
+- [x] 02 [TIRION] State store and run log
 - [ ] 03 [TIRION] SonarQube client and Scout (`npm run scout` lists 60+ items)
 - [ ] H1 [YOU] Review new hotspots on night-crew
 
@@ -99,6 +99,7 @@ Never put a token or key in this table.
 | S1 | Dec 17 | probe `sess_cbe2d53a2d7f27ea` (A1) | 0 (Claude plan, estimate only) | n/a (docs only) | Omega 1.4.2 verified, OMEGA_NOTES + TARGET_NOTES written, prompts 01/04/07/09 updated |
 | 01 | Dec 17 | `sess_d4a08f91ee155330` (+ fix1 CI action versions, fix2 SonarQube S4036) | 2.13 (Claude plan, estimate) | **Passed** (new code: coverage 92.6%, 0 issues) | Vortex unavailable (free plan). SonarQube found S4036 in exec.ts; Tirion fixed it in the same session |
 | T1 | Dec 17 | `sess_c91252264c3aba68` | 0.32 (Claude plan, estimate) | target main **OK** (coverage 75.4% imported) | target commit `7986291`: ci.yml (tests + coverage + scan), sonar.python.version 3.7–3.14, publish.yml disabled, tests.yaml kept. 621 tests pass outside Tirion's sandbox |
+| 02 | Dec 17 | `sess_c6ee1c6deca4ada1` | 1.16 (Claude plan, estimate) | **Passed** first try (new code: coverage 95.1%, 0 issues, 0 hotspots) | commit `98a9461`, no fix rounds. Reviewed: SPEC 6 transitions incl. reality-check arrows, fsync+rename atomic write, sync masked log appends |
 
 ## Runs
 
