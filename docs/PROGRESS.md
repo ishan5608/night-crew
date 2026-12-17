@@ -58,7 +58,7 @@ Never put a token or key in this table.
 - [x] A1 [CC + YOU] Tirion access check in the target folder (done early Dec 17: `--access auto` + `fail-on-ask` works; sandbox blocks sockets; see OMEGA_NOTES §4)
 - [x] 05 [TIRION] git and GitHub helpers, Builder
 - [x] 06 [TIRION] Gatekeeper and the simple runner
-- [ ] M1 [YOU + CC] First real fixes, manual restart, `docs/MEASUREMENTS.md`
+- [ ] M1 [YOU + CC] First real fixes, manual restart, `docs/MEASUREMENTS.md` (1/3 done: dry run `2026-12-17-2311` and first real fix `2026-12-17-2315` merged PR #2; still to do: `--max-items 3`, the manual pull-the-plug test, MEASUREMENTS.md, budget)
 
 ### Day 3 · Sat Dec 19
 - [ ] 07 [TIRION] Planner and verifier
@@ -198,3 +198,12 @@ checks inside Tirion. When the organizers reply:
   SonarQube project link. We already meet it, so CLAUDE.md, BUILD_PLAN's [FILM] step and RUNBOOK no longer mention
   Vortex. `requireVortex` stays false; the SonarQube MCP server isn't needed.
 - **Dec 17 · Decide at M1:** whether the target's `3.7` job (tests.yaml matrix) becomes a required check. Watch it on the first real PR.
+- **Dec 17, 23:11–23:17 IST · M1, first real fix:** dry run `2026-12-17-2311`: Scout queued 152 items (143 + 8
+  NEEDS_PERSON + NC-021), Tirion fixed NC-021 (`os.umask(2)` → `os.umask(0o002)`, same value) in 41 s, session
+  `sess_6e9753ffd380e21d`, ~$0.09, full tests passed, stopped at TESTED, nothing pushed. Real run `2026-12-17-2315`: pushed,
+  opened **PR #2**, required checks green at 17:46:23/27Z, SonarQube PR gate OK, **merged 17:46:47Z** (20 s after both checks),
+  squash `934ca96`, branch deleted. SonarQube on target main: S7448 issue **CLOSED/FIXED**, open issues 315 → 314, gate OK.
+  Matrix on the PR: 3.7, 3.10–3.14, Windows, PyPy3 passed; **3.8 and 3.9 fail at `actions/setup-python`** (the current
+  ubuntu runner can't install those EOL versions), which is infrastructure, not our change, and fails on every PR; Mac was still queued.
+  Known gap: Tirion cost isn't added to `CrewState.budgetSpentUsd` yet (step 09). `runs/` isn't gitignored by design:
+  commit run folders only after `log:check`, and never `git add -A` while runs exist.
