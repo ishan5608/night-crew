@@ -47,8 +47,8 @@ Never put a token or key in this table.
 - [x] S1 [CC] Verify tools, read Omega docs, write `docs/OMEGA_NOTES.md` (Dec 17; plus `docs/TARGET_NOTES.md`; prompts 01, 04, 07, 09 updated)
 - [x] 01 [TIRION] Scaffold and CI
 - [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green (secret set 00:58 IST; automatic analysis off 17:35 IST; CI scan + gate **Passed** 17:45 IST; still to do: create `.env` from `.env.example`)
-- [ ] T1 [TIRION] Target repo CI with coverage
-- [ ] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret set Dec 17 00:59 IST; the rest after T1 and the first PR)
+- [x] T1 [TIRION] Target repo CI with coverage
+- [ ] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret set 00:59 IST; automatic analysis off 17:55 IST, CI scan + coverage working; still to do: first PR → SonarQube check name → branch protection)
 - [ ] 02 [TIRION] State store and run log
 - [ ] 03 [TIRION] SonarQube client and Scout (`npm run scout` lists 60+ items)
 - [ ] H1 [YOU] Review new hotspots on night-crew
@@ -98,6 +98,7 @@ Never put a token or key in this table.
 | --- | --- | --- | --- | --- | --- |
 | S1 | Dec 17 | probe `sess_cbe2d53a2d7f27ea` (A1) | 0 (Claude plan, estimate only) | n/a (docs only) | Omega 1.4.2 verified, OMEGA_NOTES + TARGET_NOTES written, prompts 01/04/07/09 updated |
 | 01 | Dec 17 | `sess_d4a08f91ee155330` (+ fix1 CI action versions, fix2 SonarQube S4036) | 2.13 (Claude plan, estimate) | **Passed** (new code: coverage 92.6%, 0 issues) | Vortex unavailable (free plan). SonarQube found S4036 in exec.ts; Tirion fixed it in the same session |
+| T1 | Dec 17 | `sess_c91252264c3aba68` | 0.32 (Claude plan, estimate) | target main **OK** (coverage 75.4% imported) | target commit `7986291`: ci.yml (tests + coverage + scan), sonar.python.version 3.7–3.14, publish.yml disabled, tests.yaml kept. 621 tests pass outside Tirion's sandbox |
 
 ## Runs
 
