@@ -50,8 +50,8 @@ Never put a token or key in this table.
 - [x] T1 [TIRION] Target repo CI with coverage
 - [x] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret 00:59 IST; automatic analysis off 17:55 IST; probe PR #1 registered checks `tests` + `SonarCloud Code Analysis`; main protected ~18:10 IST, admins included; PR #1 closed unmerged. The "failing test can't merge" half gets checked at M1)
 - [x] 02 [TIRION] State store and run log
-- [ ] 03 [TIRION] SonarQube client and Scout (`npm run scout` lists 60+ items)
-- [ ] H1 [YOU] Review new hotspots on night-crew
+- [x] 03 [TIRION] SonarQube client and Scout (`npm run scout` lists 60+ items) (live: 144 queued + 8 needing a person)
+- [ ] H1 [YOU] Review new hotspots on night-crew (none so far: 0 to review after step 03; recheck after each step)
 
 ### Day 2 · Fri Dec 18
 - [ ] 04 [TIRION] Tirion wrapper
@@ -100,6 +100,7 @@ Never put a token or key in this table.
 | 01 | Dec 17 | `sess_d4a08f91ee155330` (+ fix1 CI action versions, fix2 SonarQube S4036) | 2.13 (Claude plan, estimate) | **Passed** (new code: coverage 92.6%, 0 issues) | Vortex unavailable (free plan). SonarQube found S4036 in exec.ts; Tirion fixed it in the same session |
 | T1 | Dec 17 | `sess_c91252264c3aba68` | 0.32 (Claude plan, estimate) | target main **OK** (coverage 75.4% imported) | target commit `7986291`: ci.yml (tests + coverage + scan), sonar.python.version 3.7–3.14, publish.yml disabled, tests.yaml kept. 621 tests pass outside Tirion's sandbox |
 | 02 | Dec 17 | `sess_c6ee1c6deca4ada1` | 1.16 (Claude plan, estimate) | **Passed** first try (new code: coverage 95.1%, 0 issues, 0 hotspots) | commit `98a9461`, no fix rounds. Reviewed: SPEC 6 transitions incl. reality-check arrows, fsync+rename atomic write, sync masked log appends |
+| 03 | Dec 17 | `sess_5dea5074353b65eb` (+ fix1 SPEC 5.2 kind order and CLI output, fix2 four S8786 regexes) | 2.95 (Claude plan, estimate) | **Passed**, 0 issues after fix2 (new coverage 93.8%) | Live scout of the target, read-only: 144 queued (83 smell, 40 complexity, 15 coverage, 5 bug, 1 security) + 8 NEEDS_PERSON. Token optional (anonymous reads work on public projects) |
 
 ## Runs
 
