@@ -3,6 +3,7 @@
  * Always `spawn` with an argument array and `shell: false`; never `exec()` or shell strings.
  */
 import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
 
 export interface RunOptions {
   cwd?: string;
@@ -26,7 +27,8 @@ export const KILL_GRACE_MS = 5_000;
 function killTree(child: ChildProcess, signal: NodeJS.Signals): void {
   if (child.pid === undefined) return;
   if (process.platform === "win32") {
-    const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+    const taskkill = path.win32.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    const killer = spawn(taskkill, ["/pid", String(child.pid), "/T", "/F"], {
       shell: false,
       stdio: "ignore",
       windowsHide: true,
