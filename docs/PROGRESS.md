@@ -25,7 +25,7 @@ Never put a token or key in this table.
 | `{{SONAR_ORG}}` | ishan5608| organization key |
 | `{{SONAR_PROJECT_NIGHTCREW}}` | ishan5608_night-crew | project key for night-crew (after S0) |
 | `{{SONAR_PROJECT_TARGET}}` | ishan5608_boltons-nightcrew | project key for the target copy |
-| `{{SONAR_CHECK_NAME}}` | | the SonarQube check's name on PRs (after Y2) |
+| `{{SONAR_CHECK_NAME}}` | SonarCloud Code Analysis | the SonarQube check's name on PRs (after Y2) |
 | `{{PROVIDER}}` | google | model provider for Omega, e.g. google, openai, openrouter |
 | `{{MODEL_PLANNER}}` | google:gemini-3.5-flash-lite | `vendor:model`, a cheap model |
 | `{{MODEL_VERIFIER}}` | google:gemini-3.5-flash-lite | `vendor:model` |
@@ -48,7 +48,7 @@ Never put a token or key in this table.
 - [x] 01 [TIRION] Scaffold and CI
 - [ ] Y1 [YOU] night-crew: CI-based analysis, `SONAR_TOKEN` secret, gate green (secret set 00:58 IST; automatic analysis off 17:35 IST; CI scan + gate **Passed** 17:45 IST; still to do: create `.env` from `.env.example`)
 - [x] T1 [TIRION] Target repo CI with coverage
-- [ ] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret set 00:59 IST; automatic analysis off 17:55 IST, CI scan + coverage working; still to do: first PR → SonarQube check name → branch protection)
+- [x] Y2 [YOU] Target: CI-based analysis, secret, branch protection (secret 00:59 IST; automatic analysis off 17:55 IST; probe PR #1 registered checks `tests` + `SonarCloud Code Analysis`; main protected ~18:10 IST, admins included; PR #1 closed unmerged. The "failing test can't merge" half gets checked at M1)
 - [ ] 02 [TIRION] State store and run log
 - [ ] 03 [TIRION] SonarQube client and Scout (`npm run scout` lists 60+ items)
 - [ ] H1 [YOU] Review new hotspots on night-crew
@@ -184,3 +184,7 @@ checks inside Tirion. When the organizers reply:
   back to "stop and tell the human"; restore `.claude/commands/next-step.md` step 4 and prompts 04 and 12's
   preflight wording.
 - **Either way:** the README ("How Tirion and SonarQube are used") states exactly what was used and when.
+- **Dec 17 · Target `main` is protected** (Y2): PR required (0 approvals), required checks `tests` and
+  `SonarCloud Code Analysis`, up-to-date not required, **admins included**, no force push or deletion. Direct pushes
+  to the target's `main` no longer work for anyone, this account included, so any later target change (CI tweaks
+  too) goes through a PR. The probe PR #1 showed `mergeStateStatus: CLEAN` once both checks passed.
