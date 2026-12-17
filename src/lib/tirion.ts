@@ -49,7 +49,7 @@ export interface PreflightResult {
 }
 
 function lastLines(text: string, n: number): string {
-  const lines = text.replace(/\s+$/, "").split(/\r?\n/);
+  const lines = text.trimEnd().split(/\r?\n/);
   return lines.slice(-n).join("\n");
 }
 
