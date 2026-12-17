@@ -30,7 +30,7 @@ Never put a token or key in this table.
 | `{{MODEL_PLANNER}}` | google:gemini-3.5-flash-lite | `vendor:model`, a cheap model |
 | `{{MODEL_VERIFIER}}` | google:gemini-3.5-flash-lite | `vendor:model` |
 | `{{MODEL_REPORTER}}` | google:gemini-3.5-flash | `vendor:model` |
-| `{{BUDGET_USD}}` | | set after M1 from `docs/MEASUREMENTS.md` |
+| `{{BUDGET_USD}}` | 40 | set after M1 from `docs/MEASUREMENTS.md` |
 | `{{TIMEZONE}}` | Asia/Kolkata | |
 | `{{OMEGA_VERSION}}` | | filled in by Claude Code in S1 |
 
@@ -58,7 +58,7 @@ Never put a token or key in this table.
 - [x] A1 [CC + YOU] Tirion access check in the target folder (done early Dec 17: `--access auto` + `fail-on-ask` works; sandbox blocks sockets; see OMEGA_NOTES §4)
 - [x] 05 [TIRION] git and GitHub helpers, Builder
 - [x] 06 [TIRION] Gatekeeper and the simple runner
-- [ ] M1 [YOU + CC] First real fixes, manual restart, `docs/MEASUREMENTS.md` (all done except agreeing the budget: 6 merged PRs #2–#7, no help, no item redone after a SIGKILL mid-Tirion)
+- [x] M1 [YOU + CC] First real fixes, manual restart, `docs/MEASUREMENTS.md` (done; budget agreed: $40 estimated Tirion spend per run, Claude-plan covered: 6 merged PRs #2–#7, no help, no item redone after a SIGKILL mid-Tirion)
 
 ### Day 3 · Sat Dec 19
 - [ ] 07 [TIRION] Planner and verifier

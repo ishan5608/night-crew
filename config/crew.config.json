@@ -5,7 +5,9 @@
   "targetDir": "/home/mori_56/hackathon/nightshift-2026/nightcrew-target",
   "testDir": "tests",
   "branchPrefix": "nightcrew/",
-  "pythonCmd": ["/home/mori_56/hackathon/nightshift-2026/nightcrew-target/.venv/bin/python"],
+  "pythonCmd": [
+    "/home/mori_56/hackathon/nightshift-2026/nightcrew-target/.venv/bin/python"
+  ],
   "testCmd": [
     "/home/mori_56/hackathon/nightshift-2026/nightcrew-target/.venv/bin/python",
     "-m",
@@ -20,7 +22,12 @@
     "organization": "ishan5608",
     "targetProjectKey": "ishan5608_boltons-nightcrew"
   },
-  "tirion": { "command": ["tirion"], "timeoutSec": 900 },
+  "tirion": {
+    "command": [
+      "tirion"
+    ],
+    "timeoutSec": 900
+  },
   "models": {
     "planner": "google:gemini-3.5-flash-lite",
     "verifier": "google:gemini-3.5-flash-lite",
@@ -30,7 +37,7 @@
   "maxAttemptsPerItem": 2,
   "gateWaitMinutes": 20,
   "maxChangedLines": 150,
-  "budgetUsd": 5,
+  "budgetUsd": 40,
   "budgetStopFraction": 0.9,
   "pauseAfterFailures": 5,
   "pauseMinutes": 15,
@@ -40,15 +47,38 @@
   "minQueueToStart": 20,
   "maxGapMinutes": 10,
   "requireVortex": false,
-  "skipRules": ["python:S1135", "python:S1172", "python:S1542", "python:S107", "text:S8565"],
-  "needsPersonRules": ["python:S4790", "python:S2612", "pythonsecurity:S8707", "python:S1244"],
-  "skipPaths": ["tests/**", "misc/**", "docs/**", "pyproject.toml"],
+  "skipRules": [
+    "python:S1135",
+    "python:S1172",
+    "python:S1542",
+    "python:S107",
+    "text:S8565"
+  ],
+  "needsPersonRules": [
+    "python:S4790",
+    "python:S2612",
+    "pythonsecurity:S8707",
+    "python:S1244"
+  ],
+  "skipPaths": [
+    "tests/**",
+    "misc/**",
+    "docs/**",
+    "pyproject.toml"
+  ],
   "flakyTests": [],
   "briefConstraints": [
     "boltons declares `requires-python >=3.7`: no walrus (3.8), no `match` (3.10), no `list[int]`-style generics (3.9), no `hashlib.*(usedforsecurity=...)` (3.9), no `str.removeprefix` (3.9).",
     "Public API is off-limits: don't rename, remove or reorder public functions, methods, classes or parameters.",
     "Inside Tirion's sandbox, run tests with `-k \"not netstring\"`: Tirion blocks sockets, so the two `test_socketutils_netstring*` tests always fail there (they pass outside). The Gatekeeper runs the full suite."
   ],
-  "coverage": { "fileThreshold": 80, "minUncoveredLines": 10, "minGainPoints": 1, "maxQueued": 15 },
-  "report": { "postIssue": false }
+  "coverage": {
+    "fileThreshold": 80,
+    "minUncoveredLines": 10,
+    "minGainPoints": 1,
+    "maxQueued": 15
+  },
+  "report": {
+    "postIssue": false
+  }
 }
