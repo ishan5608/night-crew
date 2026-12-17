@@ -16,11 +16,15 @@ Omega step can call: inputs in, result out, no global state.
      `docs/OMEGA_NOTES.md` section 4: it edits files and runs pytest with no ask);
    - env: everything from `process.env` plus `TIRION_VORTEX_PROJECT=<vortexProject>`;
    - run through `exec.ts` with `timeoutMs = (timeoutSec + 60) * 1000` and pass `onSpawn` through;
-   - parse stdout as one JSON object `{ final_text, outcome, session_id, usage }`;
+   - parse stdout as one JSON object. Real shape (Tirion 0.4.0.980): `final_text` (string), `outcome` is an
+     **object** `{ "status": "completed" }`, `session_id`, `exit_code`, `exit_classification`, `stop_reason`, and
+     `usage.turn` with `input_tokens`, `output_tokens`, `cached_input_tokens`, `estimated_usd_micros` and
+     `subscription_covered_usd_micros`. Extra fields must be ignored, not rejected;
    - map exit codes to a status: `0` done, `1` failed, `2` bad-command, `3` unknown-session, `75` retryable,
      `130` cancelled, `143` timeout; anything else failed;
-   - return `{ status, finalText, sessionId, costUsd, usage, durationMs, rawStdout?, stderrTail }`, where
-     `costUsd` comes from `usage` if it has a cost field (else null) and `stderrTail` is the last 40 lines;
+   - return `{ status, outcomeStatus, finalText, sessionId, costUsd, usage, durationMs, rawStdout?, stderrTail }`,
+     where `costUsd = usage.turn.estimated_usd_micros / 1e6` (null if missing; it's an estimate, covered by the
+     Claude plan), `outcomeStatus = outcome.status`, and `stderrTail` is the last 40 lines;
    - if stdout isn't valid JSON, status failed and keep `rawStdout` (truncated to 4 KB).
 3. `cmdPrefix` comes from `config.tirion.command` so tests can use a fake.
 
@@ -34,6 +38,7 @@ forever when `FAKE_TIRION_HANG=1`. Use `cmdPrefix: ['node', 'tests/fixtures/fake
 - `--resume` is passed only with a session id; `fail-on-ask` and `--timeout` are always passed.
 - `TIRION_VORTEX_PROJECT` reaches the child.
 - Bad JSON → failed with `rawStdout`.
+- `costUsd` and `outcomeStatus` are read from the real shape above (the fake prints that shape).
 - A hang is killed at the timeout.
 - `preflight` throws `VortexNotReadyError` when `vortex status` exits 1 and `requireVortex` is true; otherwise it
   returns `vortexReady: false`.
