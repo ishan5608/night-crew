@@ -1,0 +1,91 @@
+export type ItemKind = 'security' | 'hotspot' | 'bug' | 'complexity' | 'coverage' | 'smell';
+
+export type ItemState =
+  | 'QUEUED' | 'PLANNED' | 'BRANCHED' | 'FIXED' | 'TESTED'
+  | 'PR_OPEN' | 'GATE_PASSED' | 'MERGED' | 'VERIFIED'
+  | 'REWORK' | 'SKIPPED' | 'NEEDS_PERSON';
+
+export const FINAL_STATES: ItemState[] = ['VERIFIED', 'SKIPPED', 'NEEDS_PERSON'];
+// MERGED is final for work purposes (never touched again) but can still become VERIFIED.
+
+export interface WorkItem {
+  id: string;                    // 'NC-014'
+  kind: ItemKind;
+  title: string;                 // short, human readable
+  sonarKeys: string[];           // issue or hotspot keys (1 to 3); empty for coverage items
+  rule?: string;                 // 'python:S3776'
+  severity?: string;             // as SonarQube reports it
+  message?: string;              // SonarQube's message for the first key
+  file: string;                  // path relative to the target repo root
+  lines?: [number, number];
+  coverageBefore?: number;       // coverage items: percent at queue time
+  priority: number;              // lower runs first
+  state: ItemState;
+  attempts: number;              // Tirion fix attempts used (section 10 caps it)
+  branch?: string;               // 'nightcrew/NC-014'
+  prNumber?: number;
+  prUrl?: string;
+  reworkBaseSha?: string;        // branch head when a gate failure sent it to REWORK
+  tirionSessionIds: string[];
+  costUsd: number;               // Tirion + model spend on this item
+  lastFailure?: string;          // short reason, fed back to the Builder on retry
+  skipReason?: string;
+  needsPersonReason?: string;
+  omegaRunIds: string[];
+  createdAt: string;
+  updatedAt: string;
+  history: { ts: string; from: ItemState; to: ItemState; note?: string }[];
+}
+
+export interface CrewState {
+  runId: string;                 // 'YYYY-MM-DD-HHmm' of the run's start, local time
+  startedAt: string;
+  endedAt?: string;              // absent means the run is unfinished and must resume
+  lastHeartbeat?: string;
+  currentItemId?: string;
+  childPid?: number;             // running Tirion or test process, so a restart can stop a leftover
+  restarts: number;
+  budgetSpentUsd: number;
+  consecutiveFailures: number;
+  nextItemNumber: number;
+}
+
+export interface Brief {
+  itemId: string;
+  title: string;
+  rule?: string;
+  ruleSummary?: string;
+  file: string;
+  lines?: [number, number];
+  do: string;
+  dont: string[];
+  doneWhen: string;
+  allowedFiles: string[];        // paths or globs the change may touch
+  previousFailure?: string;
+}
+
+export interface LogEvent {
+  ts: string;
+  run: string;
+  agent: 'crew' | 'scout' | 'planner' | 'builder' | 'gatekeeper' | 'reporter';
+  event: string;                 // section 8.1
+  item?: string;
+  attempt?: number;
+  msg: string;                   // one plain sentence; also used for run.log
+  data?: Record<string, unknown>;
+}
+
+export interface MetricsSnapshot {
+  ts: string;
+  openIssues: number;
+  bugs: number;
+  vulnerabilities: number;
+  codeSmells: number;
+  hotspotsToReview: number;
+  coverage: number | null;
+  qualityGate: 'OK' | 'ERROR' | 'NONE';
+  merged: number;
+  skipped: number;
+  needsPerson: number;
+  queued: number;
+}
