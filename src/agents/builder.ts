@@ -9,6 +9,7 @@ import { run } from "../lib/exec.js";
 import { Git } from "../lib/git.js";
 import type { PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
+import { trimTrailingSlashes } from "../lib/sonar.js";
 import { runFix, type RunFixResult, type Runner } from "../lib/tirion.js";
 import type { Brief, CrewState, ItemState, WorkItem } from "../lib/types.js";
 import { isTestFile, matchesAny } from "./scout.js";
@@ -116,7 +117,7 @@ export function briefFromTemplate(item: WorkItem, ruleText: string, testDir = "t
     do: doLine(item, testDir),
     dont: dontLines(item),
     doneWhen: "the test suite passes and SonarQube finds no new issues in the changed code.",
-    allowedFiles: item.kind === "coverage" ? [`${testDir.replace(/\/+$/, "")}/**`] : [item.file],
+    allowedFiles: item.kind === "coverage" ? [`${trimTrailingSlashes(testDir)}/**`] : [item.file],
   };
   if (item.rule !== undefined) brief.rule = item.rule;
   if (ruleText.trim() !== "") brief.ruleSummary = ruleText.trim();

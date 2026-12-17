@@ -14,6 +14,9 @@ findings overnight. The full design is in `docs/SPEC.md`.
 - Write state files with `writeJsonAtomic` from `src/lib/state.ts` (temp file in the same folder, then rename).
 - Timestamps are ISO 8601 with the local offset, for example `2026-12-21T03:12:40+05:30`.
 - Validate config and any model output with zod schemas.
+- No regular expressions that SonarQube flags as super-linear (rule S8786): no anchored repeats such as `/\s+$/` or
+  `/\/+$/`, and no overlapping parts such as `/\s*\n\s*/`. Use `trimEnd()`, `trimTrailingSlashes()` from
+  `src/lib/sonar.ts`, or split-and-trim instead.
 
 ## Tests
 
