@@ -186,6 +186,16 @@ export class Git {
     return stat;
   }
 
+  /** The best common ancestor of `a` and `b` (what `a...b` diffs against). */
+  async mergeBase(a: string, b: string): Promise<string> {
+    return (await this.git(["merge-base", a, b])).trim();
+  }
+
+  /** The unified diff from `base` to `head`. */
+  diff(base: string, head: string): Promise<string> {
+    return this.git(["diff", "--no-renames", base, head]);
+  }
+
   async deletedFiles(base: string, head?: string): Promise<string[]> {
     return lines(await this.git(["diff", "--name-only", "--no-renames", "--diff-filter=D", ...range(base, head)]));
   }

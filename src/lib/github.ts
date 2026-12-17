@@ -77,9 +77,13 @@ export class GitHub {
     return { number: Number(match[1]), url };
   }
 
-  /** Check runs on PR `n`. `gh pr checks` exits non-zero while checks are pending or failing; the JSON still counts. */
-  async prChecks(n: number): Promise<PrCheck[]> {
-    const cmd = ["gh", "pr", "checks", String(n), "--json", "name,state,bucket", "--repo", this.repo];
+  /**
+   * Check runs on PR `n` (only the required ones with `required: true`). `gh pr checks` exits non-zero while
+   * checks are pending or failing; the JSON still counts.
+   */
+  async prChecks(n: number, opts: { required?: boolean } = {}): Promise<PrCheck[]> {
+    const required = opts.required === true ? ["--required"] : [];
+    const cmd = ["gh", "pr", "checks", String(n), ...required, "--json", "name,state,bucket", "--repo", this.repo];
     const res = await this.runner(cmd, { cwd: this.cwd, timeoutMs: GH_TIMEOUT_MS });
     try {
       return z.array(checkSchema).parse(JSON.parse(res.stdout));

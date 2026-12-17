@@ -53,6 +53,9 @@ describe("GitHub calls", () => {
   it("reads checks even when gh exits non-zero for pending checks", async () => {
     const { runner } = fake({ "pr checks": { code: 8, stdout: '[{"name":"tests","state":"PENDING","bucket":"pending"}]' } });
     expect(await new GitHub(cfg, { runner }).prChecks(3)).toEqual([{ name: "tests", state: "PENDING", bucket: "pending" }]);
+    const req = fake({ "pr checks": { stdout: "[]" } });
+    await new GitHub(cfg, { runner: req.runner }).prChecks(3, { required: true });
+    expect(req.calls[0]).toEqual(["gh", "pr", "checks", "3", "--required", "--json", "name,state,bucket", "--repo", REPO]);
     const bad = fake({ "pr checks": { code: 1, stdout: "", stderr: "no checks" } });
     await expect(new GitHub(cfg, { runner: bad.runner }).prChecks(3)).rejects.toThrow(CommandError);
   });

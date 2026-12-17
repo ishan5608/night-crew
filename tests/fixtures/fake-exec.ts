@@ -133,6 +133,8 @@ export class FakeWorld {
       "ls-files": () => ok(this.untracked().join("\n")),
       "diff --name-only": () => ok(this.deleted.join("\n")),
       "diff -U0": () => ok(this.diffU0),
+      "diff --no-renames": () => ok(this.diffU0),
+      "merge-base": () => ok("sha-merge-base\n"),
       add: (a) => {
         this.staged.push(a.slice(2));
         return ok("");

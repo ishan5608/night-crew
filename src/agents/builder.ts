@@ -176,6 +176,11 @@ export function allowedFilesIn(text: string): string[] | null {
   return files.length > 0 ? files : null;
 }
 
+/** Where the Builder keeps Tirion's last final text for an item (the Gatekeeper puts a summary in the PR body). */
+export function tirionSummaryPath(stateDir: string, id: string): string {
+  return join(resolve(stateDir), "briefs", `${id}.tirion.md`);
+}
+
 export function commitMessage(item: WorkItem): string {
   const keys = item.sonarKeys.length > 0 ? ` [sonar ${item.sonarKeys.join(", ")}]` : "";
   return `${item.id}: ${item.title}${keys}`;
@@ -417,6 +422,10 @@ export class Builder {
         runner: this.runner,
       }),
     );
+    if (result.status === "done" && result.finalText) {
+      mkdirSync(join(this.stateDir, "briefs"), { recursive: true });
+      writeFileSync(tirionSummaryPath(this.stateDir, id), `${result.finalText.trim()}\n`);
+    }
     const item = this.mustGet(id);
     const sessions = result.sessionId ? [...item.tirionSessionIds, result.sessionId] : item.tirionSessionIds;
     const saved = this.items.upsert({ ...item, tirionSessionIds: sessions, costUsd: item.costUsd + (result.costUsd ?? 0) });

@@ -11,6 +11,7 @@ import {
   refreshBrief,
   renderBrief,
   RETRY_DELAYS_MS,
+  tirionSummaryPath,
   type BuilderOptions,
 } from "../../src/agents/builder.js";
 import { parseConfig, type CrewConfig } from "../../src/lib/config.js";
@@ -185,7 +186,7 @@ describe("fix", () => {
   });
 
   it("commits the change, stores session and cost, and clears childPid", async () => {
-    world.tirion.push(goodFix({ sessionId: "s-1", costMicros: 250_000 }));
+    world.tirion.push(goodFix({ sessionId: "s-1", costMicros: 250_000, finalText: "Removed the jump." }));
     const pids: (number | undefined)[] = [];
     const watched = { update: (p: Parameters<CrewStateStore["update"]>[0]) => (pids.push(p.childPid), crew.update(p)) };
     const out = await builder({ crew: watched }).step("NC-014");
@@ -198,6 +199,7 @@ describe("fix", () => {
     expect(crew.load()?.childPid).toBeUndefined();
     const env = world.calls.find((c) => c.cmd[0] === "tirion")?.opts.env;
     expect(env?.TIRION_VORTEX_PROJECT).toBe("ishan5608_boltons-nightcrew");
+    expect(readFileSync(tirionSummaryPath(stateDir, "NC-014"), "utf8")).toBe("Removed the jump.\n");
   });
 
   it("writes a brief with every constraint and passes Tirion its absolute path", async () => {

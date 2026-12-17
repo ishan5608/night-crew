@@ -111,6 +111,13 @@ describe("Git", () => {
     expect(world.commands).toContain("git diff --name-only --no-renames --diff-filter=D origin/main b");
   });
 
+  it("finds the merge base and the full diff between two refs", async () => {
+    world.diffU0 = "+x = 1\n";
+    expect(await git.mergeBase("origin/main", "origin/b")).toBe("sha-merge-base");
+    expect(await git.diff("sha-merge-base", "origin/b")).toBe("+x = 1\n");
+    expect(world.commands).toEqual(["git merge-base origin/main origin/b", "git diff --no-renames sha-merge-base origin/b"]);
+  });
+
   it("stages, commits and pushes", async () => {
     await git.checkoutFresh("b");
     await git.stageFiles([]);
