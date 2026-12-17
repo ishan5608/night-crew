@@ -417,6 +417,82 @@ describe("test", () => {
   });
 });
 
+describe("coverage items", () => {
+  const FIXTURES = join(import.meta.dirname, "..", "fixtures", "coverage");
+  let reports: string[];
+  const TEST_FILE = "tests/test_strutils.py";
+  const DIFF = [`+++ b/${TEST_FILE}`, "@@ -1,0 +1,2 @@", "+def test_x():", "+    assert strutils.slugify('a') == 'a'", ""].join("\n");
+
+  function coverageBuilder(): Builder {
+    return builder({ config: config({ pythonCmd: ["python"] }) });
+  }
+
+  beforeEach(() => {
+    reports = [];
+    world.overrides.push((cmd) => {
+      if (cmd[0] !== "python") return undefined;
+      const name = cmd[3] === "json" ? reports.shift() : undefined;
+      if (name !== undefined) writeFileSync(cmd[5] ?? "", readFileSync(join(FIXTURES, `${name}.json`)));
+      return { code: 0, stdout: "620 passed" };
+    });
+  });
+
+  function events(): LogEvent[] {
+    return readFileSync(join(dir, "runs", "r", "run.log.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as LogEvent);
+  }
+
+  async function branchAndCommit(log: RunLog): Promise<Builder> {
+    items.upsert(item("PLANNED", { kind: "coverage", sonarKeys: [], file: FILE, coverageBefore: 62.5 }));
+    reports = ["baseline"];
+    const b = builder({ config: config({ pythonCmd: ["python"] }), log });
+    expect((await b.step("NC-014")).state).toBe("BRANCHED");
+    world.tirion.push({ code: 0, writes: { [TEST_FILE]: "def test_x():\n    assert 1\n" }, numstat: `2\t0\t${TEST_FILE}\n`, diffU0: DIFF });
+    expect((await b.step("NC-014")).state).toBe("FIXED");
+    return b;
+  }
+
+  it("measures the baseline before branching, then passes on a coverage gain", async () => {
+    const log = new RunLog(join(dir, "runs", "r"), "r", "Asia/Kolkata");
+    const b = await branchAndCommit(log);
+    const cmds = world.commands;
+    expect(cmds.indexOf("git checkout --detach origin/main")).toBeLessThan(cmds.indexOf(`git checkout -B ${BRANCH} origin/main`));
+    reports = ["gain"];
+    const out = await b.step("NC-014");
+    expect(out.state).toBe("TESTED");
+    expect(world.calls.some((c) => c.cmd[0] === "pytest")).toBe(false);
+    const checks = events().filter((e) => e.event === "coverage_check");
+    expect(checks.map((e) => e.data)).toEqual([
+      { phase: "baseline", mainSha: "sha-main-0", file: FILE, before: 62.5 },
+      { file: FILE, before: 62.5, after: 75.25, gain: 12.75, passed: true },
+    ]);
+    expect(crew.load()?.childPid).toBeUndefined();
+  });
+
+  it("a coverage gain below the threshold is a failed attempt with the reason as lastFailure", async () => {
+    const log = new RunLog(join(dir, "runs", "r"), "r", "Asia/Kolkata");
+    const b = await branchAndCommit(log);
+    reports = ["small"];
+    const out = await b.step("NC-014");
+    expect(out.state).toBe("PLANNED");
+    expect(out.lastFailure).toContain("from 62.5% to 62.9%");
+    expect(events().at(-2)?.data).toMatchObject({ passed: false, before: 62.5, after: 62.9, gain: 0.4 });
+  });
+
+  it("reuses the baseline within the run", async () => {
+    const planned = item("PLANNED", { kind: "coverage", sonarKeys: [], file: FILE });
+    items.upsert(planned);
+    reports = ["baseline"];
+    const b = coverageBuilder();
+    await b.step("NC-014");
+    items.upsert({ ...planned, id: "NC-015" });
+    expect((await b.step("NC-015")).state).toBe("BRANCHED");
+    expect(world.calls.filter((c) => c.cmd[0] === "python")).toHaveLength(2);
+  });
+});
+
 describe("rework", () => {
   beforeEach(() => {
     world.local.set(BRANCH, 1);

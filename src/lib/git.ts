@@ -143,6 +143,11 @@ export class Git {
     await this.git(["checkout", "-B", branch, "origin/main"]);
   }
 
+  /** Detach HEAD at `ref` (e.g. `origin/main`) without touching any branch. */
+  async checkoutDetached(ref: string): Promise<void> {
+    await this.git(["checkout", "--detach", ref]);
+  }
+
   /** Switch to an existing branch; git creates it from `origin/<branch>` when only the remote one exists. */
   async checkout(branch: string): Promise<void> {
     await this.git(["checkout", branch]);

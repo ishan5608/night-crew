@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
+import { CoverageChecker, type CoverageCheck } from "../lib/coverage.js";
 import { run } from "../lib/exec.js";
 import { Git } from "../lib/git.js";
 import type { PullRequest } from "../lib/github.js";
@@ -50,7 +51,13 @@ export type GitPort = Pick<
   | "stageFiles"
   | "commit"
   | "deleteLocalBranch"
+  | "checkoutDetached"
+  | "mergeBase"
+  | "diff"
 >;
+
+/** What the Builder needs from `CoverageChecker` (SPEC 5.3.1). */
+export type CoveragePort = Pick<CoverageChecker, "baseline" | "checkCoverageItem">;
 
 export interface PrFinder {
   findPr(branch: string): Promise<PullRequest | null>;
@@ -72,6 +79,8 @@ export interface BuilderOptions {
   ruleText?: (rule: string) => Promise<string>;
   /** Everything runs except `push`. */
   dryRun?: boolean;
+  /** Coverage baseline and item check; built from the config, git and runner by default. */
+  coverage?: CoveragePort;
 }
 
 type Outcome = { kind: "ok" } | { kind: "fail"; reason: string } | { kind: "needs_person"; reason: string };
@@ -213,6 +222,11 @@ function tirionFailure(result: RunFixResult): string {
   return `Tirion ${result.status}${outcome}${detail ? `: ${detail}` : ""}`;
 }
 
+function coverageMessage(res: CoverageCheck): string {
+  if (res.ok) return `Coverage of ${res.file} rose from ${res.before}% to ${res.after}% (+${res.gain} points); tests pass.`;
+  return `Coverage check failed: ${res.reason}`;
+}
+
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 // ---- builder ----
@@ -228,6 +242,7 @@ export class Builder {
   private readonly log: RunLog | undefined;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly ruleText: ((rule: string) => Promise<string>) | undefined;
+  private readonly coverage: CoveragePort;
 
   constructor(opts: BuilderOptions) {
     this.config = opts.config;
@@ -240,6 +255,15 @@ export class Builder {
     this.log = opts.log;
     this.sleep = opts.sleep ?? defaultSleep;
     this.ruleText = opts.ruleText;
+    this.coverage =
+      opts.coverage ??
+      new CoverageChecker({
+        config: this.config,
+        stateDir: this.stateDir,
+        runner: this.runner,
+        git: this.git,
+        runId: () => this.crew.load?.()?.runId,
+      });
   }
 
   /** Run the Builder step for the item's current state; other states are left alone. */
@@ -275,6 +299,7 @@ export class Builder {
       this.emit("reconciled", item, `origin/${branch} already has ${ahead} commit(s) ahead of origin/main; skipping to FIXED.`);
       return this.items.transition(item.id, "FIXED", `remote branch ${ahead} ahead`);
     }
+    if (item.kind === "coverage") await this.coverageBaseline(item);
     await this.git.checkoutFresh(branch);
     this.emit("branch_created", item, `No remote work found; created ${branch} from origin/main.`);
     return this.items.transition(item.id, "BRANCHED");
@@ -310,6 +335,7 @@ export class Builder {
 
   async test(item: WorkItem): Promise<WorkItem> {
     await this.ensureOnBranch(this.branchOf(item), false);
+    if (item.kind === "coverage") return this.testCoverage(item);
     const covDir = join(this.stateDir, "cov");
     mkdirSync(covDir, { recursive: true });
     const res = await this.withChild((onSpawn) =>
@@ -328,6 +354,34 @@ export class Builder {
     const reason = `tests failed (${why}): ${tail(res.stdout || res.stderr)}`;
     this.emit("tests_fail", item, `Tests failed (${why}).`, { tail: tail(res.stdout || res.stderr) });
     return this.failedAttempt(item.id, reason);
+  }
+
+  /** SPEC 5.3.1: coverage items pass on tests, coverage gain, test-only changes and asserting tests. */
+  private async testCoverage(item: WorkItem): Promise<WorkItem> {
+    const res = await this.withChild((onSpawn) => this.coverage.checkCoverageItem(item, undefined, onSpawn));
+    this.emit("coverage_check", item, coverageMessage(res), {
+      file: res.file,
+      before: res.before,
+      after: res.after,
+      gain: res.gain,
+      passed: res.ok,
+    });
+    if (res.ok) return this.items.transition(item.id, "TESTED", `coverage +${res.gain} points`);
+    return this.failedAttempt(item.id, res.reason);
+  }
+
+  /** Measure (or reuse) the `origin/main` baseline between items, before the item's branch exists. */
+  private async coverageBaseline(item: WorkItem): Promise<void> {
+    await this.cleanTree(item);
+    const { cache, measured } = await this.withChild((onSpawn) => this.coverage.baseline(onSpawn));
+    if (!measured) return;
+    const pct = cache.files[item.file] ?? 0;
+    this.emit("coverage_check", item, `Measured the coverage baseline on origin/main (${cache.mainSha.slice(0, 8)}): ${item.file} at ${pct}%.`, {
+      phase: "baseline",
+      mainSha: cache.mainSha,
+      file: item.file,
+      before: pct,
+    });
   }
 
   // ---- REWORK → FIXED ----

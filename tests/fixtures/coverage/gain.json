@@ -1,0 +1,8 @@
+{
+  "meta": {"format": 3, "version": "7.10.6"},
+  "files": {
+    "boltons/strutils.py": {"executed_lines": [1, 2], "summary": {"covered_lines": 2, "num_statements": 4, "percent_covered": 75.25, "percent_covered_display": "75.25", "missing_lines": 2}},
+    "tests/test_strutils.py": {"executed_lines": [1], "summary": {"covered_lines": 1, "num_statements": 1, "percent_covered": 100.0, "percent_covered_display": "100", "missing_lines": 0}}
+  },
+  "totals": {"percent_covered": 70.0}
+}
