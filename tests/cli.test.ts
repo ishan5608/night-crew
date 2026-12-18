@@ -38,6 +38,7 @@ function deps(issues: SonarIssue[], existing: WorkItem[] = []): { deps: CliDeps;
       readCrew: () => undefined,
       out: (line) => lines.push(line),
       crew: async () => 0,
+      report: async () => 0,
     },
   };
 }
@@ -74,6 +75,17 @@ describe("cli", () => {
     };
     expect(await main(["crew", "--dry-run", "--max-items", "3"], d)).toBe(3);
     expect(seen).toEqual([["--dry-run", "--max-items", "3"]]);
+  });
+
+  it("passes report arguments to the reporter and returns its exit code", async () => {
+    const { deps: d } = deps([]);
+    const seen: (readonly string[])[] = [];
+    d.report = async (argv) => {
+      seen.push(argv);
+      return 4;
+    };
+    expect(await main(["report", "2026-12-20-2158"], d)).toBe(4);
+    expect(seen).toEqual([["2026-12-20-2158"]]);
   });
 
   it("formats an empty report", () => {

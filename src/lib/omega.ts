@@ -15,6 +15,14 @@ export type ProviderFromModel = (model: string) => ModelProvider;
 export const defaultProviderFromModel: ProviderFromModel = (model) =>
   createProviderFromModel(model, { retry: withRefusedRetry({ maxRetries: MODEL_RETRIES }), timeoutMs: MODEL_TIMEOUT_MS });
 
+/** The Reporter's model is a thinking model that can send nothing for over a minute. */
+export const REPORTER_TIMEOUT_MS = 240_000;
+export const REPORTER_RETRIES = 2;
+
+/** The Reporter's provider only: 240 s idle limit, 2 refused-request retries, low reasoning effort. */
+export const reporterProviderFromModel: ProviderFromModel = (model) =>
+  createProviderFromModel(model, { retry: withRefusedRetry({ maxRetries: REPORTER_RETRIES }), timeoutMs: REPORTER_TIMEOUT_MS, reasoningEffort: "low" });
+
 export interface AgentSpec {
   id: string;
   description: string;

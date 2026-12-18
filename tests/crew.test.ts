@@ -138,10 +138,15 @@ function crewState(patch: Partial<CrewState> = {}): CrewState {
   };
 }
 
-function events(runId: string): LogEvent[] {
+function allEvents(runId: string): LogEvent[] {
   const file = join(root, "runs", runId, "run.log.jsonl");
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l) as LogEvent);
+}
+
+/** The run's own events: the Reporter's `report_written` comes after `run_end` and is checked on its own. */
+function events(runId: string): LogEvent[] {
+  return allEvents(runId).filter((e) => e.event !== "report_written");
 }
 
 const names = (runId: string): string[] => events(runId).map((e) => e.event);
@@ -231,6 +236,38 @@ describe("a new dry run", () => {
     expect(state?.runId).toBe(RUN_ID);
     expect(state?.nextItemNumber).toBe(9);
     expect(state?.restarts).toBe(0);
+  });
+
+  it("writes the morning report after run_end, with template text when the model fails", async () => {
+    new ItemStore(paths().items).load().upsert(item("NC-001", "PLANNED"));
+    world.tirion.push(goodFix());
+    const posts: string[] = [];
+    const fetch = async (url: string) => (posts.push(url), { ok: true, status: 204 });
+    expect(await runCrew(flags(), deps({ env: {}, fetch }))).toBe(0);
+    const all = allEvents(RUN_ID);
+    expect(all.map((e) => e.event).slice(-2)).toEqual(["run_end", "report_written"]);
+    expect(all.at(-1)).toMatchObject({ agent: "reporter", data: { trigger: "run_end", words: "template" } });
+    const md = readFileSync(join(root, "runs", RUN_ID, "MORNING_REPORT.md"), "utf8");
+    expect(md).toContain("(dry run)");
+    expect(md).toContain("| NC-001 |");
+    expect(existsSync(join(root, "runs", RUN_ID, "MORNING_REPORT.html"))).toBe(true);
+    expect(posts).toEqual([]);
+    expect(new CrewStateStore(paths().crew).load()?.reporterCallsUsed).toBe(1);
+  });
+
+  it("writes a best-effort report from the crash handler and rethrows", async () => {
+    new ItemStore(paths().items).load().upsert(item("NC-001", "PLANNED", { branch: "nightcrew/NC-001" }));
+    const broken: GitHubPort = {
+      findPr: async () => Promise.reject(new Error("gh exploded")),
+      createPr: async () => Promise.reject(new Error("no")),
+      prChecks: async () => [],
+      mergePr: async () => undefined,
+      closePr: async () => undefined,
+    };
+    await expect(runCrew(flags(), deps({ github: broken }))).rejects.toThrow("gh exploded");
+    expect(allEvents(RUN_ID).at(-1)).toMatchObject({ event: "report_written", data: { trigger: "crash" } });
+    expect(readFileSync(join(root, "runs", RUN_ID, "MORNING_REPORT.md"), "utf8")).toContain("no run_end yet");
+    expect(existsSync(paths().lock)).toBe(false);
   });
 
   it("logs a failed scan and an item error, and keeps going", async () => {

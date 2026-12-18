@@ -99,4 +99,10 @@ export class GitHub {
   async closePr(n: number, comment: string): Promise<void> {
     await this.gh(["pr", "close", String(n), "--comment", comment, "--delete-branch"]);
   }
+
+  /** Open an issue (the morning report, `report.postIssue`); returns the issue URL gh prints. */
+  async createIssue(opts: { title: string; bodyFile: string }): Promise<string> {
+    const out = await this.gh(["issue", "create", "--title", opts.title, "--body-file", opts.bodyFile]);
+    return out.trim().split("\n").pop() ?? "";
+  }
 }

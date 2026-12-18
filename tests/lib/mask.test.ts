@@ -14,6 +14,11 @@ describe("mask", () => {
     expect(mask(text, env)).toBe(`t=${MASK} k=${MASK} s=${MASK} p=/usr/bin n=1`);
   });
 
+  it("masks webhook URLs by variable name", () => {
+    const env = { DISCORD_WEBHOOK_URL: "https://discord.com/api/webhooks/1/abc" };
+    expect(mask("posting to https://discord.com/api/webhooks/1/abc now", env)).toBe(`posting to ${MASK} now`);
+  });
+
   it("replaces a longer secret whole even when it contains a shorter one", () => {
     expect(mask("x=abcd1234", { A_KEY: "abcd", B_KEY: "abcd1234" })).toBe(`x=${MASK}`);
   });

@@ -1,6 +1,6 @@
 /** Hides secrets in text before it reaches any log (SPEC section 10, Secrets row). */
 
-const SECRET_NAME = /TOKEN|KEY|SECRET/i;
+const SECRET_NAME = /TOKEN|KEY|SECRET|WEBHOOK/i;
 
 /** Values shorter than this are not masked: masking "1" or "yes" everywhere would wreck the logs. */
 export const MIN_SECRET_LENGTH = 4;

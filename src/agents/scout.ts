@@ -359,6 +359,14 @@ async function writeMetrics(opts: ScanOptions, runDir: string, ts: string, issue
   return snap;
 }
 
+/** A metrics snapshot on its own (the Reporter's hourly metrics): fetch findings and measures, append, log. */
+export async function recordMetrics(opts: ScanOptions, runDir: string): Promise<MetricsSnapshot> {
+  const ts = nowIso(opts.config.timezone, (opts.now ?? (() => new Date()))());
+  const key = opts.config.sonar.targetProjectKey;
+  const [issues, hotspots] = await Promise.all([opts.sonar.searchIssues({ projectKey: key }), opts.sonar.searchHotspots(key)]);
+  return writeMetrics(opts, runDir, ts, issues, hotspots);
+}
+
 function verifyMerged(opts: ScanOptions, openKeys: ReadonlySet<string>, coverage: ReadonlyMap<string, number | null>): WorkItem[] {
   const verified: WorkItem[] = [];
   for (const item of opts.items.list().filter((i) => i.state === "MERGED")) {

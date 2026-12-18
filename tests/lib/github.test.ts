@@ -28,6 +28,13 @@ describe("GitHub construction", () => {
 });
 
 describe("GitHub calls", () => {
+  it("creates an issue in the target repo and returns its url", async () => {
+    const { calls, runner } = fake({ "issue create": { stdout: "Creating issue\nhttps://github.com/x/y/issues/9\n" } });
+    const gh = new GitHub(cfg, { runner });
+    expect(await gh.createIssue({ title: "Report", bodyFile: "/tmp/r.md" })).toBe("https://github.com/x/y/issues/9");
+    expect(calls[0]).toEqual(["gh", "issue", "create", "--title", "Report", "--body-file", "/tmp/r.md", "--repo", REPO]);
+  });
+
   it("finds the newest PR for a branch, or null", async () => {
     const { calls, runner } = fake({ "pr list": { stdout: '[{"number":7,"state":"OPEN","url":"u7"}]' } });
     const gh = new GitHub(cfg, { runner });

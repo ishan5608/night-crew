@@ -13,7 +13,8 @@
     "test": "vitest run --coverage",
     "scout": "tsx src/cli.ts scout",
     "crew": "tsx src/cli.ts crew",
-    "crew:dry": "tsx src/cli.ts crew --dry-run --max-items 3"
+    "crew:dry": "tsx src/cli.ts crew --dry-run --max-items 3",
+    "report": "tsx src/cli.ts report"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.2",

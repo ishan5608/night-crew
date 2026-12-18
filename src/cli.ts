@@ -1,5 +1,6 @@
 /** Command line entry point (SPEC 12). `tsx src/cli.ts <command>`. */
 import { pathToFileURL } from "node:url";
+import { reportMain } from "./agents/reporter.js";
 import { MemoryCrew, MemoryItems, scan, type SonarReader } from "./agents/scout.js";
 import { crewMain } from "./crew.js";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
@@ -19,6 +20,8 @@ export interface CliDeps {
   out: (line: string) => void;
   /** `crew [--hours N] [--max-items N] [--dry-run] [--new-run]`; returns the exit code. */
   crew: (argv: readonly string[]) => Promise<number>;
+  /** `report [run-id]`: (re)write the morning report; returns the exit code. */
+  report: (argv: readonly string[]) => Promise<number>;
 }
 
 export const defaultDeps: CliDeps = {
@@ -28,6 +31,7 @@ export const defaultDeps: CliDeps = {
   readCrew: () => readJson<CrewState | undefined>(CREW_PATH, undefined),
   out: (line) => console.log(line),
   crew: (argv) => crewMain(argv),
+  report: (argv) => reportMain(argv),
 };
 
 function itemLine(item: WorkItem): string {
@@ -67,7 +71,10 @@ export async function main(argv: readonly string[], deps: CliDeps = defaultDeps)
     return 0;
   }
   if (command === "crew") return deps.crew(argv.slice(1));
-  deps.out(`usage: tsx src/cli.ts scout | crew [--hours N] [--max-items N] [--dry-run] [--new-run]   (unknown command: ${command ?? "none"})`);
+  if (command === "report") return deps.report(argv.slice(1));
+  deps.out(
+    `usage: tsx src/cli.ts scout | crew [--hours N] [--max-items N] [--dry-run] [--new-run] | report [run-id]   (unknown command: ${command ?? "none"})`,
+  );
   return 2;
 }
 

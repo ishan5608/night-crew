@@ -1,0 +1,50 @@
+{"ts":"2026-12-20T21:58:00+05:30","run":"2026-12-20-2158","agent":"crew","event":"run_start","data":{"dryRun":false,"newRun":false},"msg":"Run 2026-12-20-2158 started."}
+{"ts":"2026-12-20T21:58:05+05:30","run":"2026-12-20-2158","agent":"crew","event":"preflight_ok","msg":"Preflight passed."}
+{"ts":"2026-12-20T21:58:10+05:30","run":"2026-12-20-2158","agent":"scout","event":"scout_scan","msg":"Scan found 214 open issues, 0 hotspots; added 0 items, verified 0."}
+{"ts":"2026-12-20T21:58:10+05:30","run":"2026-12-20-2158","agent":"scout","event":"metrics","msg":"214 open issues, 0 hotspots, coverage 58.2%, gate OK."}
+{"ts":"2026-12-20T22:00:00+05:30","run":"2026-12-20-2158","agent":"planner","event":"plan_written","item":"NC-001","msg":"Brief written for NC-001 (model)."}
+{"ts":"2026-12-20T22:01:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-001","attempt":1,"msg":"Tirion started fixing python:S3776 (attempt 1)."}
+{"ts":"2026-12-20T22:04:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_end","item":"NC-001","data":{"costUsd":0.12},"msg":"Tirion ended: done (completed)."}
+{"ts":"2026-12-20T22:08:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"gate_warning","item":"NC-001","data":{"checks":["3.9","3.8"]},"msg":"Non-required checks failed on PR #31 (not blocking): 3.9, 3.8"}
+{"ts":"2026-12-20T22:10:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"merged","item":"NC-001","msg":"Merged PR #31: https://github.com/ishan5608/boltons-nightcrew/pull/31"}
+{"ts":"2026-12-20T22:12:00+05:30","run":"2026-12-20-2158","agent":"planner","event":"plan_written","item":"NC-002","msg":"Brief written for NC-002 (model)."}
+{"ts":"2026-12-20T22:13:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-002","attempt":1,"msg":"Tirion started fixing python:S1481 (attempt 1)."}
+{"ts":"2026-12-20T22:20:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_end","item":"NC-002","data":{"costUsd":0.05},"msg":"Tirion ended: done (completed)."}
+{"ts":"2026-12-20T22:35:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"gate_warning","item":"NC-002","data":{"checks":["3.8","3.9","Mac"]},"msg":"Non-required checks failed on PR #32 (not blocking): 3.8, 3.9, Mac"}
+{"ts":"2026-12-20T22:40:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"merged","item":"NC-002","msg":"Merged PR #32: https://github.com/ishan5608/boltons-nightcrew/pull/32"}
+{"ts":"2026-12-20T22:42:00+05:30","run":"2026-12-20-2158","agent":"planner","event":"plan_written","item":"NC-003","msg":"Brief written for NC-003 (model)."}
+{"ts":"2026-12-20T22:43:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-003","attempt":1,"msg":"Tirion started fixing python:S1192 (attempt 1)."}
+{"ts":"2026-12-20T22:50:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_end","item":"NC-003","data":{"costUsd":0.3},"msg":"Tirion ended: done (completed)."}
+{"ts":"2026-12-20T23:00:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"gate_fail","item":"NC-003","msg":"Gate failed: SonarQube gate ERROR on PR #33"}
+{"ts":"2026-12-20T23:01:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-003","attempt":2,"msg":"Tirion started fixing python:S1192 (attempt 2)."}
+{"ts":"2026-12-20T23:05:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_end","item":"NC-003","data":{"costUsd":0},"msg":"Tirion ended: done (completed)."}
+{"ts":"2026-12-20T23:15:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"gate_warning","item":"NC-003","data":{"checks":["3.8","3.9"]},"msg":"Non-required checks failed on PR #33 (not blocking): 3.8, 3.9"}
+{"ts":"2026-12-20T23:20:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"merged","item":"NC-003","msg":"Merged PR #33: https://github.com/ishan5608/boltons-nightcrew/pull/33"}
+{"ts":"2026-12-20T23:22:00+05:30","run":"2026-12-20-2158","agent":"planner","event":"plan_written","item":"NC-004","msg":"Brief written for NC-004 (model)."}
+{"ts":"2026-12-20T23:23:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-004","attempt":1,"msg":"Tirion started fixing python:S3626 (attempt 1)."}
+{"ts":"2026-12-20T23:30:00+05:30","run":"2026-12-20-2158","agent":"scout","event":"item_added","item":"NC-008","data":{"state":"NEEDS_PERSON"},"msg":"NC-008 needs a person (weak hash needs Python 3.9): Make sure this weak hash algorithm is not used in a sensitive context."}
+{"ts":"2026-12-20T23:30:00+05:30","run":"2026-12-20-2158","agent":"scout","event":"item_added","item":"NC-009","data":{"state":"QUEUED"},"msg":"NC-009 queued: Rename this local variable."}
+{"ts":"2026-12-20T23:30:05+05:30","run":"2026-12-20-2158","agent":"scout","event":"metrics","msg":"212 open issues, 0 hotspots, coverage 58.4%, gate OK."}
+{"ts":"2026-12-20T23:59:18+05:30","run":"2026-12-20-2158","agent":"reporter","event":"heartbeat","item":"NC-004","data":{"state":"BRANCHED"},"msg":"Working on NC-004 at BRANCHED."}
+{"ts":"2026-12-21T00:00:10+05:30","run":"2026-12-20-2158","agent":"crew","event":"restart_detected","msg":"Restart detected. Last heartbeat 23:59:18"}
+{"ts":"2026-12-21T00:00:12+05:30","run":"2026-12-20-2158","agent":"crew","event":"resume","item":"NC-004","msg":"Resuming NC-004 at BRANCHED: discarded unfinished edits, retrying (attempt 1). Skipping 3 items already merged. Stopped at 23:59:18, down for 1 min."}
+{"ts":"2026-12-21T00:00:13+05:30","run":"2026-12-20-2158","agent":"crew","event":"omega_new_run","item":"NC-004","msg":"Starting a new Omega run for NC-004: Omega reports run r1 as indeterminate."}
+{"ts":"2026-12-21T00:01:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-004","attempt":1,"msg":"Tirion started fixing python:S3626 (attempt 1)."}
+{"ts":"2026-12-21T00:10:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_end","item":"NC-004","data":{"costUsd":0.2},"msg":"Tirion ended: done (completed)."}
+{"ts":"2026-12-21T00:25:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"gate_warning","item":"NC-004","data":{"checks":["3.8","3.9"]},"msg":"Non-required checks failed on PR #34 (not blocking): 3.8, 3.9"}
+{"ts":"2026-12-21T00:30:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"merged","item":"NC-004","msg":"Merged PR #34: https://github.com/ishan5608/boltons-nightcrew/pull/34"}
+{"ts":"2026-12-21T00:31:00+05:30","run":"2026-12-20-2158","agent":"planner","event":"plan_written","item":"NC-005","msg":"Brief written for NC-005 (model)."}
+{"ts":"2026-12-21T00:32:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-005","attempt":1,"msg":"Tirion started fixing python:S1244 (attempt 1)."}
+{"ts":"2026-12-21T00:40:00+05:30","run":"2026-12-20-2158","agent":"crew","event":"tirion_quota","item":"NC-005","data":{"resetsAt":"2026-12-21T01:10:00+05:30","resumeAt":"2026-12-21T01:12:00+05:30"},"msg":"Claude plan quota exhausted until 01:10:00: waiting until 01:12:00, then rerunning the step."}
+{"ts":"2026-12-21T01:12:30+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_end","item":"NC-005","data":{"costUsd":0.4},"msg":"Tirion ended: done (completed)."}
+{"ts":"2026-12-21T01:13:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tests_fail","item":"NC-005","msg":"Tests failed (2 failed)."}
+{"ts":"2026-12-21T01:13:01+05:30","run":"2026-12-20-2158","agent":"builder","event":"skipped","item":"NC-005","msg":"Skipped after 2 attempt(s): Tests failed twice: the fix changed rounding output"}
+{"ts":"2026-12-21T01:14:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-006","attempt":1,"msg":"Tirion started fixing python:S4790 (attempt 1)."}
+{"ts":"2026-12-21T01:20:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_end","item":"NC-006","data":{"costUsd":0.1},"msg":"Tirion ended: needs_person."}
+{"ts":"2026-12-21T01:20:01+05:30","run":"2026-12-20-2158","agent":"builder","event":"needs_person","item":"NC-006","msg":"Needs a person: the hash is a cache key, not security; marking it safe is a person's call"}
+{"ts":"2026-12-21T01:21:00+05:30","run":"2026-12-20-2158","agent":"planner","event":"plan_written","item":"NC-007","msg":"Brief written for NC-007 (model)."}
+{"ts":"2026-12-21T01:22:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_start","item":"NC-007","attempt":1,"msg":"Tirion started fixing python:S3776 (attempt 1)."}
+{"ts":"2026-12-21T01:25:00+05:30","run":"2026-12-20-2158","agent":"builder","event":"tirion_end","item":"NC-007","data":{"costUsd":0.15},"msg":"Tirion ended: done (completed)."}
+{"ts":"2026-12-21T01:28:00+05:30","run":"2026-12-20-2158","agent":"gatekeeper","event":"gate_fail","item":"NC-007","msg":"Gate failed: required check 3.7 failed"}
+{"ts":"2026-12-21T01:29:00+05:30","run":"2026-12-20-2158","agent":"scout","event":"metrics","msg":"209 open issues, 0 hotspots, coverage 58.9%, gate OK."}
+{"ts":"2026-12-21T01:30:00+05:30","run":"2026-12-20-2158","agent":"crew","event":"run_end","data":{"reason":"STOP file"},"msg":"Run 2026-12-20-2158 ended: STOP file."}

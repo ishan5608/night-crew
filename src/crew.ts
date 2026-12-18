@@ -26,6 +26,7 @@ import {
   type ToolDefinition,
 } from "@future-agi/omega-core";
 import { Builder } from "./agents/builder.js";
+import { heartbeat, hourlyMetrics, writeReportSafely, type FetchLike, type ReportOptions } from "./agents/reporter.js";
 import { Gatekeeper, type GateSonar, type GitHubPort } from "./agents/gatekeeper.js";
 import { computeFanIn, Planner, prioritize } from "./agents/planner.js";
 import { scan, type SonarReader } from "./agents/scout.js";
@@ -36,12 +37,14 @@ import { Git } from "./lib/git.js";
 import { GitHub } from "./lib/github.js";
 import { acquireLock, AlreadyRunningError, isAlive, releaseLock, type LockInfo } from "./lib/lock.js";
 import { RunLog } from "./lib/log.js";
-import type { ProviderFromModel } from "./lib/omega.js";
+import { recordUsage, type ProviderFromModel } from "./lib/omega.js";
 import { SonarClient, type RuleDetails } from "./lib/sonar.js";
 import { CrewStateStore, ItemStore, readJson, writeJsonAtomic } from "./lib/state.js";
 import { hms, minutesBetween, nowIso } from "./lib/time.js";
 import { preflight, runFix, type RunFixOptions, type RunFixResult, type Runner } from "./lib/tirion.js";
 import { FINAL_STATES, type CrewState, type ItemState, type WorkItem } from "./lib/types.js";
+
+export { heartbeat } from "./agents/reporter.js";
 
 export const HEARTBEAT_MS = 60_000;
 /** Safety cap on workflow runs (passes) for one item in one go: a pass that fails an attempt starts the next one. */
@@ -116,8 +119,12 @@ export interface CrewDeps {
   heartbeatMs?: number;
   /** Stops a leftover child process. */
   kill?: (pid: number) => void;
-  /** Model providers for the Planner and Verifier; tests pass a scripted model. */
+  /** Model providers for the Planner, Verifier and Reporter; tests pass a scripted model. */
   providerFromModel?: ProviderFromModel;
+  /** Environment the Reporter reads `DISCORD_WEBHOOK_URL` from (default `process.env`). */
+  env?: NodeJS.ProcessEnv;
+  /** `fetch` for the Discord post. */
+  fetch?: FetchLike;
 }
 
 export interface CrewPaths {
@@ -522,6 +529,8 @@ interface Ctx {
   pass: Pass;
   sleep: (ms: number) => Promise<void>;
   loop: LoopState;
+  /** What the Reporter needs besides the run dir and items. */
+  report: Omit<ReportOptions, "items" | "trigger">;
 }
 
 /** What the loop remembers between items (SPEC 10). */
@@ -533,6 +542,8 @@ interface LoopState {
   lastItemAt?: number;
   /** Time waited with an empty queue, reset when work turns up. */
   idleMs: number;
+  /** An hourly metrics snapshot is being taken. */
+  metricsBusy?: boolean;
 }
 
 interface Team {
@@ -793,12 +804,20 @@ function printResume(ctx: Ctx, discarded: boolean, lastSeen: string | undefined)
   ctx.log.event("crew", "resume", line, item ? { item: item.id } : {});
 }
 
-/** One heartbeat: `lastHeartbeat` in crew.json plus a `heartbeat` event. */
-export function heartbeat(ctx: Pick<Ctx, "config" | "now" | "crew" | "items" | "log">): void {
-  const state = ctx.crew.update({ lastHeartbeat: ts(ctx.config, ctx.now) });
-  const item = state.currentItemId === undefined ? undefined : ctx.items.get(state.currentItemId);
-  const msg = item ? `Working on ${item.id} at ${item.state}.` : "Idle between items.";
-  ctx.log.event("crew", "heartbeat", msg, item ? { item: item.id, data: { state: item.state } } : {});
+/** The Reporter's minute: a heartbeat, plus a metrics snapshot when the last one is an hour old. */
+function reporterTick(ctx: Ctx): void {
+  heartbeat(ctx);
+  if (ctx.loop.metricsBusy === true) return;
+  ctx.loop.metricsBusy = true;
+  const opts = { config: ctx.config, sonar: ctx.sonar, items: ctx.items, crew: ctx.crew, log: ctx.log, runDir: ctx.log.runDir, now: ctx.now };
+  void hourlyMetrics(opts).finally(() => {
+    ctx.loop.metricsBusy = false;
+  });
+}
+
+/** The morning report (SPEC 8.3) at run_end, STOP or a crash. Never throws. */
+async function morningReport(ctx: Ctx, trigger: string): Promise<void> {
+  await writeReportSafely(ctx.log.runDir, { ...ctx.report, items: ctx.items.list(), trigger });
 }
 
 /** Budget check between items: `budget_warning` once at 75%, `budget_stop` at `budgetStopFraction`. */
@@ -1035,6 +1054,20 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
     pass: newPass(),
     sleep: deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))),
     loop: { budgetWarned: false, idleMs: 0 },
+    report: {
+      config,
+      log: opened.log,
+      runner,
+      now,
+      ...models,
+      ...(deps.env ? { env: deps.env } : {}),
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+      modelAllowed: caps.allowsReporter,
+      onModelCall: (tokens) => {
+        caps.recordReporterCall();
+        recordUsage(items, crew, "", 1, tokens);
+      },
+    },
   };
   const team = createTeam(base, runner, slot);
   const ctx: Ctx = Object.assign(base, { team });
@@ -1080,20 +1113,27 @@ export async function runCrew(flags: CrewFlags, deps: CrewDeps): Promise<number>
   // Read before this process logs anything: a crash before the first heartbeat leaves only the log's last line.
   const lastSeen = lastSeenOf(paths, previous, resumeId);
   const timer = { id: undefined as NodeJS.Timeout | undefined };
+  const built: { ctx?: Ctx } = {};
   try {
     const opened = openRun(deps, flags, store, runId, { ...lock, ...(lastSeen ? { lastSeen } : {}) });
     const ctx = buildCtx(deps, flags, opened, store);
+    built.ctx = ctx;
     killLeftover(ctx, deps.kill ?? defaultKill);
     if (!(await runPreflight(ctx, deps.runner ?? run))) return 1;
     const discarded = await reconcile(ctx);
     if (opened.resumed) printResume(ctx, discarded, lastSeen);
-    timer.id = setInterval(() => heartbeat(ctx), deps.heartbeatMs ?? HEARTBEAT_MS);
+    timer.id = setInterval(() => reporterTick(ctx), deps.heartbeatMs ?? HEARTBEAT_MS);
     timer.id.unref();
     const reason = await loop(ctx);
     clearInterval(timer.id);
     ctx.log.event("crew", "run_end", `Run ${runId} ended: ${reason}.`, { data: { reason } });
     store.update({ endedAt: ts(deps.config, now), currentItemId: undefined });
+    await morningReport(ctx, reason === "STOP file" ? "STOP" : "run_end");
     return 0;
+  } catch (err) {
+    // The crash handler: a best-effort report of the night so far, then the error goes on up.
+    if (built.ctx) await morningReport(built.ctx, "crash");
+    throw err;
   } finally {
     if (timer.id) clearInterval(timer.id);
     releaseLock(paths.lock);
