@@ -1,0 +1,1109 @@
+/**
+ * The crew on Omega (SPEC 2, 5, 6, 7, 11.4). Five roles defined with `agent()` and registered in one `createOmega` app.
+ * Each work item runs as a durable Omega workflow with one tool step per row of SPEC 6; every step calls the existing
+ * agent function, which checks reality first. Checkpoints are saved atomically per item, and a restart reconciles
+ * (SPEC 7) before Omega resumes anything. Tirion runs as the Builder's Omega tool `tirion_fix`.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  AgentWorkflowRunner,
+  agent,
+  createOmega,
+  defineWorkflow,
+  inputStep,
+  outputStep,
+  tool,
+  toolStep,
+  type AgentWorkflow,
+  type AgentWorkflowCheckpoint,
+  type AgentWorkflowRunOutput,
+  type AgentWorkflowStreamEvent,
+  type JsonObject,
+  type OmegaAgent,
+  type ToolApprovalDecision,
+  type ToolApprovalRequest,
+  type ToolDefinition,
+} from "@future-agi/omega-core";
+import { Builder } from "./agents/builder.js";
+import { Gatekeeper, type GateSonar, type GitHubPort } from "./agents/gatekeeper.js";
+import { computeFanIn, Planner, prioritize } from "./agents/planner.js";
+import { scan, type SonarReader } from "./agents/scout.js";
+import { createVerifier } from "./agents/verifier.js";
+import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
+import { run } from "./lib/exec.js";
+import { Git } from "./lib/git.js";
+import { GitHub } from "./lib/github.js";
+import { acquireLock, AlreadyRunningError, isAlive, releaseLock, type LockInfo } from "./lib/lock.js";
+import { RunLog } from "./lib/log.js";
+import type { ProviderFromModel } from "./lib/omega.js";
+import { SonarClient, type RuleDetails } from "./lib/sonar.js";
+import { CrewStateStore, ItemStore, readJson, writeJsonAtomic } from "./lib/state.js";
+import { hms, minutesBetween, nowIso } from "./lib/time.js";
+import { preflight, runFix, type RunFixOptions, type RunFixResult, type Runner } from "./lib/tirion.js";
+import { FINAL_STATES, type CrewState, type ItemState, type WorkItem } from "./lib/types.js";
+
+export const HEARTBEAT_MS = 60_000;
+/** Safety cap on workflow runs (passes) for one item in one go: a pass that fails an attempt starts the next one. */
+export const MAX_PASSES_PER_ITEM = 10;
+export const ITEM_WORKFLOW_ID = "night-crew-item";
+export const FIX_WORKFLOW_ID = "night-crew-tirion-fix";
+/** `budget_warning` at this share of `budgetUsd`. */
+export const BUDGET_WARNING_FRACTION = 0.75;
+/** A run ends when the queue stays empty this long despite rescans (SPEC 7). */
+export const EMPTY_QUEUE_MINUTES = 60;
+/** Longest single sleep while waiting, so a STOP file is noticed within a minute. */
+export const WAIT_CHUNK_MS = 60_000;
+/** After the Claude plan's quota resets, wait this much longer before rerunning Tirion. */
+export const QUOTA_GRACE_MS = 2 * 60_000;
+const RULE_TEXT_CHARS = 600;
+const BOLD = "\u001b[1m";
+const RESET = "\u001b[0m";
+
+// ---- flags ----
+
+export interface CrewFlags {
+  hours?: number;
+  maxItems?: number;
+  dryRun: boolean;
+  newRun: boolean;
+}
+
+export class FlagError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FlagError";
+  }
+}
+
+function positiveNumber(flag: string, value: string | undefined, integer: boolean): number {
+  const n = Number(value);
+  if (value === undefined || !Number.isFinite(n) || n <= 0 || (integer && !Number.isInteger(n))) {
+    throw new FlagError(`${flag} needs a positive ${integer ? "whole " : ""}number`);
+  }
+  return n;
+}
+
+/** `--hours N`, `--max-items N`, `--dry-run`, `--new-run`. */
+export function parseCrewFlags(argv: readonly string[]): CrewFlags {
+  const flags: CrewFlags = { dryRun: false, newRun: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--dry-run") flags.dryRun = true;
+    else if (arg === "--new-run") flags.newRun = true;
+    else if (arg === "--hours") flags.hours = positiveNumber(arg, argv[++i], false);
+    else if (arg === "--max-items") flags.maxItems = positiveNumber(arg, argv[++i], true);
+    else throw new FlagError(`unknown flag ${String(arg)}`);
+  }
+  return flags;
+}
+
+// ---- dependencies and paths ----
+
+/** What the crew reads from SonarQube: the Scout's reads, the PR gate, and rule text. */
+export type CrewSonar = SonarReader & GateSonar & { ruleDetails(key: string, organization: string): Promise<RuleDetails> };
+
+export interface CrewDeps {
+  config: CrewConfig;
+  /** Night Crew's repo root: `STOP`, `state/` and `runs/` live here. */
+  root: string;
+  sonar: CrewSonar;
+  runner?: Runner;
+  github?: GitHubPort;
+  out?: (line: string) => void;
+  now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
+  heartbeatMs?: number;
+  /** Stops a leftover child process. */
+  kill?: (pid: number) => void;
+  /** Model providers for the Planner and Verifier; tests pass a scripted model. */
+  providerFromModel?: ProviderFromModel;
+}
+
+export interface CrewPaths {
+  stop: string;
+  lock: string;
+  crew: string;
+  items: string;
+  state: string;
+  runs: string;
+  omega: string;
+}
+
+export function crewPaths(root: string): CrewPaths {
+  const r = resolve(root);
+  const state = join(r, "state");
+  return {
+    stop: join(r, "STOP"),
+    lock: join(state, "crew.lock"),
+    crew: join(state, "crew.json"),
+    items: join(state, "items.json"),
+    state,
+    runs: join(r, "runs"),
+    omega: join(state, "omega"),
+  };
+}
+
+/** `state/omega/<item-id>/checkpoint.json`: the item's latest Omega workflow checkpoint. */
+export function checkpointPath(paths: Pick<CrewPaths, "omega">, id: string): string {
+  return join(paths.omega, id, "checkpoint.json");
+}
+
+/** `YYYY-MM-DD-HHmm` in local time. */
+export function newRunId(iso: string): string {
+  return `${iso.slice(0, 10)}-${iso.slice(11, 13)}${iso.slice(14, 16)}`;
+}
+
+/** Rule text for briefs from `api/rules/show`, fetched once per rule. A failed lookup isn't cached. */
+export function ruleTextLookup(sonar: Pick<CrewSonar, "ruleDetails">, organization: string): (rule: string) => Promise<string> {
+  const cache = new Map<string, Promise<string>>();
+  return (rule) => {
+    const hit = cache.get(rule);
+    if (hit) return hit;
+    const text = sonar.ruleDetails(rule, organization).then((d) => {
+      const desc = d.description.length > RULE_TEXT_CHARS ? `${d.description.slice(0, RULE_TEXT_CHARS)}…` : d.description;
+      return desc ? `${d.name}. ${desc}` : d.name;
+    });
+    cache.set(rule, text);
+    text.catch(() => cache.delete(rule));
+    return text;
+  };
+}
+
+export function isUnfinished(item: WorkItem): boolean {
+  return item.state !== "MERGED" && !FINAL_STATES.includes(item.state);
+}
+
+/** The resume line of SPEC 7, e.g. "Resuming NC-014 at BRANCHED: discarded unfinished edits, retrying (attempt 2). …" */
+export function resumeLine(opts: { item?: WorkItem; discarded: boolean; merged: number; lastHeartbeat?: string; now: string }): string {
+  const parts: string[] = [];
+  if (opts.item) {
+    const how = opts.discarded ? "discarded unfinished edits, retrying" : "continuing";
+    parts.push(`Resuming ${opts.item.id} at ${opts.item.state}: ${how} (attempt ${opts.item.attempts + 1}).`);
+  } else {
+    parts.push(`Resuming the run${opts.discarded ? " after discarding unfinished edits" : ""}: no item was in progress.`);
+  }
+  parts.push(`Skipping ${opts.merged} items already merged.`);
+  if (opts.lastHeartbeat) {
+    const down = Math.max(0, Math.round(minutesBetween(opts.lastHeartbeat, opts.now)));
+    parts.push(`Stopped at ${hms(opts.lastHeartbeat)}, down for ${down} min.`);
+  }
+  return parts.join(" ");
+}
+
+/** The `ts` of the last line of a `run.log.jsonl`, for a crash before the first heartbeat. Undefined when unreadable. */
+export function lastLogTs(file: string): string | undefined {
+  if (!existsSync(file)) return undefined;
+  const lines = readFileSync(file, "utf8").split("\n").filter((l) => l.trim() !== "");
+  const last = lines.at(-1);
+  if (last === undefined) return undefined;
+  try {
+    const ts = (JSON.parse(last) as { ts?: unknown }).ts;
+    return typeof ts === "string" ? ts : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `runs/<run-id>/omega-trace.jsonl`: Omega's trace for the run, set as `OMEGA_TRACE_FILE` before the runtime exists. */
+export function traceFile(paths: Pick<CrewPaths, "runs">, runId: string): string {
+  return join(paths.runs, runId, "omega-trace.jsonl");
+}
+
+// ---- budget, model-call caps, approvals (SPEC 10) ----
+
+export type BudgetLevel = "ok" | "warning" | "stop";
+
+/** Where Tirion's estimated spend stands against `budgetUsd`. A budget of 0 means no budget. */
+export function budgetLevel(config: Pick<CrewConfig, "budgetUsd" | "budgetStopFraction">, spentUsd: number): BudgetLevel {
+  if (config.budgetUsd <= 0) return "ok";
+  const share = spentUsd / config.budgetUsd;
+  if (share >= config.budgetStopFraction) return "stop";
+  return share >= BUDGET_WARNING_FRACTION ? "warning" : "ok";
+}
+
+type CapStore = Pick<CrewStateStore, "load" | "update">;
+
+/**
+ * The free-tier call caps: `maxModelCallsPerRun` for every model role and `maxReporterCalls` for the Reporter.
+ * At a cap the role falls back (template brief, `verifier_skipped`, template report text); `model_cap_reached` is
+ * logged once per cap and process.
+ */
+export class ModelCaps {
+  private readonly logged = new Set<string>();
+
+  constructor(
+    private readonly config: Pick<CrewConfig, "maxModelCallsPerRun" | "maxReporterCalls">,
+    private readonly crew: CapStore,
+    private readonly log: Pick<RunLog, "event">,
+  ) {}
+
+  /** Planner and Verifier: may they call a model? */
+  allows = (): boolean => {
+    const used = this.crew.load()?.modelCallsUsed ?? 0;
+    if (used < this.config.maxModelCallsPerRun) return true;
+    return this.reached("run", `Model call cap reached (${used} of ${this.config.maxModelCallsPerRun}): templates from now on.`);
+  };
+
+  /** The Reporter: may it call its model? Template text when not. */
+  allowsReporter = (): boolean => {
+    if (!this.allows()) return false;
+    const used = this.crew.load()?.reporterCallsUsed ?? 0;
+    if (used < this.config.maxReporterCalls) return true;
+    return this.reached("reporter", `Reporter call cap reached (${used} of ${this.config.maxReporterCalls}): template text from now on.`);
+  };
+
+  /** Count one Reporter model call (its tokens and the run total go through `recordUsage`). */
+  recordReporterCall(): void {
+    const used = this.crew.load()?.reporterCallsUsed ?? 0;
+    this.crew.update({ reporterCallsUsed: used + 1 });
+  }
+
+  private reached(cap: string, msg: string): false {
+    if (!this.logged.has(cap)) {
+      this.logged.add(cap);
+      this.log.event("crew", "model_cap_reached", msg, { data: { cap } });
+    }
+    return false;
+  }
+}
+
+/** Fail closed: every approval request is refused at once and logged. No step ever waits for a person. */
+export function failClosedApproval(log?: Pick<RunLog, "event">): (request: ToolApprovalRequest) => ToolApprovalDecision {
+  return (request) => {
+    const reason = `Night Crew never waits for a person: ${request.toolName} refused (${request.reason})`;
+    log?.event("crew", "approval_denied", reason, { data: { tool: request.toolName } });
+    return { approved: false, reason, reviewerId: "night-crew-fail-closed" };
+  };
+}
+
+function defaultKill(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}
+
+// ---- roles (SPEC 5) ----
+
+export type RoleId = "scout" | "planner" | "builder" | "gatekeeper" | "reporter";
+
+/** One-line descriptions from SPEC 5. */
+export const ROLE_DESCRIPTIONS: Readonly<Record<RoleId, string>> = {
+  scout: "Finds work, measures progress, verifies merged items",
+  planner: "Orders the queue and writes a brief per item",
+  builder: "Fixes one item on its own branch with Tirion, tests it",
+  gatekeeper: "Opens the PR, waits for checks, verifies, merges",
+  reporter: "Heartbeats, hourly metrics, morning report",
+};
+
+const ROLE_NAMES: Readonly<Record<RoleId, string>> = {
+  scout: "Scout",
+  planner: "Planner",
+  builder: "Builder",
+  gatekeeper: "Gatekeeper",
+  reporter: "Reporter",
+};
+
+/** One row of SPEC 6: the workflow step id, the role that acts, and the item state it handles. */
+export interface ItemStep {
+  id: string;
+  role: "planner" | "builder" | "gatekeeper";
+  state: ItemState;
+}
+
+/** The workflow's tool steps in order. REWORK sits after the gate, so a gate failure is reworked in the same pass. */
+export const ITEM_STEPS: readonly ItemStep[] = [
+  { id: "plan", role: "planner", state: "QUEUED" },
+  { id: "branch", role: "builder", state: "PLANNED" },
+  { id: "fix", role: "builder", state: "BRANCHED" },
+  { id: "test", role: "builder", state: "FIXED" },
+  { id: "open_pr", role: "gatekeeper", state: "TESTED" },
+  { id: "gate", role: "gatekeeper", state: "PR_OPEN" },
+  { id: "rework", role: "builder", state: "REWORK" },
+  { id: "merge", role: "gatekeeper", state: "GATE_PASSED" },
+];
+
+export const stepToolName = (step: Pick<ItemStep, "id">): string => `item_${step.id}`;
+
+/** The index in `ITEM_STEPS` of the step that handles `state`; -1 when no step does (MERGED and final states). */
+export function stepIndexOf(state: ItemState): number {
+  return ITEM_STEPS.findIndex((s) => s.state === state);
+}
+
+/**
+ * The five roles. Scout, Builder and Gatekeeper act through tools (no model); Planner, Gatekeeper's Verifier and the
+ * Reporter use the models in config. Every agent sets `promptCaching: false` (Gemini rejects `prompt_cache_key`).
+ */
+export function defineRoles(config: CrewConfig, tools: readonly ToolDefinition[]): Record<RoleId, OmegaAgent> {
+  const toolsOf = (role: RoleId): ToolDefinition[] =>
+    tools.filter((t) => ITEM_STEPS.some((s) => s.role === role && stepToolName(s) === t.name) || (role === "builder" && t.name === TIRION_FIX_TOOL));
+  const make = (id: RoleId, instructions: string, model?: string): OmegaAgent =>
+    agent({
+      id,
+      name: ROLE_NAMES[id],
+      description: ROLE_DESCRIPTIONS[id],
+      instructions,
+      ...(model === undefined ? {} : { model }),
+      tools: toolsOf(id),
+      promptCaching: false,
+    });
+  return {
+    scout: make("scout", "Scan SonarQube for work items and verify merged ones. Acts through code, not a model."),
+    planner: make("planner", "Write a fix brief for one work item as JSON matching the brief schema.", config.models.planner),
+    builder: make("builder", "Fix one item on its own branch. Every code change goes through the tirion_fix tool."),
+    gatekeeper: make("gatekeeper", "Open the PR, wait for checks, verify the diff against the brief, merge.", config.models.verifier),
+    reporter: make("reporter", "Write short report text from the facts given. Never invent numbers.", config.models.reporter),
+  };
+}
+
+// ---- Tirion as the Builder's Omega tool ----
+
+export const TIRION_FIX_TOOL = "tirion_fix";
+
+/** Per-call values a tool input can't carry (a callback), set by the caller right before the Omega run. */
+export interface FixSlot {
+  opts?: RunFixOptions;
+  result?: RunFixResult;
+  error?: unknown;
+}
+
+/** `tirion_fix`: one headless Tirion run through `runFix` (exit codes, result-json, process-tree kill all unchanged). */
+export function tirionFixTool(config: CrewConfig, runner: Runner, slot: FixSlot): ToolDefinition {
+  return tool({
+    name: TIRION_FIX_TOOL,
+    description: "Run Tirion headlessly on the target repo with a brief file; returns its status, session id and summary.",
+    inputSchema: { briefPath: "string" },
+    execute: async ({ briefPath }: { briefPath: string }) => {
+      const base: RunFixOptions = slot.opts ?? {
+        cmdPrefix: config.tirion.command,
+        briefPath,
+        cwd: config.targetDir,
+        timeoutSec: config.tirion.timeoutSec,
+        vortexProject: config.sonar.targetProjectKey,
+        runner,
+      };
+      try {
+        const result = await runFix({ ...base, briefPath });
+        slot.result = result;
+        return JSON.parse(JSON.stringify(result)) as JsonObject;
+      } catch (err) {
+        slot.error = err;
+        throw err;
+      }
+    },
+  });
+}
+
+/** The Builder's Tirion workflow: input → `tirion_fix` → output. */
+export function fixWorkflow(): AgentWorkflow {
+  return defineWorkflow({
+    id: FIX_WORKFLOW_ID,
+    name: "Builder: Tirion fix",
+    steps: [inputStep(), toolStep(TIRION_FIX_TOOL, TIRION_FIX_TOOL, { arguments: { briefPath: "{{input.briefPath}}" } }), outputStep()],
+  }).workflow;
+}
+
+/** A `Builder` fixer that runs `runFix` as Omega's `tirion_fix` tool. */
+export function omegaFixer(runner: AgentWorkflowRunner, slot: FixSlot): (opts: RunFixOptions) => Promise<RunFixResult> {
+  const workflow = fixWorkflow();
+  return async (opts) => {
+    slot.opts = opts;
+    slot.result = undefined;
+    slot.error = undefined;
+    try {
+      const out = await runner.run(workflow, { input: { briefPath: opts.briefPath } });
+      if (out.status === "succeeded" && slot.result) return slot.result;
+      if (slot.error !== undefined) throw slot.error;
+      throw new Error(`Omega ${TIRION_FIX_TOOL} run ended ${out.status}${firstStepError(out) ? `: ${firstStepError(out)}` : ""}`);
+    } finally {
+      slot.opts = undefined;
+    }
+  };
+}
+
+export function firstStepError(out: AgentWorkflowRunOutput): string | undefined {
+  return out.steps.find((s) => s.status === "failed" && s.error !== undefined)?.error;
+}
+
+/** Omega's "indeterminate" outcome: a journaled step was started but not finished, so Omega won't run it again. */
+export function isIndeterminate(out: AgentWorkflowRunOutput): boolean {
+  if (out.status !== "failed") return false;
+  const texts = [out.statusReason ?? "", ...out.steps.map((s) => s.error ?? "")];
+  return texts.some((t) => t.toLowerCase().includes("indeterminate"));
+}
+
+// ---- one durable workflow per item ----
+
+/** What `state/omega/<item-id>/checkpoint.json` holds. */
+export interface SavedCheckpoint {
+  workflowId: string;
+  itemId: string;
+  workflowRunId: string;
+  checkpoint: AgentWorkflowCheckpoint;
+}
+
+export function readCheckpoint(file: string): SavedCheckpoint | undefined {
+  return readJson<SavedCheckpoint | undefined>(file, undefined);
+}
+
+/** The item workflow: input → one tool step per SPEC 6 row → output. */
+export function itemWorkflow(): AgentWorkflow {
+  return defineWorkflow({
+    id: ITEM_WORKFLOW_ID,
+    name: "Night Crew item",
+    steps: [
+      inputStep(),
+      ...ITEM_STEPS.map((s) => toolStep(s.id, stepToolName(s), { arguments: { itemId: "{{input.itemId}}" } })),
+      outputStep(),
+    ],
+  }).workflow;
+}
+
+/**
+ * Why a saved checkpoint can't be resumed for the item as reconciled, or null when it can. Resuming starts at the first
+ * step the checkpoint hasn't completed, so it disagrees when the item's real state belongs to an earlier step.
+ */
+export function checkpointProblem(saved: SavedCheckpoint, item: WorkItem): string | null {
+  if (saved.workflowId !== ITEM_WORKFLOW_ID || saved.itemId !== item.id) return `the checkpoint belongs to ${saved.workflowId}/${saved.itemId}`;
+  const done = new Set(saved.checkpoint.completedNodeIds);
+  const resumeAt = ITEM_STEPS.findIndex((s) => !done.has(s.id));
+  const at = resumeAt === -1 ? ITEM_STEPS.length : resumeAt;
+  const row = stepIndexOf(item.state);
+  if (row !== -1 && row < at) {
+    const next = ITEM_STEPS[at]?.id ?? "the end";
+    return `the checkpoint resumes at ${next} but ${item.id} is at ${item.state}`;
+  }
+  return null;
+}
+
+/** What the step tools saw during one workflow pass. */
+interface Pass {
+  /** step id → the state its agent function returned. */
+  acted: Map<string, ItemState>;
+  stopped: boolean;
+  error?: unknown;
+}
+
+/** Ends the whole run cleanly with `reason` (an exhausted quota that outlasts the run, or STOP while waiting for it). */
+export class CrewEnd extends Error {
+  constructor(readonly reason: string) {
+    super(`run ends: ${reason}`);
+    this.name = "CrewEnd";
+  }
+}
+
+class StopRequested extends Error {
+  constructor() {
+    super("STOP file found: not starting the next step");
+    this.name = "StopRequested";
+  }
+}
+
+interface Ctx {
+  config: CrewConfig;
+  flags: CrewFlags;
+  paths: CrewPaths;
+  out: (line: string) => void;
+  now: () => Date;
+  items: ItemStore;
+  crew: CrewStateStore;
+  log: RunLog;
+  git: Git;
+  github: GitHubPort;
+  sonar: CrewSonar;
+  planner: Planner;
+  builder: Builder;
+  gatekeeper: Gatekeeper;
+  team: Team;
+  /** Fan-in per target file, recomputed after each scan. */
+  fanIn: Map<string, number>;
+  pass: Pass;
+  sleep: (ms: number) => Promise<void>;
+  loop: LoopState;
+}
+
+/** What the loop remembers between items (SPEC 10). */
+interface LoopState {
+  budgetWarned: boolean;
+  /** Clock ms of the last Scout scan. */
+  lastScanAt?: number;
+  /** Clock ms when the last item started, for `minMinutesPerItem`. */
+  lastItemAt?: number;
+  /** Time waited with an empty queue, reset when work turns up. */
+  idleMs: number;
+}
+
+interface Team {
+  roles: Record<RoleId, OmegaAgent>;
+  runtime: AgentWorkflowRunner["runtime"];
+  workflow: AgentWorkflow;
+}
+
+function newPass(): Pass {
+  return { acted: new Map(), stopped: false };
+}
+
+/** Run the agent function for one SPEC 6 row. Leaves other states alone; refuses to start a step once STOP exists. */
+async function runStep(ctx: Ctx, step: ItemStep, id: string): Promise<WorkItem> {
+  const item = ctx.items.get(id);
+  if (!item) throw new Error(`unknown item ${id}`);
+  if (item.state !== step.state) return item;
+  if (existsSync(ctx.paths.stop)) {
+    ctx.pass.stopped = true;
+    throw new StopRequested();
+  }
+  try {
+    let after: WorkItem;
+    if (step.role === "planner") after = await ctx.planner.plan(id);
+    else if (step.role === "builder") after = await ctx.builder.step(id);
+    else after = await ctx.gatekeeper.step(id);
+    ctx.pass.acted.set(step.id, after.state);
+    return after;
+  } catch (err) {
+    ctx.pass.error = err;
+    throw err;
+  }
+}
+
+function stepTool(ctx: Ctx, step: ItemStep): ToolDefinition {
+  return tool({
+    name: stepToolName(step),
+    description: `${ROLE_NAMES[step.role]}: the ${step.id} step for an item in ${step.state} (SPEC 6). Checks reality first.`,
+    inputSchema: { itemId: "string" },
+    execute: async ({ itemId }: { itemId: string }) => {
+      const item = await runStep(ctx, step, itemId);
+      return { itemId, state: item.state };
+    },
+  });
+}
+
+function createTeam(ctx: Omit<Ctx, "team">, runner: Runner, slot: FixSlot): Team {
+  const full = ctx as Ctx;
+  const tools = [...ITEM_STEPS.map((s) => stepTool(full, s)), tirionFixTool(ctx.config, runner, slot)];
+  const roles = defineRoles(ctx.config, tools);
+  const app = createOmega({ agents: Object.values(roles), tools, approveTool: failClosedApproval(ctx.log) });
+  return { roles, runtime: app.runtime, workflow: itemWorkflow() };
+}
+
+function roleSpecs(team: Team): OmegaAgent["spec"][] {
+  return Object.values(team.roles).map((r) => r.spec);
+}
+
+function recordRunId(ctx: Ctx, id: string, runId: string): void {
+  const item = ctx.items.get(id);
+  if (!item || item.omegaRunIds.includes(runId)) return;
+  ctx.items.upsert({ ...item, omegaRunIds: [...item.omegaRunIds, runId] });
+}
+
+/** The runner for one item: on each checkpoint, save `{ workflowRunId, checkpoint }` atomically before going on (recipe 39). */
+function itemRunner(ctx: Ctx, id: string): AgentWorkflowRunner {
+  const file = checkpointPath(ctx.paths, id);
+  const onEvent = (event: AgentWorkflowStreamEvent): void => {
+    if (event.path !== undefined && event.path.length > 0) return;
+    if (event.kind === "workflow.started") recordRunId(ctx, id, event.workflowRunId);
+    if (event.kind !== "workflow.checkpointed" || !event.checkpoint) return;
+    recordRunId(ctx, id, event.workflowRunId);
+    const saved: SavedCheckpoint = { workflowId: event.workflowId, itemId: id, workflowRunId: event.workflowRunId, checkpoint: event.checkpoint };
+    writeJsonAtomic(file, saved);
+  };
+  return new AgentWorkflowRunner({ runtime: ctx.team.runtime, agents: roleSpecs(ctx.team), journal: false, onEvent });
+}
+
+function logNewRun(ctx: Ctx, id: string, reason: string, old?: string): void {
+  ctx.log.event("crew", "omega_new_run", `Starting a new Omega run for ${id}: ${reason}.`, { item: id, data: { oldRunId: old ?? null } });
+}
+
+/** Resume the saved run, or explain why not. A throw or an indeterminate outcome means: start a new run. */
+async function tryResume(ctx: Ctx, runner: AgentWorkflowRunner, saved: SavedCheckpoint): Promise<AgentWorkflowRunOutput | string> {
+  const next = ITEM_STEPS.find((s) => !saved.checkpoint.completedNodeIds.includes(s.id))?.id ?? "output";
+  ctx.log.event("crew", "omega_resume", `Resuming ${saved.itemId}'s Omega run ${saved.workflowRunId} at ${next}.`, {
+    item: saved.itemId,
+    data: { workflowRunId: saved.workflowRunId, superstep: saved.checkpoint.superstep, phase: saved.checkpoint.phase },
+  });
+  let out: AgentWorkflowRunOutput;
+  try {
+    out = await runner.resume(ctx.team.workflow, { input: { itemId: saved.itemId } }, { checkpoint: saved.checkpoint });
+  } catch (err) {
+    return `Omega could not resume run ${saved.workflowRunId}: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  return isIndeterminate(out) ? `Omega reports run ${saved.workflowRunId} as indeterminate` : out;
+}
+
+/** One workflow pass for the item: resume its saved checkpoint when it agrees with reality, else start a new run. */
+async function runItemWorkflow(ctx: Ctx, id: string, item: WorkItem): Promise<AgentWorkflowRunOutput> {
+  const runner = itemRunner(ctx, id);
+  const saved = readCheckpoint(checkpointPath(ctx.paths, id));
+  if (saved && saved.checkpoint.phase !== "finished") {
+    const problem = checkpointProblem(saved, item);
+    const resumed = problem === null ? await tryResume(ctx, runner, saved) : problem;
+    if (typeof resumed !== "string") return resumed;
+    logNewRun(ctx, id, resumed, saved.workflowRunId);
+    ctx.pass = newPass();
+  }
+  return runner.run(ctx.team.workflow, { input: { itemId: id } });
+}
+
+function failureOf(ctx: Ctx, out: AgentWorkflowRunOutput): Error {
+  if (ctx.pass.error instanceof Error) return ctx.pass.error;
+  if (ctx.pass.error !== undefined) return new Error(String(ctx.pass.error));
+  return new Error(`Omega run ${out.id} ended ${out.status}${firstStepError(out) ? `: ${firstStepError(out)}` : ""}`);
+}
+
+/** Whether another pass could move the item: its state's step didn't just leave it where it is. */
+function worthAnotherPass(ctx: Ctx, historyBefore: number, after: WorkItem | undefined): boolean {
+  if (!after || !isUnfinished(after) || after.history.length === historyBefore) return false;
+  const row = ITEM_STEPS[stepIndexOf(after.state)];
+  return row !== undefined && ctx.pass.acted.get(row.id) !== after.state;
+}
+
+/** Run workflow passes until the item is done, stops moving, or a STOP file appears. */
+async function processItem(ctx: Ctx, id: string): Promise<WorkItem | undefined> {
+  ctx.crew.update({ currentItemId: id });
+  for (let i = 0; i < MAX_PASSES_PER_ITEM; i++) {
+    const before = ctx.items.get(id);
+    if (!before || !isUnfinished(before) || existsSync(ctx.paths.stop)) break;
+    // A number, not the array: the store's transitions append to the same history array.
+    const historyBefore = before.history.length;
+    ctx.pass = newPass();
+    const out = await runItemWorkflow(ctx, id, before);
+    if (out.status !== "succeeded") {
+      if (ctx.pass.stopped) break;
+      throw failureOf(ctx, out);
+    }
+    if (!worthAnotherPass(ctx, historyBefore, ctx.items.get(id))) break;
+  }
+  const item = ctx.items.get(id);
+  if (item?.state === "SKIPPED") await ctx.gatekeeper.closeIfSkipped(id);
+  return item;
+}
+
+// ---- the run (SPEC 7) ----
+
+interface Opened {
+  state: CrewState;
+  log: RunLog;
+  resumed: boolean;
+}
+
+function ts(config: CrewConfig, now: () => Date): string {
+  return nowIso(config.timezone, now());
+}
+
+function restartMessage(lastHeartbeat: string | undefined, lastSeen: string | undefined): string {
+  if (lastHeartbeat) return `Restart detected. Last heartbeat ${hms(lastHeartbeat)}`;
+  return lastSeen ? `Restart detected. Last heartbeat unknown; last log line ${hms(lastSeen)}` : "Restart detected. Last heartbeat unknown";
+}
+
+/** SPEC 7 step 3: resume an unfinished run, or end it as abandoned (`--new-run`) and start a new one. */
+function openRun(deps: CrewDeps, flags: CrewFlags, store: CrewStateStore, runId: string, restart: { stale?: LockInfo; lastSeen?: string }): Opened {
+  const { config } = deps;
+  const now = deps.now ?? (() => new Date());
+  const paths = crewPaths(deps.root);
+  const previous = store.load();
+  const unfinished = previous?.endedAt === undefined ? previous : undefined;
+  const logFor = (id: string): RunLog => new RunLog(join(paths.runs, id), id, config.timezone, { now });
+  let opened: Opened;
+  if (unfinished && !flags.newRun) {
+    const state = store.save({ ...unfinished, restarts: unfinished.restarts + 1 });
+    opened = { state, log: logFor(runId), resumed: true };
+  } else {
+    if (unfinished) {
+      logFor(unfinished.runId).event("crew", "run_end", "Run abandoned: --new-run started a fresh one.", { data: { abandoned: true } });
+      store.save({ ...unfinished, endedAt: ts(config, now) });
+    }
+    const startedAt = ts(config, now);
+    const state = store.save({
+      runId,
+      startedAt,
+      restarts: 0,
+      budgetSpentUsd: 0,
+      consecutiveFailures: 0,
+      nextItemNumber: previous?.nextItemNumber ?? 1,
+    });
+    opened = { state, log: logFor(runId), resumed: false };
+    opened.log.event("crew", "run_start", `Run ${runId} started${flags.dryRun ? " (dry run)" : ""}.`, { data: { ...flags } });
+  }
+  if (restart.stale) {
+    const msg = restartMessage(opened.state.lastHeartbeat, opened.resumed ? restart.lastSeen : undefined);
+    opened.log.event("crew", "restart_detected", msg, { data: { oldPid: restart.stale.pid } });
+  }
+  return opened;
+}
+
+/** SPEC 7 step 4: stop a Tirion or test process left over from a dead run. */
+function killLeftover(ctx: Ctx, kill: (pid: number) => void): void {
+  const pid = ctx.crew.load()?.childPid;
+  if (pid === undefined) return;
+  if (isAlive(pid)) {
+    kill(pid);
+    ctx.log.event("crew", "killed_leftover_child", `Stopped leftover child process ${pid} from the previous run.`, { data: { pid } });
+  }
+  ctx.crew.update({ childPid: undefined });
+}
+
+/** Preflight for now: Tirion (and Vortex only when `requireVortex`). The full list comes in step 12. */
+async function runPreflight(ctx: Ctx, runner: Runner): Promise<boolean> {
+  try {
+    const res = await preflight(ctx.config.tirion.command, { requireVortex: ctx.config.requireVortex, runner });
+    if (!res.vortexReady) ctx.log.event("crew", "vortex_unavailable", "Tirion Vortex is not ready; continuing without it.");
+    ctx.log.event("crew", "preflight_ok", "Preflight passed.");
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    ctx.log.event("crew", "preflight_fail", `Preflight failed: ${msg}`);
+    ctx.out(`Preflight failed: ${msg}`);
+    return false;
+  }
+}
+
+/**
+ * SPEC 7 step 6, before Omega resumes anything: discard a dirty target tree and move items whose PR already merged.
+ * The workflow steps check the rest of reality as they run.
+ */
+async function reconcile(ctx: Ctx): Promise<boolean> {
+  let discarded = false;
+  if (await ctx.git.isDirty()) {
+    await ctx.git.discardChanges();
+    ctx.log.event("crew", "cleanup", "Discarded unfinished edits in the target tree.");
+    discarded = true;
+  }
+  for (const item of ctx.items.list((i) => isUnfinished(i) && i.branch !== undefined)) {
+    const pr = await ctx.github.findPr(item.branch ?? "");
+    if (pr?.state.toUpperCase() !== "MERGED") continue;
+    ctx.items.upsert({ ...item, prNumber: pr.number, prUrl: pr.url });
+    ctx.items.transition(item.id, "MERGED", `PR #${pr.number} merged`, { reconcile: true });
+    ctx.log.event("crew", "reconciled", `${item.id} moved from ${item.state} to MERGED: PR #${pr.number} is merged.`, { item: item.id });
+  }
+  return discarded;
+}
+
+function printResume(ctx: Ctx, discarded: boolean, lastSeen: string | undefined): void {
+  const current = ctx.crew.load()?.currentItemId;
+  const item = current === undefined ? undefined : ctx.items.get(current);
+  const line = resumeLine({
+    ...(item && isUnfinished(item) ? { item } : {}),
+    discarded,
+    merged: ctx.items.list({ state: ["MERGED", "VERIFIED"] }).length,
+    ...(lastSeen ? { lastHeartbeat: lastSeen } : {}),
+    now: ts(ctx.config, ctx.now),
+  });
+  ctx.out(`${BOLD}${line}${RESET}`);
+  ctx.log.event("crew", "resume", line, item ? { item: item.id } : {});
+}
+
+/** One heartbeat: `lastHeartbeat` in crew.json plus a `heartbeat` event. */
+export function heartbeat(ctx: Pick<Ctx, "config" | "now" | "crew" | "items" | "log">): void {
+  const state = ctx.crew.update({ lastHeartbeat: ts(ctx.config, ctx.now) });
+  const item = state.currentItemId === undefined ? undefined : ctx.items.get(state.currentItemId);
+  const msg = item ? `Working on ${item.id} at ${item.state}.` : "Idle between items.";
+  ctx.log.event("crew", "heartbeat", msg, item ? { item: item.id, data: { state: item.state } } : {});
+}
+
+/** Budget check between items: `budget_warning` once at 75%, `budget_stop` at `budgetStopFraction`. */
+function budgetStop(ctx: Ctx): string | null {
+  const spent = ctx.crew.load()?.budgetSpentUsd ?? 0;
+  const level = budgetLevel(ctx.config, spent);
+  const data = { spentUsd: spent, budgetUsd: ctx.config.budgetUsd };
+  if (level === "stop") {
+    ctx.log.event("crew", "budget_stop", `Spent $${spent.toFixed(2)} of $${ctx.config.budgetUsd}: starting no new items.`, { data });
+    return "budget stop";
+  }
+  if (level === "warning" && !ctx.loop.budgetWarned) {
+    ctx.loop.budgetWarned = true;
+    ctx.log.event("crew", "budget_warning", `Spent $${spent.toFixed(2)} of $${ctx.config.budgetUsd} (75% or more).`, { data });
+  }
+  return null;
+}
+
+function failureStop(ctx: Ctx): string | null {
+  const streak = ctx.crew.load()?.consecutiveFailures ?? 0;
+  if (streak < ctx.config.stopAfterFailures) return null;
+  ctx.log.event("crew", "failure_stop", `${streak} items failed in a row: stopping the run.`, { data: { streak } });
+  return `${streak} failures in a row`;
+}
+
+function stopReason(ctx: Ctx, processed: number): string | null {
+  if (existsSync(ctx.paths.stop)) {
+    ctx.log.event("crew", "stop_file", "STOP file found: finishing the run.");
+    return "STOP file";
+  }
+  const started = ctx.crew.load()?.startedAt;
+  const hours = ctx.flags.hours ?? ctx.config.maxHours;
+  if (started !== undefined && minutesBetween(started, ts(ctx.config, ctx.now)) >= hours * 60) return `${hours} h limit reached`;
+  if (ctx.flags.maxItems !== undefined && processed >= ctx.flags.maxItems) return `--max-items ${ctx.flags.maxItems} reached`;
+  return budgetStop(ctx) ?? failureStop(ctx);
+}
+
+/** Sleep up to `ms` in chunks of at most a minute, ending early when a STOP file appears. Returns the time slept. */
+async function wait(ctx: Pick<Ctx, "paths" | "sleep">, ms: number): Promise<number> {
+  let slept = 0;
+  while (slept < ms && !existsSync(ctx.paths.stop)) {
+    const chunk = Math.min(WAIT_CHUNK_MS, ms - slept);
+    await ctx.sleep(chunk);
+    slept += chunk;
+  }
+  return slept;
+}
+
+/** A failed item (SKIPPED or an error) lengthens the streak; at `pauseAfterFailures` the crew pauses `pauseMinutes`. */
+async function countFailure(ctx: Ctx, id: string): Promise<void> {
+  const streak = (ctx.crew.load()?.consecutiveFailures ?? 0) + 1;
+  ctx.crew.update({ consecutiveFailures: streak });
+  if (streak !== ctx.config.pauseAfterFailures || streak >= ctx.config.stopAfterFailures) return;
+  const msg = `${streak} items failed in a row (last ${id}): pausing ${ctx.config.pauseMinutes} min.`;
+  ctx.log.event("crew", "failure_pause", msg, { item: id, data: { streak, pauseMinutes: ctx.config.pauseMinutes } });
+  await wait(ctx, ctx.config.pauseMinutes * 60_000);
+}
+
+/** `minMinutesPerItem`: wait until that long has passed since the previous item started. */
+async function pace(ctx: Ctx): Promise<void> {
+  const gap = ctx.config.minMinutesPerItem * 60_000;
+  const last = ctx.loop.lastItemAt;
+  if (gap > 0 && last !== undefined) {
+    const left = gap - (ctx.now().getTime() - last);
+    if (left > 0) await wait(ctx, left);
+  }
+  ctx.loop.lastItemAt = ctx.now().getTime();
+}
+
+function scanDue(ctx: Ctx): boolean {
+  const last = ctx.loop.lastScanAt;
+  return last === undefined || ctx.now().getTime() - last >= ctx.config.scoutIntervalMinutes * 60_000;
+}
+
+/** The resumed item first, then QUEUED or unfinished items in priority order. */
+function nextItem(ctx: Ctx, seen: ReadonlySet<string>): WorkItem | undefined {
+  const current = ctx.crew.load()?.currentItemId;
+  const candidates = ctx.items.list((i) => isUnfinished(i) && !seen.has(i.id));
+  return candidates.find((i) => i.id === current) ?? prioritize(candidates, ctx.fanIn)[0];
+}
+
+/** The Scout's scan (a code-driven role). A failed scan is logged and the run goes on. */
+async function scanSafely(ctx: Ctx): Promise<void> {
+  try {
+    await scan({ config: ctx.config, sonar: ctx.sonar, items: ctx.items, crew: ctx.crew, log: ctx.log, runDir: ctx.log.runDir, now: ctx.now });
+  } catch (err) {
+    ctx.log.event("scout", "error", `Scan failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  ctx.loop.lastScanAt = ctx.now().getTime();
+  ctx.fanIn = fanInSafely(ctx.config.targetDir);
+}
+
+/** Fan-in for the Planner's ordering; an unreadable target gives an empty map (ordering falls back to id). */
+function fanInSafely(targetDir: string): Map<string, number> {
+  try {
+    return computeFanIn(targetDir);
+  } catch {
+    return new Map();
+  }
+}
+
+/**
+ * Nothing to do: rescan every `scoutIntervalMinutes` and end once the queue stayed empty for 60 minutes. A dry run
+ * ends at once, since nothing it does can change what the Scout finds. Returns the end reason, or null to go on.
+ */
+async function idle(ctx: Ctx): Promise<string | null> {
+  if (ctx.flags.dryRun) return "queue empty";
+  const limit = EMPTY_QUEUE_MINUTES * 60_000;
+  if (ctx.loop.idleMs >= limit) return `queue empty for ${EMPTY_QUEUE_MINUTES} min`;
+  if (ctx.loop.idleMs === 0) {
+    ctx.log.event("crew", "queue_empty", `Queue empty: rescanning every ${ctx.config.scoutIntervalMinutes} min for up to ${EMPTY_QUEUE_MINUTES} min.`);
+  }
+  ctx.loop.idleMs += await wait(ctx, Math.min(ctx.config.scoutIntervalMinutes * 60_000, limit - ctx.loop.idleMs));
+  await scanSafely(ctx);
+  return null;
+}
+
+/** When the run's `maxHours` (or `--hours`) are up, in clock ms; undefined without a start time. */
+function runEndMs(ctx: Pick<Ctx, "crew" | "flags" | "config">): number | undefined {
+  const started = ctx.crew.load()?.startedAt;
+  if (started === undefined) return undefined;
+  return Date.parse(started) + (ctx.flags.hours ?? ctx.config.maxHours) * 3_600_000;
+}
+
+/**
+ * Tirion reported the Claude plan's quota exhausted: not a failed attempt. Wait until `resetsAt` + 2 minutes (STOP is
+ * checked every minute, heartbeats go on), then let the Builder rerun the same step. Throws `CrewEnd` when the reset
+ * falls after the run's end, or when STOP appears while waiting.
+ */
+export async function waitForQuota(
+  ctx: Pick<Ctx, "crew" | "flags" | "config" | "log" | "now" | "paths" | "sleep">,
+  id: string,
+  result: Pick<RunFixResult, "resetsAt">,
+): Promise<void> {
+  const resetsAt = result.resetsAt ?? ts(ctx.config, ctx.now);
+  const resumeMs = Date.parse(resetsAt) + QUOTA_GRACE_MS;
+  const resumeAt = nowIso(ctx.config.timezone, new Date(resumeMs));
+  const endMs = runEndMs(ctx);
+  const data = { resetsAt, resumeAt };
+  if (endMs !== undefined && resumeMs > endMs) {
+    ctx.log.event("crew", "tirion_quota", `Claude plan quota exhausted until ${hms(resetsAt)}, after the run's end: ending the run.`, { item: id, data });
+    throw new CrewEnd("quota");
+  }
+  ctx.log.event("crew", "tirion_quota", `Claude plan quota exhausted until ${hms(resetsAt)}: waiting until ${hms(resumeAt)}, then rerunning the step.`, {
+    item: id,
+    data,
+  });
+  await wait(ctx, resumeMs - ctx.now().getTime());
+  if (existsSync(ctx.paths.stop)) {
+    ctx.log.event("crew", "stop_file", "STOP file found while waiting for the quota: finishing the run.");
+    throw new CrewEnd("STOP file");
+  }
+}
+
+type WorkResult = { failed: boolean; end?: string };
+
+/** Work one item; says whether it failed (SKIPPED or an error) or the run must end. */
+async function workOn(ctx: Ctx, id: string): Promise<WorkResult> {
+  try {
+    const done = await processItem(ctx, id);
+    if (done?.state === "MERGED") await scanSafely(ctx);
+    return { failed: done?.state === "SKIPPED" };
+  } catch (err) {
+    if (err instanceof CrewEnd) return { failed: false, end: err.reason };
+    const msg = err instanceof Error ? err.message : String(err);
+    ctx.log.event("crew", "error", `${id} stopped with an error: ${msg}`, { item: id });
+    return { failed: true };
+  }
+}
+
+async function loop(ctx: Ctx): Promise<string> {
+  await scanSafely(ctx);
+  const seen = new Set<string>();
+  for (;;) {
+    const stop = stopReason(ctx, seen.size);
+    if (stop) return stop;
+    if (scanDue(ctx)) await scanSafely(ctx);
+    const next = nextItem(ctx, seen);
+    if (!next) {
+      const end = await idle(ctx);
+      if (end) return end;
+      continue;
+    }
+    ctx.loop.idleMs = 0;
+    seen.add(next.id);
+    await pace(ctx);
+    const worked = await workOn(ctx, next.id);
+    if (worked.end !== undefined) return worked.end;
+    if (worked.failed) await countFailure(ctx, next.id);
+  }
+}
+
+function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewStateStore): Ctx {
+  const { config } = deps;
+  const runner = deps.runner ?? run;
+  const paths = crewPaths(deps.root);
+  const now = deps.now ?? (() => new Date());
+  const items = new ItemStore(paths.items, config.timezone).load();
+  const github = deps.github ?? new GitHub(config, { runner, cwd: config.targetDir });
+  const common = { config, items, crew, stateDir: paths.state, runner, log: opened.log, dryRun: flags.dryRun };
+  const sleep = deps.sleep ? { sleep: deps.sleep } : {};
+  const models = deps.providerFromModel ? { providerFromModel: deps.providerFromModel } : {};
+  const ruleText = ruleTextLookup(deps.sonar, config.sonar.organization);
+  const slot: FixSlot = {};
+  const late: { ctx?: Ctx } = {};
+  const fixer = { run: (opts: RunFixOptions): Promise<RunFixResult> => Promise.reject(new Error(`Omega team not ready for ${opts.briefPath}`)) };
+  const caps = new ModelCaps(config, crew, opened.log);
+  const verify = createVerifier({ config, stateDir: paths.state, items, crew, ...models, modelAllowed: caps.allows });
+  // Omega reads OMEGA_TRACE_FILE when the runtime is created (createTeam below).
+  process.env.OMEGA_TRACE_FILE = traceFile(paths, opened.log.runId);
+  const base: Omit<Ctx, "team"> = {
+    config,
+    flags,
+    paths,
+    out: deps.out ?? ((line) => console.log(line)),
+    now,
+    items,
+    crew,
+    log: opened.log,
+    git: new Git(config, { runner }),
+    github,
+    sonar: deps.sonar,
+    planner: new Planner({ config, items, crew, stateDir: paths.state, log: opened.log, ruleText, ...models, modelAllowed: caps.allows }),
+    builder: new Builder({
+      ...common,
+      ...sleep,
+      github,
+      ruleText,
+      fixer: (opts) => fixer.run({ ...opts, now, timezone: config.timezone }),
+      onQuota: (id, result) => waitForQuota(late.ctx ?? base, id, result),
+    }),
+    gatekeeper: new Gatekeeper({ ...common, ...sleep, github, sonar: deps.sonar, verify, now: () => now().getTime() }),
+    fanIn: new Map(),
+    pass: newPass(),
+    sleep: deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))),
+    loop: { budgetWarned: false, idleMs: 0 },
+  };
+  const team = createTeam(base, runner, slot);
+  const ctx: Ctx = Object.assign(base, { team });
+  fixer.run = omegaFixer(new AgentWorkflowRunner({ runtime: team.runtime, agents: roleSpecs(team), journal: false }), slot);
+  late.ctx = ctx;
+  return ctx;
+}
+
+function takeLock(deps: CrewDeps, paths: CrewPaths, runId: string): { stale?: LockInfo } | string {
+  try {
+    const { stale } = acquireLock(paths.lock, runId, deps.config.timezone);
+    return stale ? { stale } : {};
+  } catch (err) {
+    if (err instanceof AlreadyRunningError) return `${err.message}. Refusing to start a second crew.`;
+    throw err;
+  }
+}
+
+/** When the resumed run was last seen alive: its last heartbeat, else the last line of its `run.log.jsonl`. */
+function lastSeenOf(paths: CrewPaths, previous: CrewState | undefined, resumeId: string | undefined): string | undefined {
+  if (!previous || resumeId === undefined) return undefined;
+  return previous.lastHeartbeat ?? lastLogTs(join(paths.runs, resumeId, "run.log.jsonl"));
+}
+
+/** Start or resume a run (SPEC 7) and work until it ends. Returns the exit code. */
+export async function runCrew(flags: CrewFlags, deps: CrewDeps): Promise<number> {
+  const out = deps.out ?? ((line: string) => console.log(line));
+  const paths = crewPaths(deps.root);
+  if (existsSync(paths.stop)) {
+    out("A STOP file exists: remove STOP to start.");
+    return 1;
+  }
+  const store = new CrewStateStore(paths.crew);
+  const previous = store.load();
+  const now = deps.now ?? (() => new Date());
+  const resumeId = previous?.endedAt === undefined && !flags.newRun ? previous?.runId : undefined;
+  const runId = resumeId ?? newRunId(ts(deps.config, now));
+  const lock = takeLock(deps, paths, runId);
+  if (typeof lock === "string") {
+    out(lock);
+    return 1;
+  }
+  // Read before this process logs anything: a crash before the first heartbeat leaves only the log's last line.
+  const lastSeen = lastSeenOf(paths, previous, resumeId);
+  const timer = { id: undefined as NodeJS.Timeout | undefined };
+  try {
+    const opened = openRun(deps, flags, store, runId, { ...lock, ...(lastSeen ? { lastSeen } : {}) });
+    const ctx = buildCtx(deps, flags, opened, store);
+    killLeftover(ctx, deps.kill ?? defaultKill);
+    if (!(await runPreflight(ctx, deps.runner ?? run))) return 1;
+    const discarded = await reconcile(ctx);
+    if (opened.resumed) printResume(ctx, discarded, lastSeen);
+    timer.id = setInterval(() => heartbeat(ctx), deps.heartbeatMs ?? HEARTBEAT_MS);
+    timer.id.unref();
+    const reason = await loop(ctx);
+    clearInterval(timer.id);
+    ctx.log.event("crew", "run_end", `Run ${runId} ended: ${reason}.`, { data: { reason } });
+    store.update({ endedAt: ts(deps.config, now), currentItemId: undefined });
+    return 0;
+  } finally {
+    if (timer.id) clearInterval(timer.id);
+    releaseLock(paths.lock);
+  }
+}
+
+/** `crew` subcommand: real config, SonarQube client and processes. */
+export async function crewMain(argv: readonly string[], root = process.cwd(), configPath = DEFAULT_CONFIG_PATH): Promise<number> {
+  const flags = parseCrewFlags(argv);
+  const config = loadConfig(resolve(root, configPath));
+  const sonar = new SonarClient(config.sonar.baseUrl, process.env.SONAR_TOKEN);
+  return runCrew(flags, { config, root, sonar });
+}

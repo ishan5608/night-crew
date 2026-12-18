@@ -42,6 +42,8 @@ export interface VerifierOptions {
   items?: UsageItems;
   crew?: UsageCrew;
   providerFromModel?: ProviderFromModel;
+  /** False once the run's model-call cap is reached: the verdict is then `skipped` without asking a model. */
+  modelAllowed?: () => boolean;
 }
 
 /** The Omega verifier as the Gatekeeper's `Verifier` hook. */
@@ -55,6 +57,10 @@ export function createVerifier(opts: VerifierOptions): Verifier {
     let tokens = 0;
     let verdict: VerifyResult | null = null;
     for (const model of [opts.config.models.verifier, opts.config.models.reporter]) {
+      if (opts.modelAllowed?.() === false) {
+        errors.push("model call cap reached");
+        break;
+      }
       const spec = { id: "verifier", description: VERIFIER_DESCRIPTION, instructions: VERIFIER_INSTRUCTIONS, model };
       const res = await callStructured(spec, input, verifierOutputSchema, providerFromModel);
       tokens += res.tokens;
@@ -64,7 +70,8 @@ export function createVerifier(opts: VerifierOptions): Verifier {
       }
       errors.push(`${model}: ${res.error}`);
     }
-    if (opts.items) recordUsage(opts.items, opts.crew, item.id, errors.length + (verdict ? 1 : 0), tokens);
+    const calls = errors.filter((e) => e !== "model call cap reached").length + (verdict ? 1 : 0);
+    if (opts.items) recordUsage(opts.items, opts.crew, item.id, calls, tokens);
     return verdict ?? { ok: true, reasons: [], skipped: true, detail: errors.join("; ") };
   };
 }

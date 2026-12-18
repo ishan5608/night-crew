@@ -37,6 +37,10 @@ export const configSchema = z
     maxChangedLines: posInt,
     budgetUsd: z.number().nonnegative(),
     budgetStopFraction: z.number().gt(0).max(1),
+    /** Planner + Verifier (+ Reporter) model calls per run; at the cap they fall back to templates. */
+    maxModelCallsPerRun: posInt.default(300),
+    /** Reporter model calls per run (Gemini Flash allows 20 a day). */
+    maxReporterCalls: nonNegInt.default(5),
     pauseAfterFailures: posInt,
     pauseMinutes: nonNegInt,
     stopAfterFailures: posInt,

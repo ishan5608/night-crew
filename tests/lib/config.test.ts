@@ -39,6 +39,14 @@ describe("loadConfig", () => {
     expect(cfg.skipRules).toContain("python:S1135");
   });
 
+  it("defaults the model-call caps to 300 per run and 5 for the Reporter", () => {
+    const cfg = parseConfig(realConfig());
+    expect(cfg.maxModelCallsPerRun).toBe(300);
+    expect(cfg.maxReporterCalls).toBe(5);
+    expect(parseConfig({ ...realConfig(), maxModelCallsPerRun: 10, maxReporterCalls: 0 }).maxReporterCalls).toBe(0);
+    expect(errorOf(() => parseConfig({ ...realConfig(), maxModelCallsPerRun: 0 })).fields).toEqual(["maxModelCallsPerRun"]);
+  });
+
   it("names targetRepo when it is missing", () => {
     const raw = realConfig();
     delete raw.targetRepo;

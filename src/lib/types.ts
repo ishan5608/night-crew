@@ -49,6 +49,7 @@ export interface CrewState {
   restarts: number;
   budgetSpentUsd: number;
   modelCallsUsed?: number;       // Omega model calls this run (free-tier Gemini costs $0, so calls are the cap); absent means 0
+  reporterCallsUsed?: number;    // of those, Reporter calls (capped by maxReporterCalls); absent means 0
   consecutiveFailures: number;
   nextItemNumber: number;
 }

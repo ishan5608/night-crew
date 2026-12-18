@@ -300,6 +300,17 @@ describe("Planner.writeBrief", () => {
     expect(crew.load()?.modelCallsUsed).toBe(2);
   });
 
+  it("uses the template without asking the model once the model-call cap is reached", async () => {
+    const { planner: p, seen } = planner([reply(goodAnswer())], { modelAllowed: () => false });
+    const res = await p.writeBrief(item());
+    expect(res.fallback).toBe(true);
+    expect(seen).toEqual([]);
+    const ev = events();
+    expect(ev[0]?.msg).toBe("Model call cap reached; using the template brief.");
+    expect(ev[0]?.data?.reasons).toEqual(["model call cap reached"]);
+    expect(crew.load()?.modelCallsUsed).toBeUndefined();
+  });
+
   it("rejects allowedFiles outside the allowed set", async () => {
     const bad = reply(goodAnswer({ allowedFiles: [FILE, "boltons/other.py"] }));
     const { planner: p } = planner([bad, bad]);

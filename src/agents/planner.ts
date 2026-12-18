@@ -233,6 +233,8 @@ export interface PlannerOptions {
   /** Rule text from `api/rules/show` (`ruleTextLookup`); the SonarQube message is used when absent or failing. */
   ruleText?: (rule: string) => Promise<string>;
   providerFromModel?: ProviderFromModel;
+  /** False once the run's model-call cap is reached: the Planner then uses the template brief without asking. */
+  modelAllowed?: () => boolean;
 }
 
 export interface PlanResult {
@@ -251,8 +253,10 @@ export class Planner {
   private readonly log: RunLog | undefined;
   private readonly ruleText: ((rule: string) => Promise<string>) | undefined;
   private readonly providerFromModel: ProviderFromModel;
+  private readonly modelAllowed: () => boolean;
 
   constructor(opts: PlannerOptions) {
+    this.modelAllowed = opts.modelAllowed ?? (() => true);
     this.config = opts.config;
     this.items = opts.items;
     this.crew = opts.crew;
@@ -281,7 +285,7 @@ export class Planner {
     const errors: string[] = [];
     let brief: Brief | null = null;
     let tokens = 0;
-    for (let i = 0; i < MAX_PLAN_TRIES && brief === null; i++) {
+    for (let i = 0; i < MAX_PLAN_TRIES && brief === null && this.modelAllowed(); i++) {
       const retry = errors.length > 0 ? `\n\nYour previous answer was invalid (${errors.at(-1) ?? ""}). Answer again with the JSON object only.` : "";
       const attempt = await this.askModel(`${input}${retry}`, template);
       tokens += attempt.tokens;
@@ -291,7 +295,9 @@ export class Planner {
     recordUsage(this.items, this.crew, item.id, errors.length + (brief ? 1 : 0), tokens);
     const fallback = brief === null;
     if (fallback) {
-      this.emit("plan_fallback", item, `Planner gave ${errors.length} invalid answers; using the template brief.`, { reasons: errors });
+      const capped = errors.length < MAX_PLAN_TRIES;
+      const why = capped ? "Model call cap reached" : `Planner gave ${errors.length} invalid answers`;
+      this.emit("plan_fallback", item, `${why}; using the template brief.`, { reasons: capped ? [...errors, "model call cap reached"] : errors });
     }
     const final = brief ?? template;
     const path = this.briefPath(item.id);

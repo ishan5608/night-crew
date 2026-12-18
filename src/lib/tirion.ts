@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { run, type RunOptions, type RunResult } from "./exec.js";
+import { nowIso } from "./time.js";
 
 export type Runner = (cmd: string[], opts: RunOptions) => Promise<RunResult>;
 
@@ -98,7 +99,33 @@ export async function preflight(cmdPrefix: string[], options: PreflightOptions =
 
 // ---- runFix ----
 
-export type TirionStatus = "done" | "failed" | "bad-command" | "unknown-session" | "retryable" | "cancelled" | "timeout";
+export type TirionStatus = "done" | "failed" | "bad-command" | "unknown-session" | "retryable" | "cancelled" | "timeout" | "quota";
+
+/** Used when Tirion says the quota is exhausted but gives no reset time. */
+export const QUOTA_DEFAULT_WAIT_MINUTES = 60;
+const QUOTA_TEXT = "quota exhausted";
+const RESETS_IN = /resets in (\d{1,4})h (\d{1,2})m/;
+const RESETS_AT = /\((\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})\)/;
+
+/**
+ * When the Claude plan's quota resets, from Tirion's `quota exhausted; resets in <H>h <M>m (<YYYY-MM-DD HH:MM>)`.
+ * The duration counts from `now`; the bracketed machine-local time is used only when the duration is missing.
+ * Returns null when the text doesn't report an exhausted quota.
+ */
+export function quotaResetsAt(text: string, now: Date, tz?: string): string | null {
+  if (!text.toLowerCase().includes(QUOTA_TEXT)) return null;
+  const inMatch = RESETS_IN.exec(text);
+  let at: Date;
+  if (inMatch) {
+    at = new Date(now.getTime() + (Number(inMatch[1]) * 60 + Number(inMatch[2])) * 60_000);
+  } else {
+    const m = RESETS_AT.exec(text);
+    at = m
+      ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]))
+      : new Date(now.getTime() + QUOTA_DEFAULT_WAIT_MINUTES * 60_000);
+  }
+  return nowIso(tz, at);
+}
 
 const EXIT_STATUS: ReadonlyMap<number, TirionStatus> = new Map([
   [0, "done"],
@@ -153,6 +180,9 @@ export interface RunFixOptions {
   sessionId?: string;
   onSpawn?: (pid: number) => void;
   runner?: Runner;
+  /** Clock and time zone for a quota's `resetsAt`. */
+  now?: () => Date;
+  timezone?: string;
 }
 
 export interface RunFixResult {
@@ -166,6 +196,8 @@ export interface RunFixResult {
   durationMs: number;
   rawStdout?: string;
   stderrTail: string;
+  /** Status `quota`: when the Claude plan's quota resets (ISO 8601). */
+  resetsAt?: string;
 }
 
 export function buildFixArgs(opts: Pick<RunFixOptions, "briefPath" | "cwd" | "timeoutSec" | "sessionId">): string[] {
@@ -256,5 +288,13 @@ export async function runFix(opts: RunFixOptions): Promise<RunFixResult> {
     stderrTail: lastLines(res.stderr, STDERR_TAIL_LINES),
   };
   if (parsed === null) result.rawStdout = truncateBytes(res.stdout, RAW_STDOUT_MAX_BYTES);
+  if (res.code !== 0 && !res.timedOut) {
+    const now = (opts.now ?? (() => new Date()))();
+    const resetsAt = quotaResetsAt(`${res.stderr}\n${result.finalText ?? ""}`, now, opts.timezone);
+    if (resetsAt !== null) {
+      result.status = "quota";
+      result.resetsAt = resetsAt;
+    }
+  }
   return result;
 }

@@ -67,6 +67,15 @@ describe("input", () => {
 });
 
 describe("createVerifier", () => {
+  it("skips without a model call once the model-call cap is reached", async () => {
+    const seen: string[] = [];
+    const model = scriptedModel({ id: VERIFIER_MODEL, turns: [{ content: '{"ok": true, "reasons": []}' }] });
+    const verify = createVerifier({ config: config(), stateDir, items, crew, providerFromModel: (m) => (seen.push(m), model), modelAllowed: () => false });
+    expect(await verify(item, "+x\n")).toEqual({ ok: true, reasons: [], skipped: true, detail: "model call cap reached" });
+    expect(seen).toEqual([]);
+    expect(crew.load()?.modelCallsUsed).toBeUndefined();
+  });
+
   it("passes the brief and diff to the verifier model and returns its verdict", async () => {
     const seen: string[] = [];
     const model = scriptedModel({ id: VERIFIER_MODEL, turns: [{ content: '{"ok": false, "reasons": ["renames a public function"]}', usage: { totalTokens: 50 } }] });

@@ -11,7 +11,7 @@ import { Git } from "../lib/git.js";
 import type { PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
 import { trimTrailingSlashes } from "../lib/sonar.js";
-import { runFix, type RunFixResult, type Runner } from "../lib/tirion.js";
+import { runFix, type RunFixOptions, type RunFixResult, type Runner } from "../lib/tirion.js";
 import type { Brief, CrewState, ItemState, WorkItem } from "../lib/types.js";
 import { isTestFile, matchesAny } from "./scout.js";
 
@@ -81,6 +81,13 @@ export interface BuilderOptions {
   dryRun?: boolean;
   /** Coverage baseline and item check; built from the config, git and runner by default. */
   coverage?: CoveragePort;
+  /** Runs one Tirion fix; `runFix` by default. The crew routes it through Omega's `tirion_fix` tool. */
+  fixer?: (opts: RunFixOptions) => Promise<RunFixResult>;
+  /**
+   * Called when Tirion reports the Claude plan's quota exhausted (status `quota`). Resolve to rerun the same step
+   * (no attempt used); throw to stop. Without it a quota result counts as a failed attempt.
+   */
+  onQuota?: (id: string, result: RunFixResult) => Promise<void>;
 }
 
 type Outcome = { kind: "ok" } | { kind: "fail"; reason: string } | { kind: "needs_person"; reason: string };
@@ -243,8 +250,12 @@ export class Builder {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly ruleText: ((rule: string) => Promise<string>) | undefined;
   private readonly coverage: CoveragePort;
+  private readonly fixer: (opts: RunFixOptions) => Promise<RunFixResult>;
+  private readonly onQuota: ((id: string, result: RunFixResult) => Promise<void>) | undefined;
 
   constructor(opts: BuilderOptions) {
+    this.fixer = opts.fixer ?? runFix;
+    this.onQuota = opts.onQuota;
     this.config = opts.config;
     this.items = opts.items;
     this.crew = opts.crew;
@@ -451,14 +462,24 @@ export class Builder {
     }
   }
 
-  /** Run Tirion; exit 75 reruns after 1, 2, 4 minutes without using an attempt. Returns a failure reason on failure. */
+  /**
+   * Run Tirion; exit 75 reruns after 1, 2, 4 minutes without using an attempt, and an exhausted quota reruns after
+   * `onQuota` waits. Returns a failure reason on failure.
+   */
   private async runTirion(id: string): Promise<RunFixResult | string> {
-    for (let rerun = 0; ; rerun++) {
+    let rerun = 0;
+    for (;;) {
       const result = await this.runTirionOnce(id);
       if (result.status === "done") return result;
+      if (result.status === "quota" && this.onQuota) {
+        await this.onQuota(id, result);
+        await this.cleanTree(this.mustGet(id));
+        continue;
+      }
       if (result.status !== "retryable") return tirionFailure(result);
-      const delay = RETRY_DELAYS_MS[rerun];
-      if (delay === undefined) return `Tirion lost the provider connection ${rerun + 1} times (exit 75)`;
+      rerun++;
+      const delay = RETRY_DELAYS_MS[rerun - 1];
+      if (delay === undefined) return `Tirion lost the provider connection ${rerun} times (exit 75)`;
       this.emit("tirion_retryable", this.mustGet(id), `Tirion lost the provider connection; rerun in ${delay / 60_000} min.`);
       await this.sleep(delay);
     }
@@ -468,12 +489,13 @@ export class Builder {
     const before = this.mustGet(id);
     this.emit("tirion_start", before, `Tirion started fixing ${before.rule ?? before.kind} (attempt ${before.attempts + 1}).`);
     const result = await this.withChild((onSpawn) =>
-      runFix({
+      this.fixer({
         cmdPrefix: this.config.tirion.command,
         briefPath: this.briefPath(id),
         cwd: this.config.targetDir,
         timeoutSec: this.config.tirion.timeoutSec,
         vortexProject: this.config.sonar.targetProjectKey,
+        timezone: this.config.timezone,
         onSpawn,
         runner: this.runner,
       }),

@@ -3,6 +3,7 @@ import { run, type RunOptions } from "../../src/lib/exec.js";
 import {
   buildFixEnv,
   preflight,
+  quotaResetsAt,
   runFix,
   statusForExit,
   TirionDoctorError,
@@ -163,6 +164,36 @@ describe("runFix", () => {
     const res = await runFix(fixOpts({ runner }));
     expect(res.status).toBe("failed");
     expect(res.rawStdout).toBe('{"final_text":5}');
+  });
+});
+
+describe("quota", () => {
+  const NOW = new Date("2026-12-17T17:43:00Z"); // 23:13 in Asia/Kolkata
+  const STDERR = "error: quota exhausted; resets in 4h 7m (2026-12-18 03:20)\n";
+
+  it("maps quota stderr on exit 1 to status quota with resetsAt from the duration", async () => {
+    const runner = async () => ({ code: 1, stdout: "", stderr: STDERR, timedOut: false, durationMs: 3 });
+    const res = await runFix(fixOpts({ runner, now: () => NOW, timezone: "Asia/Kolkata" }));
+    expect(res.status).toBe("quota");
+    expect(res.resetsAt).toBe("2026-12-18T03:20:00+05:30");
+  });
+
+  it("reads the quota from final_text too, and leaves other failures alone", async () => {
+    const stdout = JSON.stringify({ final_text: "Quota exhausted; resets in 0h 30m", outcome: { status: "failed" } });
+    const runner = async () => ({ code: 1, stdout, stderr: "", timedOut: false, durationMs: 3 });
+    const res = await runFix(fixOpts({ runner, now: () => NOW, timezone: "UTC" }));
+    expect(res).toMatchObject({ status: "quota", resetsAt: "2026-12-17T18:13:00+00:00" });
+    const plain = async () => ({ code: 1, stdout: "", stderr: "boom", timedOut: false, durationMs: 3 });
+    const failed = await runFix(fixOpts({ runner: plain }));
+    expect(failed.status).toBe("failed");
+    expect(failed.resetsAt).toBeUndefined();
+  });
+
+  it("uses the bracketed local time only without a duration, else an hour", () => {
+    const local = new Date(2026, 11, 18, 3, 20);
+    expect(quotaResetsAt("quota exhausted (2026-12-18 03:20)", NOW, "UTC")).toBe(new Date(local).toISOString().replace(".000Z", "+00:00"));
+    expect(quotaResetsAt("quota exhausted", NOW, "UTC")).toBe("2026-12-17T18:43:00+00:00");
+    expect(quotaResetsAt("rate limited", NOW, "UTC")).toBeNull();
   });
 });
 

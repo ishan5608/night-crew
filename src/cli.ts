@@ -1,7 +1,7 @@
 /** Command line entry point (SPEC 12). `tsx src/cli.ts <command>`. */
 import { pathToFileURL } from "node:url";
 import { MemoryCrew, MemoryItems, scan, type SonarReader } from "./agents/scout.js";
-import { crewMain } from "./crew-simple.js";
+import { crewMain } from "./crew.js";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
 import { SonarClient } from "./lib/sonar.js";
 import { readJson } from "./lib/state.js";
