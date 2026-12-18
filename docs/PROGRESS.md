@@ -69,7 +69,7 @@ Never put a token or key in this table.
 
 ### Day 4 · Sun Dec 20
 - [x] LR [CC] `/log-review` of the rehearsal (Dec 18; `log:check` doesn't exist until step 12, so the review was done by hand)
-- [ ] F1 [TIRION] `prompts/fix-2026-12-18-1906-gh-transient.md`: retry network blips; don't drop an item mid-flight (NC-015, PR #10) **(would stop a 6 h run)**
+- [x] F1 [TIRION] `prompts/fix-2026-12-18-1906-gh-transient.md`: retry network blips; don't drop an item mid-flight (NC-015, PR #10) **(would stop a 6 h run)** (Dec 18: session `sess_257bcfbc277b53f4` + fix1 after review (merge-after-lost-response, createPr reuse, strict transient check, STOP in ≤60 s, 20-min clock), Opus 5.5 medium, ~$4.55 est., 394 tests, gate **Passed**, new coverage 94.6%)
 - [ ] F2 [TIRION] `prompts/fix-2026-12-18-1906-stale-items.md`: re-check the SonarQube issue after a same-file merge (NC-039, NC-019, NC-033; 8 wasted Tirion calls)
 - [ ] F3 [TIRION] `prompts/fix-2026-12-18-1906-rework-briefs.md`: gate reason + line budget + no-duplication in briefs; tests allowed on a coverage failure (NC-022, NC-011, NC-056; main Red twice)
 - [ ] F4 [TIRION] `prompts/fix-2026-12-18-1906-report.md`: report main's Red periods, correct advice per skip reason
