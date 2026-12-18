@@ -96,6 +96,16 @@ export interface BuilderOptions {
    * hotspots) a no-change run is a plain failed attempt.
    */
   refresh?: (item: WorkItem) => Promise<ItemRefresh>;
+  /**
+   * Tirion's run on the item: `{}` right before it starts, `{ sessionId }` as soon as Tirion reports its session, and
+   * `null` once the run is over. A run still saved after a restart is one a kill cut short.
+   */
+  onTirionRun?: (itemId: string, run: TirionRun | null) => void;
+}
+
+/** A Tirion run in progress; `sessionId` once Tirion has reported it. */
+export interface TirionRun {
+  sessionId?: string;
 }
 
 type EventData = Record<string, unknown>;
@@ -314,9 +324,11 @@ export class Builder {
   private readonly fixer: (opts: RunFixOptions) => Promise<RunFixResult>;
   private readonly onQuota: ((id: string, result: RunFixResult) => Promise<void>) | undefined;
   private readonly refresh: ((item: WorkItem) => Promise<ItemRefresh>) | undefined;
+  private readonly onTirionRun: ((itemId: string, run: TirionRun | null) => void) | undefined;
 
   constructor(opts: BuilderOptions) {
     this.fixer = opts.fixer ?? runFix;
+    this.onTirionRun = opts.onTirionRun;
     this.refresh = opts.refresh;
     this.onQuota = opts.onQuota;
     this.config = opts.config;
@@ -573,19 +585,28 @@ export class Builder {
 
   private async runTirionOnce(id: string): Promise<RunFixResult> {
     const before = this.mustGet(id);
-    this.emit("tirion_start", before, `Tirion started fixing ${before.rule ?? before.kind} (attempt ${before.attempts + 1}).`);
-    const result = await this.withChild((onSpawn) =>
-      this.fixer({
-        cmdPrefix: this.config.tirion.command,
-        briefPath: this.briefPath(id),
-        cwd: this.config.targetDir,
-        timeoutSec: this.config.tirion.timeoutSec,
-        vortexProject: this.config.sonar.targetProjectKey,
-        timezone: this.config.timezone,
-        onSpawn,
-        runner: this.runner,
-      }),
-    );
+    const onRun = this.onTirionRun;
+    // Saved before `tirion_start`, so a kill at any moment of the run is seen as a cut attempt after a restart.
+    onRun?.(id, {});
+    let result: RunFixResult;
+    try {
+      this.emit("tirion_start", before, `Tirion started fixing ${before.rule ?? before.kind} (attempt ${before.attempts + 1}).`);
+      result = await this.withChild((onSpawn) =>
+        this.fixer({
+          cmdPrefix: this.config.tirion.command,
+          briefPath: this.briefPath(id),
+          cwd: this.config.targetDir,
+          timeoutSec: this.config.tirion.timeoutSec,
+          vortexProject: this.config.sonar.targetProjectKey,
+          timezone: this.config.timezone,
+          onSpawn,
+          ...(onRun ? { onSession: (sessionId: string) => onRun(id, { sessionId }) } : {}),
+          runner: this.runner,
+        }),
+      );
+    } finally {
+      onRun?.(id, null);
+    }
     if (result.status === "done" && result.finalText) {
       mkdirSync(join(this.stateDir, "briefs"), { recursive: true });
       writeFileSync(tirionSummaryPath(this.stateDir, id), `${result.finalText.trim()}\n`);

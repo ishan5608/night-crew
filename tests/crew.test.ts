@@ -651,7 +651,8 @@ describe("items as durable Omega workflows", () => {
     expect(count(evNames, "run_start")).toBe(1);
     expect(ev.find((e) => e.event === "restart_detected")?.msg).toBe("Restart detected. Last heartbeat unknown; last log line 22:00:00");
     expect(ev.find((e) => e.event === "resume")?.msg).toBe(
-      "Resuming NC-001 at BRANCHED: discarded unfinished edits, retrying (attempt 1). Skipping 0 items already merged. Stopped at 22:00:00, down for 0 min.",
+      // The Tirion run the crash cut counts as attempt 1, so the rerun is attempt 2.
+      "Resuming NC-001 at BRANCHED: discarded unfinished edits, retrying (attempt 2). Skipping 0 items already merged. Stopped at 22:00:00, down for 0 min.",
     );
     expect(ev.find((e) => e.event === "omega_resume")?.msg).toBe(`Resuming NC-001's Omega run ${saved?.workflowRunId} at fix.`);
 

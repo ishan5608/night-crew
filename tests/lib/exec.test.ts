@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { run } from "../../src/lib/exec.js";
+import { killProcessGroup, run, startDetached } from "../../src/lib/exec.js";
 
 const node = process.execPath;
 
@@ -74,5 +74,44 @@ describe("run", () => {
 
   it("rejects an empty command", async () => {
     await expect(run([], { timeoutMs: 1_000 })).rejects.toThrow("empty command");
+  });
+
+  it("streams stderr to onStderr, and a throwing listener doesn't change the result", async () => {
+    const chunks: string[] = [];
+    const ok = await run([node, "-e", "process.stderr.write('sess_abcd1234 started\\n')"], { timeoutMs: 10_000, onStderr: (c) => void chunks.push(c) });
+    expect(chunks.join("")).toBe("sess_abcd1234 started\n");
+    expect(ok.code).toBe(0);
+    const res = await run([node, "-e", "process.stderr.write('bad'); process.stdout.write('out'); process.exit(3)"], {
+      timeoutMs: 10_000,
+      onStderr: () => {
+        throw new Error("disk full");
+      },
+    });
+    expect(res).toMatchObject({ code: 3, stdout: "out", stderr: "bad", timedOut: false });
+  });
+});
+
+describe("startDetached and killProcessGroup", () => {
+  it("throws on an empty command", () => {
+    expect(() => startDetached([], { timeoutMs: 1_000 })).toThrow("empty command");
+  });
+
+  it.skipIf(process.platform === "win32")("runs a child that exits on its own", async () => {
+    const child = startDetached([node, "-e", "process.exit(4)"], { timeoutMs: 10_000 });
+    expect(child.pid).toBeGreaterThan(0);
+    expect(await child.exited).toBe(4);
+  });
+
+  it.skipIf(process.platform === "win32")("kills a long-running child's whole group", async () => {
+    const child = startDetached([node, "-e", "setInterval(() => {}, 1000)"], { timeoutMs: 60_000 });
+    await killProcessGroup(child.pid);
+    expect(await child.exited).toBeNull();
+    // Killing a group that is already gone doesn't throw.
+    await expect(killProcessGroup(child.pid)).resolves.toBeUndefined();
+  });
+
+  it.skipIf(process.platform === "win32")("kills the group at the timeout", async () => {
+    const child = startDetached([node, "-e", "setInterval(() => {}, 1000)"], { timeoutMs: 200 });
+    expect(await child.exited).toBeNull();
   });
 });

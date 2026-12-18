@@ -25,7 +25,7 @@ import {
   type ToolApprovalRequest,
   type ToolDefinition,
 } from "@future-agi/omega-core";
-import { Builder } from "./agents/builder.js";
+import { Builder, type TirionRun } from "./agents/builder.js";
 import { heartbeat, hourlyMetrics, writeReportSafely, type FetchLike, type ReportOptions } from "./agents/reporter.js";
 import { Gatekeeper, type GateSonar, type GitHubPort } from "./agents/gatekeeper.js";
 import { computeFanIn, Planner, prioritize } from "./agents/planner.js";
@@ -479,10 +479,40 @@ export interface SavedCheckpoint {
   itemId: string;
   workflowRunId: string;
   checkpoint: AgentWorkflowCheckpoint;
+  /** Tirion's run while it works on the item; cleared when Tirion ends, so one left over was cut by a kill. */
+  tirionRun?: TirionRun;
 }
 
+/** The file as saved; it may hold only `tirionRun` when Tirion started before Omega's first checkpoint. */
+type CheckpointFile = Partial<SavedCheckpoint>;
+
+function readCheckpointFile(file: string): CheckpointFile | undefined {
+  return readJson<CheckpointFile | undefined>(file, undefined);
+}
+
+/** The saved workflow checkpoint, or undefined when there is none (a file holding only a Tirion session counts as none). */
 export function readCheckpoint(file: string): SavedCheckpoint | undefined {
-  return readJson<SavedCheckpoint | undefined>(file, undefined);
+  const saved = readCheckpointFile(file);
+  return saved?.checkpoint === undefined ? undefined : (saved as SavedCheckpoint);
+}
+
+/** Save (or, with null, clear) the item's Tirion run in its checkpoint file, keeping the rest. */
+export function saveTirionRun(file: string, itemId: string, run: TirionRun | null): void {
+  const saved = readCheckpointFile(file);
+  if (run === null) {
+    if (saved?.tirionRun === undefined) return;
+    // JSON drops the undefined field.
+    writeJsonAtomic(file, { ...saved, tirionRun: undefined });
+    return;
+  }
+  writeJsonAtomic(file, { ...(saved ?? { itemId }), tirionRun: run });
+}
+
+/** The Tirion run a kill cut short (still saved in the checkpoint), cleared so it's counted once. */
+export function takeCutRun(file: string): TirionRun | undefined {
+  const cut = readCheckpointFile(file)?.tirionRun;
+  if (cut !== undefined) saveTirionRun(file, "", null);
+  return cut;
 }
 
 /** The item workflow: input → one tool step per SPEC 6 row → output. */
@@ -652,7 +682,14 @@ function itemRunner(ctx: Ctx, id: string): AgentWorkflowRunner {
     if (event.kind === "workflow.started") recordRunId(ctx, id, event.workflowRunId);
     if (event.kind !== "workflow.checkpointed" || !event.checkpoint) return;
     recordRunId(ctx, id, event.workflowRunId);
-    const saved: SavedCheckpoint = { workflowId: event.workflowId, itemId: id, workflowRunId: event.workflowRunId, checkpoint: event.checkpoint };
+    const tirionRun = readCheckpointFile(file)?.tirionRun;
+    const saved: SavedCheckpoint = {
+      workflowId: event.workflowId,
+      itemId: id,
+      workflowRunId: event.workflowRunId,
+      checkpoint: event.checkpoint,
+      ...(tirionRun === undefined ? {} : { tirionRun }),
+    };
     writeJsonAtomic(file, saved);
   };
   return new AgentWorkflowRunner({ runtime: ctx.team.runtime, agents: roleSpecs(ctx.team), journal: false, onEvent });
@@ -779,13 +816,83 @@ function openRun(deps: CrewDeps, flags: CrewFlags, store: CrewStateStore, runId:
   return opened;
 }
 
+/** A Tirion run a kill cut short: the item it worked on, the attempt it used, and its session id when Tirion had reported it. */
+export interface CutAttempt {
+  itemId: string;
+  attempt: number;
+  sessionId?: string;
+  /** The cut run was the item's last allowed attempt (or its branch was already published): it is now SKIPPED. */
+  skipped?: boolean;
+}
+
+/**
+ * `Builder.failedAttempt`'s rules for a run a kill cut: SKIPPED at `maxAttemptsPerItem` or once the branch is published
+ * (a PR exists or the item is in REWORK). Returns the skip reason, or null to retry.
+ */
+export function cutSkipReason(item: WorkItem, attempts: number, maxAttempts: number): string | null {
+  const base = `Tirion run cut by a restart (attempt ${attempts})`;
+  if (attempts >= maxAttempts) return `${base}, the last of ${maxAttempts}`;
+  if (item.prNumber !== undefined || item.state === "REWORK") return `${base} after the branch was published`;
+  return null;
+}
+
+/**
+ * The Tirion run the dead process was in the middle of, if any (still saved in the current item's checkpoint). The cut
+ * run counts as an attempt, so the rerun shows up as the next attempt (SPEC 7's "retrying (attempt 2)"), and its
+ * session id is kept with the item's other sessions. At the attempt cap (or once published) the item is SKIPPED, as
+ * `Builder.failedAttempt` would do.
+ */
+export function takeCutAttempt(ctx: Pick<Ctx, "crew" | "items" | "paths" | "config" | "log">): CutAttempt | undefined {
+  const itemId = ctx.crew.load()?.currentItemId;
+  if (itemId === undefined) return undefined;
+  const cut = takeCutRun(checkpointPath(ctx.paths, itemId));
+  const item = ctx.items.get(itemId);
+  if (cut === undefined || !item || !isUnfinished(item)) return undefined;
+  const { sessionId } = cut;
+  const known = sessionId === undefined || item.tirionSessionIds.includes(sessionId);
+  const sessions = known ? item.tirionSessionIds : [...item.tirionSessionIds, sessionId];
+  const attempts = item.attempts + 1;
+  const cutAttempt: CutAttempt = { itemId, attempt: attempts, ...(sessionId === undefined ? {} : { sessionId }) };
+  const reason = cutSkipReason(item, attempts, ctx.config.maxAttemptsPerItem);
+  if (reason === null) {
+    ctx.items.upsert({ ...item, attempts, tirionSessionIds: sessions });
+    return cutAttempt;
+  }
+  ctx.items.upsert({ ...item, attempts, tirionSessionIds: sessions, lastFailure: reason, skipReason: reason });
+  ctx.items.transition(itemId, "SKIPPED", reason);
+  ctx.log.event("crew", "skipped", `Skipped ${itemId} after ${attempts} attempt(s): ${reason}.`, {
+    item: itemId,
+    attempt: attempts,
+    data: { reason, ...cutData(cutAttempt) },
+  });
+  return { ...cutAttempt, skipped: true };
+}
+
+function cutData(cut: CutAttempt | undefined): { cutAttempt?: number; tirionSessionId?: string } {
+  if (!cut) return {};
+  return { cutAttempt: cut.attempt, ...(cut.sessionId === undefined ? {} : { tirionSessionId: cut.sessionId }) };
+}
+
+function cutText(cut: CutAttempt | undefined): string {
+  if (!cut) return "";
+  return ` (Tirion${cut.sessionId === undefined ? "" : ` session ${cut.sessionId}`} on ${cut.itemId}, attempt ${cut.attempt})`;
+}
+
 /** SPEC 7 step 4: stop a Tirion or test process left over from a dead run. */
-function killLeftover(ctx: Ctx, kill: (pid: number) => void): void {
+export function killLeftover(
+  ctx: Pick<Ctx, "crew" | "log">,
+  kill: (pid: number) => void,
+  cut?: CutAttempt,
+  alive: (pid: number) => boolean = isAlive,
+): void {
   const pid = ctx.crew.load()?.childPid;
   if (pid === undefined) return;
-  if (isAlive(pid)) {
+  if (alive(pid)) {
     kill(pid);
-    ctx.log.event("crew", "killed_leftover_child", `Stopped leftover child process ${pid} from the previous run.`, { data: { pid } });
+    ctx.log.event("crew", "killed_leftover_child", `Stopped leftover child process ${pid} from the previous run${cutText(cut)}.`, {
+      ...(cut ? { item: cut.itemId } : {}),
+      data: { pid, ...cutData(cut) },
+    });
   }
   ctx.crew.update({ childPid: undefined });
 }
@@ -807,9 +914,11 @@ async function runPreflight(ctx: Ctx, runner: Runner): Promise<boolean> {
 
 /**
  * SPEC 7 step 6, before Omega resumes anything: discard a dirty target tree and move items whose PR already merged.
- * The workflow steps check the rest of reality as they run.
+ * The workflow steps check the rest of reality as they run. MERGED and final items are never looked at.
  */
-async function reconcile(ctx: Ctx): Promise<boolean> {
+export type ReconcileCtx = Pick<Ctx, "git" | "github" | "items" | "log" | "config">;
+
+export async function reconcile(ctx: ReconcileCtx): Promise<boolean> {
   let discarded = false;
   if (await ctx.git.isDirty()) {
     await ctx.git.discardChanges();
@@ -821,8 +930,8 @@ async function reconcile(ctx: Ctx): Promise<boolean> {
 }
 
 /** Move one item to MERGED when its PR already merged. */
-async function reconcileItem(ctx: Ctx, item: WorkItem): Promise<void> {
-  if (item.branch === undefined) return;
+export async function reconcileItem(ctx: Omit<ReconcileCtx, "git">, item: WorkItem): Promise<void> {
+  if (item.branch === undefined || !isUnfinished(item)) return;
   const pr = await ctx.github.findPr(item.branch);
   if (pr?.state.toUpperCase() !== "MERGED") return;
   // After a restart the history time of this move can be hours late: keep GitHub's merge commit and time.
@@ -835,7 +944,8 @@ async function reconcileItem(ctx: Ctx, item: WorkItem): Promise<void> {
   ctx.log.event("crew", "reconciled", `${item.id} moved from ${item.state} to MERGED: PR #${pr.number} is merged.`, { item: item.id });
 }
 
-function printResume(ctx: Ctx, discarded: boolean, lastSeen: string | undefined): void {
+/** The resume line, printed in bold and logged as `resume` with `data.restart: true` (an error resume has `false`). */
+function printResume(ctx: Ctx, discarded: boolean, lastSeen: string | undefined, cut: CutAttempt | undefined): void {
   const current = ctx.crew.load()?.currentItemId;
   const item = current === undefined ? undefined : ctx.items.get(current);
   const line = resumeLine({
@@ -846,7 +956,8 @@ function printResume(ctx: Ctx, discarded: boolean, lastSeen: string | undefined)
     now: ts(ctx.config, ctx.now),
   });
   ctx.out(`${BOLD}${line}${RESET}`);
-  ctx.log.event("crew", "resume", line, item ? { item: item.id } : {});
+  const data = { restart: true, ...(lastSeen ? { lastSeen } : {}), ...cutData(cut) };
+  ctx.log.event("crew", "resume", line, item ? { item: item.id, data } : { data });
 }
 
 /** The Reporter's minute: a heartbeat, plus a metrics snapshot when the last one is an hour old. */
@@ -1059,7 +1170,7 @@ async function resumeAfterError(ctx: Ctx, id: string): Promise<WorkItem | undefi
   if (item) {
     await reconcileItem(ctx, item);
     const at = ctx.items.get(id)?.state ?? item.state;
-    ctx.log.event("crew", "resume", `Resuming ${id} at ${at} after an error (attempt ${item.attempts} kept).`, { item: id, data: { state: at } });
+    ctx.log.event("crew", "resume", `Resuming ${id} at ${at} after an error (attempt ${item.attempts} kept).`, { item: id, data: { state: at, restart: false } });
   }
   return processItem(ctx, id);
 }
@@ -1265,6 +1376,7 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
       ruleText,
       fixer: (opts) => fixer.run({ ...opts, now, timezone: config.timezone }),
       onQuota: (id, result) => waitForQuota(late.ctx ?? base, id, result),
+      onTirionRun: (id, tirionRun) => saveTirionRun(checkpointPath(paths, id), id, tirionRun),
       ...builderRefresh(deps.sonar),
     }),
     gatekeeper: new Gatekeeper({ ...common, ...sleep, git: new Git(config, { runner, network }), github, sonar: deps.sonar, verify, now: () => now().getTime() }),
@@ -1321,10 +1433,20 @@ function takeLock(deps: CrewDeps, paths: CrewPaths, runId: string): { stale?: Lo
   }
 }
 
-/** When the resumed run was last seen alive: its last heartbeat, else the last line of its `run.log.jsonl`. */
-function lastSeenOf(paths: CrewPaths, previous: CrewState | undefined, resumeId: string | undefined): string | undefined {
+/** The later of two ISO timestamps; either may be missing. */
+export function laterTs(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
+/**
+ * When the resumed run was last seen alive: the later of its last heartbeat and the last line of its `run.log.jsonl`.
+ * A crash before the first heartbeat (of this process or of an earlier restart) leaves only the log line.
+ */
+export function lastSeenOf(paths: Pick<CrewPaths, "runs">, previous: CrewState | undefined, resumeId: string | undefined): string | undefined {
   if (!previous || resumeId === undefined) return undefined;
-  return previous.lastHeartbeat ?? lastLogTs(join(paths.runs, resumeId, "run.log.jsonl"));
+  return laterTs(previous.lastHeartbeat, lastLogTs(join(paths.runs, resumeId, "run.log.jsonl")));
 }
 
 /** Start or resume a run (SPEC 7) and work until it ends. Returns the exit code. */
@@ -1353,10 +1475,13 @@ export async function runCrew(flags: CrewFlags, deps: CrewDeps): Promise<number>
     const opened = openRun(deps, flags, store, runId, { ...lock, ...(lastSeen ? { lastSeen } : {}) });
     const ctx = buildCtx(deps, flags, opened, store);
     built.ctx = ctx;
-    killLeftover(ctx, deps.kill ?? defaultKill);
+    const cut = opened.resumed ? takeCutAttempt(ctx) : undefined;
+    killLeftover(ctx, deps.kill ?? defaultKill, cut);
     if (!(await runPreflight(ctx, deps.runner ?? run))) return 1;
     const discarded = await reconcile(ctx);
-    if (opened.resumed) printResume(ctx, discarded, lastSeen);
+    // A PR left open by an item the cut run's skip ended is closed, as after any skip.
+    if (cut?.skipped === true) await ctx.gatekeeper.closeIfSkipped(cut.itemId);
+    if (opened.resumed) printResume(ctx, discarded, lastSeen, cut);
     timer.id = setInterval(() => reporterTick(ctx), deps.heartbeatMs ?? HEARTBEAT_MS);
     timer.id.unref();
     const reason = await loop(ctx);

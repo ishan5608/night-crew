@@ -179,6 +179,8 @@ export interface RunFixOptions {
   vortexProject: string;
   sessionId?: string;
   onSpawn?: (pid: number) => void;
+  /** Called once with Tirion's session id as soon as its stderr log names it (before the run ends). */
+  onSession?: (sessionId: string) => void;
   runner?: Runner;
   /** Clock and time zone for a quota's `resetsAt`. */
   now?: () => Date;
@@ -263,6 +265,50 @@ function resolveStatus(res: RunResult, parsed: ParsedResult | null): TirionStatu
   return statusForExit(res.code);
 }
 
+const SESSION_PREFIX = "sess_";
+const MIN_SESSION_CHARS = 4;
+/** Only the start of stderr is searched: Tirion's log opens with the session id. */
+const SESSION_SCAN_BYTES = 16_384;
+
+function isIdChar(ch: string): boolean {
+  return (ch >= "0" && ch <= "9") || (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z");
+}
+
+/**
+ * The first complete `sess_…` id in `text`, or null. An id that runs to the end of `text` may be cut off mid-chunk, so
+ * it only counts once a non-id character follows it.
+ */
+export function findSessionId(text: string): string | null {
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(SESSION_PREFIX, from);
+    if (at === -1) return null;
+    let end = at + SESSION_PREFIX.length;
+    while (end < text.length && isIdChar(text.charAt(end))) end++;
+    const before = at === 0 ? "" : text.charAt(at - 1);
+    if (end < text.length && end - at - SESSION_PREFIX.length >= MIN_SESSION_CHARS && !isIdChar(before)) return text.slice(at, end);
+    if (end >= text.length) return null;
+    from = end;
+  }
+}
+
+/** A stderr listener that reports the session id once, from the first `SESSION_SCAN_BYTES` of output. */
+export function sessionSniffer(onSession: (sessionId: string) => void): (chunk: string) => void {
+  let seen = "";
+  let done = false;
+  return (chunk) => {
+    if (done) return;
+    seen += chunk;
+    const id = findSessionId(seen);
+    if (id !== null) {
+      done = true;
+      onSession(id);
+    } else if (seen.length > SESSION_SCAN_BYTES) {
+      done = true;
+    }
+  };
+}
+
 /** Run one Tirion fix headlessly and map the result. Never throws for a Tirion failure. */
 export async function runFix(opts: RunFixOptions): Promise<RunFixResult> {
   const runner = opts.runner ?? run;
@@ -271,6 +317,7 @@ export async function runFix(opts: RunFixOptions): Promise<RunFixResult> {
     env: buildFixEnv(opts.vortexProject),
     timeoutMs: (opts.timeoutSec + TIMEOUT_GRACE_SEC) * 1000,
     onSpawn: opts.onSpawn,
+    ...(opts.onSession ? { onStderr: sessionSniffer(opts.onSession) } : {}),
   });
 
   const parsed = parseResult(res.stdout);
