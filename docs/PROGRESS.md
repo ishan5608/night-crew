@@ -65,10 +65,14 @@ Never put a token or key in this table.
 - [x] 08 [TIRION] Coverage items
 - [x] 09 [TIRION] The crew on Omega
 - [x] 10 [TIRION] Reporter and morning report
-- [ ] R1 [YOU] Rehearsal run, 2 to 3 hours
+- [x] R1 [YOU] Rehearsal run, 2 to 3 hours (run `2026-12-18-1906`, 1 h 37 min, stopped by `--max-items 30`: 24 merged, 5 skipped, 1 left open, no crash, Sonnet 5.5 medium)
 
 ### Day 4 · Sun Dec 20
-- [ ] LR [CC] `/log-review` of the rehearsal (adds fix steps below)
+- [x] LR [CC] `/log-review` of the rehearsal (Dec 18; `log:check` doesn't exist until step 12, so the review was done by hand)
+- [ ] F1 [TIRION] `prompts/fix-2026-12-18-1906-gh-transient.md`: retry network blips; don't drop an item mid-flight (NC-015, PR #10) **(would stop a 6 h run)**
+- [ ] F2 [TIRION] `prompts/fix-2026-12-18-1906-stale-items.md`: re-check the SonarQube issue after a same-file merge (NC-039, NC-019, NC-033; 8 wasted Tirion calls)
+- [ ] F3 [TIRION] `prompts/fix-2026-12-18-1906-rework-briefs.md`: gate reason + line budget + no-duplication in briefs; tests allowed on a coverage failure (NC-022, NC-011, NC-056; main Red twice)
+- [ ] F4 [TIRION] `prompts/fix-2026-12-18-1906-report.md`: report main's Red periods, correct advice per skip reason
 - [ ] 11 [TIRION] Restart drill
 - [ ] 12 [TIRION] Guardrails and log checker
 - [ ] PT [YOU] `npm run plug-test` passes 5 times in a row
@@ -113,6 +117,7 @@ Never put a token or key in this table.
 
 | Run id | Hours | Merged | Skipped | Needs a person | Restarts | log:check | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-18-1906 (R1) | 1.6 | 24 (#8–#34) | 5 | 0 | 0 | n/a (step 12) | Sonnet 5.5 medium, ~$2.62 est., ~3 min/item. NC-015 PR #10 passed the gate but is still open (gh network error). Main gate Red twice on duplication, Green at the end |
 
 ## Notes and decisions
 
