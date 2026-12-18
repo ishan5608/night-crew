@@ -7,6 +7,7 @@ import {
   briefFromTemplate,
   commitMessage,
   allowedFilesIn,
+  countedLines,
   isSafeAnswer,
   refreshBrief,
   renderBrief,
@@ -630,6 +631,19 @@ describe("brief helpers", () => {
     const bug = briefFromTemplate(item("PLANNED", { kind: "bug", lines: undefined, rule: undefined, message: undefined }), " ");
     expect(bug.do).toBe("Fix finding (no rule) at boltons/strutils.py. Keep behaviour identical.");
     expect(bug.allowedFiles).toEqual([FILE]);
+  });
+
+  it("states the line budget and the no-duplication rule", () => {
+    const text = renderBrief(briefFromTemplate(item("PLANNED"), "", "tests", 150), []);
+    expect(text).toContain("Keep the diff under 150 changed lines.");
+    expect(text).toContain("Don't copy code blocks between functions: put a shared helper in one place.");
+    expect(renderBrief(briefFromTemplate(item("PLANNED"), ""), [])).not.toContain("Keep the diff under");
+  });
+
+  it("counts test lines only for coverage items", () => {
+    const stat = { files: ["a.py", "tests/t.py"], added: 30, deleted: 0, changedLines: 30, fileLines: { "a.py": 10, "tests/t.py": 20 } };
+    expect(countedLines(stat, "smell", "tests")).toBe(10);
+    expect(countedLines(stat, "coverage", "tests")).toBe(30);
   });
 
   it("renders without constraints and still ends with the no-commit line", () => {

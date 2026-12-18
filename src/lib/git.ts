@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { run } from "./exec.js";
+import { trimTrailingSlashes } from "./sonar.js";
 import type { Runner } from "./tirion.js";
 
 export const GIT_TIMEOUT_MS = 120_000;
@@ -151,6 +152,17 @@ export interface DiffStat {
   deleted: number;
   /** added + deleted */
   changedLines: number;
+  /** added + deleted per file (absent in hand-made stats). */
+  fileLines?: Record<string, number>;
+}
+
+/** Changed lines outside `dir` (e.g. `testDir`); the whole count when the stat has no per-file numbers. */
+export function changedLinesOutside(stat: DiffStat, dir: string): number {
+  if (stat.fileLines === undefined) return stat.changedLines;
+  const prefix = `${trimTrailingSlashes(dir)}/`;
+  return Object.entries(stat.fileLines)
+    .filter(([file]) => !file.startsWith(prefix))
+    .reduce((sum, [, n]) => sum + n, 0);
 }
 
 export interface GitOptions {
@@ -172,16 +184,25 @@ export function countLines(text: string): number {
 
 /** Parse `git diff --numstat` output. Binary files (`-\t-`) count as 0 lines. */
 export function parseNumstat(out: string): DiffStat {
-  const stat: DiffStat = { files: [], added: 0, deleted: 0, changedLines: 0 };
+  const stat: DiffStat = { files: [], added: 0, deleted: 0, changedLines: 0, fileLines: {} };
   for (const line of out.split("\n")) {
     const [a, d, ...rest] = line.split("\t");
     if (a === undefined || d === undefined || rest.length === 0) continue;
-    stat.files.push(rest.join("\t"));
-    stat.added += Number(a) || 0;
-    stat.deleted += Number(d) || 0;
+    const file = rest.join("\t");
+    const added = Number(a) || 0;
+    const deleted = Number(d) || 0;
+    stat.files.push(file);
+    stat.added += added;
+    stat.deleted += deleted;
+    addFileLines(stat, file, added + deleted);
   }
   stat.changedLines = stat.added + stat.deleted;
   return stat;
+}
+
+function addFileLines(stat: DiffStat, file: string, n: number): void {
+  stat.fileLines ??= {};
+  stat.fileLines[file] = (stat.fileLines[file] ?? 0) + n;
 }
 
 /** Paths from `git status --porcelain=v1 -z` (renames off, so one path per entry). */
@@ -293,6 +314,7 @@ export class Git {
       stat.files.push(file);
       stat.added += added;
       stat.changedLines += added;
+      addFileLines(stat, file, added);
     }
     return stat;
   }

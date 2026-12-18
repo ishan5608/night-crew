@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  changedLinesOutside,
   CommandError,
   countLines,
   Git,
@@ -39,7 +40,20 @@ describe("parsers", () => {
   });
 
   it("parses numstat, counting binary files as 0 lines", () => {
-    expect(parseNumstat("3\t1\ta.py\n-\t-\timg.png\n\n")).toEqual({ files: ["a.py", "img.png"], added: 3, deleted: 1, changedLines: 4 });
+    expect(parseNumstat("3\t1\ta.py\n-\t-\timg.png\n\n")).toEqual({
+      files: ["a.py", "img.png"],
+      added: 3,
+      deleted: 1,
+      changedLines: 4,
+      fileLines: { "a.py": 4, "img.png": 0 },
+    });
+  });
+
+  it("counts changed lines outside a folder, or all of them without per-file numbers", () => {
+    const stat = parseNumstat("100\t20\tboltons/a.py\n90\t0\ttests/test_a.py\n");
+    expect(changedLinesOutside(stat, "tests/")).toBe(120);
+    expect(changedLinesOutside(stat, "other")).toBe(210);
+    expect(changedLinesOutside({ files: ["tests/x.py"], added: 5, deleted: 0, changedLines: 5 }, "tests")).toBe(5);
   });
 
   it("parses porcelain -z output", () => {
@@ -100,7 +114,13 @@ describe("Git", () => {
     writeFileSync(join(dir, "tests", "test_new.py"), "def test_a():\n    assert 1\n");
     world.changes.set("tests/test_new.py", "??");
     world.numstat = "2\t1\ta.py\n";
-    expect(await git.diffStat("HEAD")).toEqual({ files: ["a.py", "tests/test_new.py"], added: 4, deleted: 1, changedLines: 5 });
+    expect(await git.diffStat("HEAD")).toEqual({
+      files: ["a.py", "tests/test_new.py"],
+      added: 4,
+      deleted: 1,
+      changedLines: 5,
+      fileLines: { "a.py": 3, "tests/test_new.py": 2 },
+    });
   });
 
   it("diffs two commits without untracked files", async () => {

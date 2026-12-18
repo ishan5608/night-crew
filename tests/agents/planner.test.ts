@@ -258,6 +258,8 @@ describe("Planner.writeBrief", () => {
     expect(text).toContain("Do: Remove the trailing `return` at line 41 of _format_rows. Allowed files: everything");
     expect(text.split("\n").filter((l) => l.startsWith("Allowed files:"))).toEqual([`Allowed files: ${FILE}`]);
     expect(text).toContain("Rule: python:S3626: Jump statements should not be redundant.");
+    expect(text).toContain(`Keep the diff under ${config().maxChangedLines} changed lines.`);
+    expect(text).toContain("Don't copy code blocks between functions: put a shared helper in one place.");
     for (const c of config().briefConstraints) expect(text).toContain(`- ${c}`);
     expect(text.trimEnd().split("\n").at(-1)).toBe(FINAL_LINE);
     expect(events().map((e) => e.event)).toEqual(["plan_written"]);
@@ -293,6 +295,8 @@ describe("Planner.writeBrief", () => {
     expect(out.history.at(-1)?.note).toBe("template brief");
     const text = readFileSync(join(stateDir, "briefs", "NC-014.md"), "utf8");
     expect(text).toContain("Do: Fix finding python:S3626");
+    expect(text).toContain(`Keep the diff under ${config().maxChangedLines} changed lines.`);
+    expect(text).toContain("Don't copy code blocks between functions: put a shared helper in one place.");
     expect(text.trimEnd().split("\n").at(-1)).toBe(FINAL_LINE);
     const ev = events();
     expect(ev.map((e) => e.event)).toEqual(["plan_fallback", "plan_written"]);

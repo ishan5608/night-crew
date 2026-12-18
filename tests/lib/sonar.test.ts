@@ -7,6 +7,7 @@ import {
   SonarClient,
   SonarUnavailableError,
   filePathOf,
+  formatCondition,
   isOpenIssue,
   stripHtml,
   trimTrailingSlashes,
@@ -133,6 +134,34 @@ describe("SonarClient", () => {
     expect(await c.projectMeasures("proj")).toEqual({ bugs: 4, vulnerabilities: 1, codeSmells: 330, hotspots: 2, coverage: 75.2 });
     const empty = client(() => ({ component: { key: "proj", measures: [{ metric: "coverage", value: "x" }] } }));
     expect((await empty.c.projectMeasures("proj")).coverage).toBeNull();
+  });
+
+  it("asks for only the new issues on a pull request", async () => {
+    const { c, calls } = client(() => ({ total: 0, issues: [] }));
+    await c.searchIssues({ projectKey: "proj", pullRequest: 7, inNewCodePeriod: true });
+    expect(calls[0]?.url.searchParams.get("inNewCodePeriod")).toBe("true");
+    await c.searchIssues({ projectKey: "proj", pullRequest: 7 });
+    expect(calls[1]?.url.searchParams.has("inNewCodePeriod")).toBe(false);
+  });
+
+  it("returns the failing gate conditions of a pull request", async () => {
+    const { c, calls } = client(() => ({
+      projectStatus: {
+        status: "ERROR",
+        conditions: [
+          { status: "ERROR", metricKey: "new_coverage", comparator: "LT", errorThreshold: "80", actualValue: "18.2" },
+          { status: "OK", metricKey: "new_bugs", comparator: "GT", errorThreshold: "0", actualValue: "0" },
+          { status: "ERROR", metricKey: "new_duplicated_lines_density", comparator: "GT", errorThreshold: "3", actualValue: "5.1" },
+          { status: "ERROR", metricKey: "odd" },
+        ],
+      },
+    }));
+    const conditions = await c.failedConditions({ projectKey: "proj", pullRequest: 29 });
+    expect(calls[0]?.url.pathname).toBe("/api/qualitygates/project_status");
+    expect(calls[0]?.url.searchParams.get("pullRequest")).toBe("29");
+    expect(conditions.map(formatCondition)).toEqual(["new_coverage 18.2 < 80", "new_duplicated_lines_density 5.1 > 3", "odd ?  ?"]);
+    const none = client(() => ({ projectStatus: { status: "OK" } }));
+    expect(await none.c.failedConditions({ projectKey: "proj" })).toEqual([]);
   });
 
   it("maps the quality gate status", async () => {

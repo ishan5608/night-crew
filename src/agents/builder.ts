@@ -7,12 +7,12 @@ import { join, resolve } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
 import { CoverageChecker, type CoverageCheck } from "../lib/coverage.js";
 import { run } from "../lib/exec.js";
-import { Git } from "../lib/git.js";
+import { changedLinesOutside, Git, type DiffStat } from "../lib/git.js";
 import type { PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
 import { trimTrailingSlashes } from "../lib/sonar.js";
 import { runFix, type RunFixOptions, type RunFixResult, type Runner } from "../lib/tirion.js";
-import type { Brief, CrewState, ItemState, WorkItem } from "../lib/types.js";
+import type { Brief, CrewState, ItemKind, ItemState, WorkItem } from "../lib/types.js";
 import { isTestFile, matchesAny, refreshChanged, refreshedItem, STALE_CLOSED, type ItemRefresh } from "./scout.js";
 
 /** Waits before rerunning Tirion after exit 75; a fourth connection loss counts as an attempt. */
@@ -142,8 +142,23 @@ function dontLines(item: WorkItem): string[] {
   return ["rename or change public functions", "edit or delete tests", "touch other files", "commit, push or create branches"];
 }
 
-/** The template brief of SPEC 5.2 (the Planner replaces it with a model-written one). */
-export function briefFromTemplate(item: WorkItem, ruleText: string, testDir = "tests"): Brief {
+/** Every brief says this, so refactors don't add duplicated blocks (SonarQube's new-code duplication condition). */
+export const NO_DUPLICATION_LINE = "Don't copy code blocks between functions: put a shared helper in one place.";
+
+export function budgetLine(maxChangedLines: number): string {
+  return `Keep the diff under ${maxChangedLines} changed lines.`;
+}
+
+/**
+ * Lines counted against `maxChangedLines`: everything for a coverage item (its change is tests), else only the
+ * lines outside `testDir`, so tests added for new helpers don't use up the fix's budget.
+ */
+export function countedLines(stat: DiffStat, kind: ItemKind, testDir: string): number {
+  return kind === "coverage" ? stat.changedLines : changedLinesOutside(stat, testDir);
+}
+
+/** The template brief of SPEC 5.2 (the Planner replaces its wording with a model-written one, never the limits). */
+export function briefFromTemplate(item: WorkItem, ruleText: string, testDir = "tests", maxChangedLines?: number): Brief {
   const brief: Brief = {
     itemId: item.id,
     title: item.title,
@@ -157,6 +172,7 @@ export function briefFromTemplate(item: WorkItem, ruleText: string, testDir = "t
   if (ruleText.trim() !== "") brief.ruleSummary = ruleText.trim();
   if (item.lines !== undefined) brief.lines = item.lines;
   if (item.lastFailure !== undefined) brief.previousFailure = item.lastFailure;
+  if (maxChangedLines !== undefined) brief.maxChangedLines = maxChangedLines;
   return brief;
 }
 
@@ -172,6 +188,8 @@ export function renderBrief(brief: Brief, constraints: readonly string[]): strin
     `Allowed files: ${brief.allowedFiles.join(", ")}`,
     `Done when: ${brief.doneWhen}`,
   );
+  if (brief.maxChangedLines !== undefined) out.push(budgetLine(brief.maxChangedLines));
+  out.push(NO_DUPLICATION_LINE);
   if (brief.previousFailure) out.push(`Previous attempt failed because: ${brief.previousFailure}`);
   if (constraints.length > 0) out.push("", "Constraints:", ...constraints.map((c) => `- ${c}`));
   out.push("", FINAL_LINE);
@@ -465,7 +483,7 @@ export class Builder {
     if (typeof result === "string") return { kind: "fail", reason: result };
     const changed = await this.git.changedFiles();
     if (changed.length === 0) return this.emptyDiff(this.mustGet(item.id), result);
-    const problem = await this.ruleCheck(changed, brief.allowedFiles);
+    const problem = await this.ruleCheck(changed, brief.allowedFiles, item.kind);
     if (problem !== null) {
       this.emit("rule_check_fail", this.mustGet(item.id), `Rule check failed: ${problem}`);
       return { kind: "fail", reason: problem };
@@ -512,10 +530,10 @@ export class Builder {
     if (existsSync(path)) {
       const text = readFileSync(path, "utf8");
       writeFileSync(path, refreshBrief(text, item.lastFailure));
-      const brief = briefFromTemplate(item, item.message ?? "", this.config.testDir);
+      const brief = briefFromTemplate(item, item.message ?? "", this.config.testDir, this.config.maxChangedLines);
       return { ...brief, allowedFiles: allowedFilesIn(text) ?? brief.allowedFiles };
     }
-    const brief = briefFromTemplate(item, await this.ruleSummary(item), this.config.testDir);
+    const brief = briefFromTemplate(item, await this.ruleSummary(item), this.config.testDir, this.config.maxChangedLines);
     mkdirSync(join(this.stateDir, "briefs"), { recursive: true });
     writeFileSync(path, renderBrief(brief, this.config.briefConstraints));
     return brief;
@@ -584,12 +602,12 @@ export class Builder {
     return result;
   }
 
-  private async ruleCheck(changed: string[], allowed: readonly string[]): Promise<string | null> {
+  private async ruleCheck(changed: string[], allowed: readonly string[], kind: ItemKind): Promise<string | null> {
     const outside = changed.filter((f) => !matchesAny(f, allowed));
     if (outside.length > 0) return `changed files outside allowedFiles (${allowed.join(", ")}): ${outside.join(", ")}`;
-    const stat = await this.git.diffStat("HEAD");
-    if (stat.changedLines > this.config.maxChangedLines) {
-      return `changed ${stat.changedLines} lines, more than maxChangedLines ${this.config.maxChangedLines}`;
+    const counted = countedLines(await this.git.diffStat("HEAD"), kind, this.config.testDir);
+    if (counted > this.config.maxChangedLines) {
+      return `changed ${counted} lines, more than maxChangedLines ${this.config.maxChangedLines}`;
     }
     const deletedTests = (await this.git.deletedFiles("HEAD")).filter((f) => isTestFile(f, this.config.testDir));
     if (deletedTests.length > 0) return `deleted test files: ${deletedTests.join(", ")}`;

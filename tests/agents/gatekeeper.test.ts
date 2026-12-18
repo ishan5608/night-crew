@@ -5,7 +5,9 @@ import { scriptedModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { tirionSummaryPath } from "../../src/agents/builder.js";
 import {
+  allowTestFile,
   bucketOf,
+  coverageFailed,
   formatPrIssue,
   Gatekeeper,
   gateReasons,
@@ -14,13 +16,14 @@ import {
   POLL_MS,
   prBody,
   ruleProblems,
+  testFileFor,
   type GatekeeperOptions,
 } from "../../src/agents/gatekeeper.js";
 import { parseConfig, type CrewConfig } from "../../src/lib/config.js";
 import type { RunResult } from "../../src/lib/exec.js";
 import { GitHub, type PrCheck } from "../../src/lib/github.js";
 import { RunLog } from "../../src/lib/log.js";
-import type { GateStatus, SonarIssue } from "../../src/lib/sonar.js";
+import type { GateCondition, GateStatus, SonarIssue } from "../../src/lib/sonar.js";
 import { CrewStateStore, ItemStore } from "../../src/lib/state.js";
 import type { ItemState, LogEvent, WorkItem } from "../../src/lib/types.js";
 import { FakeWorld } from "../fixtures/fake-exec.js";
@@ -106,8 +109,19 @@ class FakeSonar {
     if (g === undefined) throw new Error("sonar down");
     return g;
   };
-  searchIssues = async (): Promise<SonarIssue[]> => this.issues;
+  issueCalls: unknown[] = [];
+  searchIssues = async (opts: unknown): Promise<SonarIssue[]> => {
+    this.issueCalls.push(opts);
+    return this.issues;
+  };
+  conditions: GateCondition[] | Error = [];
+  failedConditions = async (): Promise<GateCondition[]> => {
+    if (this.conditions instanceof Error) throw this.conditions;
+    return this.conditions;
+  };
 }
+
+const NEW_COVERAGE: GateCondition = { metricKey: "new_coverage", comparator: "LT", threshold: "80", actual: "18.2" };
 
 let dir: string;
 let targetDir: string;
@@ -405,6 +419,57 @@ describe("gate failures", () => {
     expect(out.skipReason).toContain("SonarQube quality gate failed");
   });
 
+  it("a new_coverage failure names the condition and the new issues, and lets the rework add tests", async () => {
+    const file = "boltons/ecoutils.py";
+    items.upsert(item("PR_OPEN", { prNumber: 29, file }));
+    gh.prs = [{ number: 29, state: "OPEN", url: PR_URL }];
+    sonar.gates = ["ERROR"];
+    sonar.conditions = [NEW_COVERAGE];
+    sonar.issues = [{ key: "k", rule: "python:S1192", message: "Define a constant.", component: `proj:${file}`, line: 40 }];
+    mkdirSync(join(stateDir, "briefs"), { recursive: true });
+    const briefPath = join(stateDir, "briefs", "NC-014.md");
+    writeFileSync(briefPath, `Item: NC-014\nFile: ${file}\nAllowed files: ${file}\nDone when: x\n`);
+
+    const out = await gatekeeper().step("NC-014");
+
+    expect(out.state).toBe("REWORK");
+    expect(out.lastFailure).toContain("SonarQube quality gate failed on the PR: new_coverage 18.2 < 80");
+    expect(out.lastFailure).toContain(`python:S1192 at ${file}:40: Define a constant.`);
+    expect(sonar.issueCalls[0]).toEqual({ projectKey: "ishan5608_boltons-nightcrew", pullRequest: 29, inNewCodePeriod: true });
+    const brief = readFileSync(briefPath, "utf8");
+    expect(brief).toContain(`Allowed files: ${file}, tests/test_ecoutils.py`);
+    expect(brief).toContain("You may add tests for the new helpers to tests/test_ecoutils.py");
+    expect(brief).toContain("never edit or delete existing tests");
+    expect(eventNames()).toContain("rework_tests_allowed");
+  });
+
+  it("writes a template brief that allows tests when a coverage failure finds none", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    sonar.gates = ["ERROR"];
+    sonar.conditions = [NEW_COVERAGE];
+    await gatekeeper().step("NC-014");
+    const brief = readFileSync(join(stateDir, "briefs", "NC-014.md"), "utf8");
+    expect(brief).toContain(`Allowed files: ${FILE}, tests/test_strutils.py`);
+    expect(brief).toContain(`Keep the diff under ${config().maxChangedLines} changed lines.`);
+  });
+
+  it("keeps the brief and the generic reason when the conditions are unknown or not about coverage", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    sonar.gates = ["ERROR"];
+    sonar.conditions = new Error("sonar down");
+    const out = await gatekeeper().step("NC-014");
+    expect(out.lastFailure).toBe("SonarQube quality gate failed on the PR");
+
+    items.upsert(item("PR_OPEN", { id: "NC-015", branch: "nightcrew/NC-015", prNumber: 31 }));
+    world.local.set("nightcrew/NC-015", 1);
+    sonar.conditions = [{ metricKey: "new_duplicated_lines_density", comparator: "GT", threshold: "3", actual: "5.1" }];
+    const dup = await gatekeeper().step("NC-015");
+    expect(dup.lastFailure).toContain("new_duplicated_lines_density 5.1 > 3");
+    expect(existsSync(join(stateDir, "briefs", "NC-015.md"))).toBe(false);
+  });
+
   it("GitHub refusing the merge is a gate failure", async () => {
     items.upsert(item("GATE_PASSED", { prNumber: 31 }));
     gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
@@ -601,6 +666,39 @@ describe("helpers", () => {
     });
     expect(problems).toHaveLength(4);
     expect(problems[3]).toBe("removed test functions: def test_one(self):");
+  });
+
+  it("doesn't count lines under testDir against maxChangedLines, except for coverage items", () => {
+    const input = {
+      stat: { files: ["a.py", "tests/test_a.py"], added: 200, deleted: 0, changedLines: 200, fileLines: { "a.py": 120, "tests/test_a.py": 80 } },
+      deleted: [],
+      diff: "",
+      allowed: ["a.py", "tests/**"],
+      maxChangedLines: 150,
+      testDir: "tests",
+    };
+    expect(ruleProblems(input)).toEqual([]);
+    expect(ruleProblems({ ...input, kind: "coverage" })).toEqual(["changed 200 lines, more than maxChangedLines 150"]);
+  });
+
+  it("names the gate conditions in the reason", () => {
+    const snap = { checks: REQUIRED_OK, gate: "ERROR" as const };
+    expect(gateReasons(snap, false, [NEW_COVERAGE])).toEqual(["SonarQube quality gate failed on the PR: new_coverage 18.2 < 80"]);
+    expect(gateReasons(snap, false)).toEqual(["SonarQube quality gate failed on the PR"]);
+    expect(coverageFailed([NEW_COVERAGE])).toBe(true);
+    expect(coverageFailed([{ ...NEW_COVERAGE, metricKey: "new_violations" }])).toBe(false);
+  });
+
+  it("adds the module's test file to a brief once", () => {
+    expect(testFileFor("boltons/ecoutils.py", "tests/")).toBe("tests/test_ecoutils.py");
+    const brief = "Item: NC-022\nFile: boltons/ecoutils.py\nAllowed files: boltons/ecoutils.py\nDone when: x\n";
+    const once = allowTestFile(brief, "tests/test_ecoutils.py");
+    expect(allowTestFile(once, "tests/test_ecoutils.py")).toBe(once);
+    expect(once.split("\n").slice(2, 4)).toEqual([
+      "Allowed files: boltons/ecoutils.py, tests/test_ecoutils.py",
+      expect.stringContaining("Tests: "),
+    ]);
+    expect(allowTestFile("Item: x\nFile: y\nDo: z", "tests/test_y.py").split("\n")[2]).toBe("Allowed files: tests/test_y.py");
   });
 
   it("formats PR issues and bodies", () => {

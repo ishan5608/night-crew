@@ -70,6 +70,8 @@ export interface Brief {
   doneWhen: string;
   allowedFiles: string[];        // paths or globs the change may touch
   previousFailure?: string;
+  /** The line budget stated in the brief (config `maxChangedLines`). */
+  maxChangedLines?: number;
 }
 
 export interface LogEvent {

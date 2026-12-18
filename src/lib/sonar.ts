@@ -99,6 +99,18 @@ const componentSchema = z.object({
 
 const gateSchema = z.object({ projectStatus: z.object({ status: z.string() }) });
 
+const gateConditionSchema = z.object({
+  status: z.string(),
+  metricKey: z.string(),
+  comparator: z.string().optional(),
+  errorThreshold: z.string().optional(),
+  actualValue: z.string().optional(),
+});
+
+const gateConditionsSchema = z.object({
+  projectStatus: z.object({ status: z.string(), conditions: z.array(gateConditionSchema).optional() }),
+});
+
 const ruleSchema = z.object({
   rule: z.object({
     key: z.string(),
@@ -127,6 +139,23 @@ export interface ProjectMeasures {
 }
 
 export type GateStatus = "OK" | "ERROR" | "NONE";
+
+/** One failing quality gate condition, e.g. `new_coverage` 18.2 `LT` 80. */
+export interface GateCondition {
+  metricKey: string;
+  /** `LT` or `GT` (the condition fails when the actual value is less / greater than the threshold). */
+  comparator: string;
+  threshold: string;
+  actual: string;
+}
+
+const COMPARATOR_SIGNS: Readonly<Record<string, string>> = { LT: "<", GT: ">", EQ: "=", NE: "!=" };
+
+/** `new_coverage 18.2 < 80`: the metric, its actual value and the threshold it failed against. */
+export function formatCondition(c: GateCondition): string {
+  const sign = COMPARATOR_SIGNS[c.comparator.toUpperCase()] ?? c.comparator;
+  return `${c.metricKey} ${c.actual} ${sign} ${c.threshold}`;
+}
 
 /** An issue's current state from `api/issues/search?issues=<key>`. */
 export interface IssueState {
@@ -278,9 +307,15 @@ export class SonarClient {
     }
   }
 
-  searchIssues(opts: { projectKey: string; pullRequest?: string | number }): Promise<SonarIssue[]> {
+  /** Open issues; `inNewCodePeriod` keeps only the new ones (on a PR: the ones the PR adds). */
+  searchIssues(opts: { projectKey: string; pullRequest?: string | number; inNewCodePeriod?: boolean }): Promise<SonarIssue[]> {
     const pageSize = opts.pullRequest === undefined ? PAGE_SIZE : PR_PAGE_SIZE;
-    const params = { componentKeys: opts.projectKey, pullRequest: opts.pullRequest, resolved: "false" };
+    const params = {
+      componentKeys: opts.projectKey,
+      pullRequest: opts.pullRequest,
+      resolved: "false",
+      inNewCodePeriod: opts.inNewCodePeriod ? "true" : undefined,
+    };
     return this.paged("/api/issues/search", params, pageSize, issuesPageSchema, (page) => ({
       items: page.issues,
       total: page.paging?.total ?? page.total ?? 0,
@@ -325,6 +360,20 @@ export class SonarClient {
     const { projectStatus } = await this.get("/api/qualitygates/project_status", params, gateSchema);
     if (projectStatus.status === "OK" || projectStatus.status === "ERROR") return projectStatus.status;
     return "NONE";
+  }
+
+  /** The quality gate conditions in ERROR (`api/qualitygates/project_status`), on a PR when `pullRequest` is set. */
+  async failedConditions(opts: { projectKey: string; pullRequest?: string | number }): Promise<GateCondition[]> {
+    const params = { projectKey: opts.projectKey, pullRequest: opts.pullRequest };
+    const { projectStatus } = await this.get("/api/qualitygates/project_status", params, gateConditionsSchema);
+    return (projectStatus.conditions ?? [])
+      .filter((c) => c.status === "ERROR")
+      .map((c) => ({
+        metricKey: c.metricKey,
+        comparator: c.comparator ?? "",
+        threshold: c.errorThreshold ?? "?",
+        actual: c.actualValue ?? "?",
+      }));
   }
 
   /** The issue's current status, line and message; null when SonarQube no longer knows the key. */

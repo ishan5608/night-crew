@@ -188,6 +188,7 @@ export const PLANNER_INSTRUCTIONS = [
   "Start from the template brief and make `do` specific to the code shown (name the function, say what to change).",
   "Keep behaviour identical. `allowedFiles` must only list files from the allowed set you are given.",
   "Never ask the agent to commit, push or create branches.",
+  "The brief always keeps the template's line budget and its rule against copying code blocks between functions; plan a change that fits both.",
 ].join("\n");
 
 /** What the Planner model reads: item facts, rule text, the template brief, the constraints and the code. */
@@ -280,7 +281,7 @@ export class Planner {
 
   /** Ask the model for a brief (two tries), fall back to the template, and write `state/briefs/<id>.md`. */
   async writeBrief(item: WorkItem): Promise<PlanResult> {
-    const template = briefFromTemplate(item, await this.ruleSummary(item), this.config.testDir);
+    const template = briefFromTemplate(item, await this.ruleSummary(item), this.config.testDir, this.config.maxChangedLines);
     const input = plannerInput(item, template, this.config.briefConstraints, this.code(item));
     const errors: string[] = [];
     let brief: Brief | null = null;

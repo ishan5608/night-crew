@@ -9,11 +9,19 @@ import { Git, isTransientError, removedTestDefLines, type DiffStat } from "../li
 import { mergeInfoSafely, type GitHub, type PrCheck, type PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
 import type { ProviderFromModel, UsageCrew } from "../lib/omega.js";
-import { filePathOf, type GateStatus, type SonarIssue } from "../lib/sonar.js";
+import { filePathOf, formatCondition, trimTrailingSlashes, type GateCondition, type GateStatus, type SonarIssue } from "../lib/sonar.js";
 import { nowIso } from "../lib/time.js";
 import type { Runner } from "../lib/tirion.js";
-import type { ItemState, WorkItem } from "../lib/types.js";
-import { allowedFilesIn, briefFromTemplate, tirionSummaryPath, type BuilderCrew, type BuilderItems } from "./builder.js";
+import type { ItemKind, ItemState, WorkItem } from "../lib/types.js";
+import {
+  allowedFilesIn,
+  briefFromTemplate,
+  countedLines,
+  renderBrief,
+  tirionSummaryPath,
+  type BuilderCrew,
+  type BuilderItems,
+} from "./builder.js";
 import { isTestFile, matchesAny } from "./scout.js";
 import { createVerifier } from "./verifier.js";
 
@@ -36,10 +44,11 @@ export type GatekeeperGit = Pick<
 /** `mergeInfo` is optional so fakes without it still work (the analysis check then falls back to dates). */
 export type GitHubPort = Pick<GitHub, "findPr" | "createPr" | "prChecks" | "mergePr" | "closePr"> & Partial<Pick<GitHub, "mergeInfo">>;
 
-/** The parts of `SonarClient` the Gatekeeper reads. */
+/** The parts of `SonarClient` the Gatekeeper reads. `failedConditions` is optional so older fakes still work. */
 export interface GateSonar {
   qualityGate(opts: { projectKey: string; pullRequest?: string | number }): Promise<GateStatus>;
-  searchIssues(opts: { projectKey: string; pullRequest?: string | number }): Promise<SonarIssue[]>;
+  searchIssues(opts: { projectKey: string; pullRequest?: string | number; inNewCodePeriod?: boolean }): Promise<SonarIssue[]>;
+  failedConditions?(opts: { projectKey: string; pullRequest?: string | number }): Promise<GateCondition[]>;
 }
 
 export interface VerifyResult {
@@ -120,14 +129,51 @@ export function isDecided(snap: GateSnapshot): boolean {
   return snap.gate !== "NONE" || failedChecks(checks).length > 0;
 }
 
-/** Reasons a decided (or timed-out) gate failed; empty when it passed. */
-export function gateReasons(snap: GateSnapshot, timedOut: boolean): string[] {
+export const GATE_FAILED = "SonarQube quality gate failed on the PR";
+
+/** Reasons a decided (or timed-out) gate failed, with the failing gate conditions; empty when it passed. */
+export function gateReasons(snap: GateSnapshot, timedOut: boolean, conditions: readonly GateCondition[] = []): string[] {
   const reasons: string[] = [];
   if (timedOut) reasons.push(TIMEOUT_REASON);
   const failed = failedChecks(snap.checks ?? []);
   if (failed.length > 0) reasons.push(`failed checks: ${failed.join(", ")}`);
-  if (snap.gate === "ERROR") reasons.push("SonarQube quality gate failed on the PR");
+  if (snap.gate === "ERROR") {
+    reasons.push(conditions.length > 0 ? `${GATE_FAILED}: ${conditions.map(formatCondition).join(", ")}` : GATE_FAILED);
+  }
   return reasons;
+}
+
+/** A failing coverage condition (`new_coverage`, `new_line_coverage`, ...) on the PR. */
+export function coverageFailed(conditions: readonly GateCondition[]): boolean {
+  return conditions.some((c) => c.metricKey.endsWith("coverage"));
+}
+
+/** The boltons-style test file for a module: `boltons/ecoutils.py` → `tests/test_ecoutils.py`. */
+export function testFileFor(file: string, testDir: string): string {
+  const name = file.split("/").pop() ?? file;
+  const module = name.endsWith(".py") ? name.slice(0, -".py".length) : name;
+  return `${trimTrailingSlashes(testDir)}/test_${module}.py`;
+}
+
+const TESTS_PREFIX = "Tests:";
+const ALLOWED_PREFIX = "Allowed files:";
+
+export function coverageTestsLine(testFile: string): string {
+  return `${TESTS_PREFIX} the PR's new code lacks coverage. You may add tests for the new helpers to ${testFile}. Only add new tests: never edit or delete existing tests.`;
+}
+
+/**
+ * A rework brief that may add tests: `testFile` joins the `Allowed files:` line and one `Tests:` line follows it.
+ * Running it twice gives the same text.
+ */
+export function allowTestFile(brief: string, testFile: string): string {
+  const lines = brief.split(/\r?\n/).filter((l) => !l.startsWith(TESTS_PREFIX));
+  const at = lines.findIndex((l) => l.startsWith(ALLOWED_PREFIX));
+  const files = at === -1 ? [] : (allowedFilesIn(lines[at] ?? "") ?? []);
+  const allowed = `${ALLOWED_PREFIX} ${[...files.filter((f) => f !== testFile), testFile].join(", ")}`;
+  const added = [allowed, coverageTestsLine(testFile)];
+  if (at === -1) return [...lines.slice(0, 2), ...added, ...lines.slice(2)].join("\n");
+  return [...lines.slice(0, at), ...added, ...lines.slice(at + 1)].join("\n");
 }
 
 export interface RuleInput {
@@ -137,6 +183,8 @@ export interface RuleInput {
   allowed: readonly string[];
   maxChangedLines: number;
   testDir: string;
+  /** A coverage item counts its test lines; any other kind counts only lines outside `testDir`. */
+  kind?: ItemKind;
 }
 
 /** SPEC 5.3 rule checks on the PR's diff: size, allowed files, no deleted tests or test functions. */
@@ -144,8 +192,9 @@ export function ruleProblems(input: RuleInput): string[] {
   const problems: string[] = [];
   const outside = input.stat.files.filter((f) => !matchesAny(f, input.allowed));
   if (outside.length > 0) problems.push(`changed files outside allowedFiles (${input.allowed.join(", ")}): ${outside.join(", ")}`);
-  if (input.stat.changedLines > input.maxChangedLines) {
-    problems.push(`changed ${input.stat.changedLines} lines, more than maxChangedLines ${input.maxChangedLines}`);
+  const counted = countedLines(input.stat, input.kind ?? "smell", input.testDir);
+  if (counted > input.maxChangedLines) {
+    problems.push(`changed ${counted} lines, more than maxChangedLines ${input.maxChangedLines}`);
   }
   const tests = input.deleted.filter((f) => isTestFile(f, input.testDir));
   if (tests.length > 0) problems.push(`deleted test files: ${tests.join(", ")}`);
@@ -301,8 +350,9 @@ export class Gatekeeper {
     this.savePr(item.id, pr);
     const { snap, timedOut } = await this.waitForGate(item, pr.number);
     await this.warnOptionalFailures(item.id, pr.number, snap.checks ?? []);
-    const reasons = gateReasons(snap, timedOut);
-    if (reasons.length > 0) return this.gateFailure(item, reasons);
+    const conditions = snap.gate === "ERROR" ? await this.prConditions(pr.number) : [];
+    const reasons = gateReasons(snap, timedOut, conditions);
+    if (reasons.length > 0) return this.gateFailure(item, reasons, conditions);
     const problems = await this.ruleCheck(item, branch);
     if (problems.length > 0) {
       this.emit("rule_check_fail", item, `Rule check on the PR diff failed: ${problems.join("; ")}`);
@@ -361,6 +411,16 @@ export class Gatekeeper {
     }
   }
 
+  /** The PR gate's failing conditions; empty when SonarQube can't say (the reason then stays generic). */
+  private async prConditions(n: number): Promise<GateCondition[]> {
+    if (this.sonar.failedConditions === undefined) return [];
+    try {
+      return await this.sonar.failedConditions({ projectKey: this.config.sonar.targetProjectKey, pullRequest: n });
+    } catch {
+      return [];
+    }
+  }
+
   /** Failed checks that branch protection doesn't require: logged and noted, never blocking. */
   private async warnOptionalFailures(id: string, n: number, required: readonly PrCheck[]): Promise<void> {
     let all: PrCheck[];
@@ -388,6 +448,7 @@ export class Gatekeeper {
       allowed: this.allowedFiles(item),
       maxChangedLines: this.config.maxChangedLines,
       testDir: this.config.testDir,
+      kind: item.kind,
     });
   }
 
@@ -467,18 +528,19 @@ export class Gatekeeper {
   }
 
   /** Gate failure: collect reasons; REWORK while attempts remain, else close the PR, delete the branch, SKIPPED. */
-  private async gateFailure(item: WorkItem, reasons: string[]): Promise<WorkItem> {
+  private async gateFailure(item: WorkItem, reasons: string[], conditions: readonly GateCondition[] = []): Promise<WorkItem> {
     const current = this.mustGet(item.id);
     const issues = current.prNumber === undefined ? [] : await this.prIssues(current.prNumber);
     const all = issues.length > 0 ? [...reasons, `SonarQube issues: ${issues.join(" | ")}`] : reasons;
     const reason = clip(all.join("; "), FAILURE_CHARS);
     const attempts = current.attempts + 1;
     this.emit("gate_fail", current, `Gate failed: ${reason}`, { reasons: all });
-    if (attempts < this.config.maxAttemptsPerItem) return this.toRework(current, attempts, reason);
+    if (attempts < this.config.maxAttemptsPerItem) return this.toRework(current, attempts, reason, conditions);
     return this.giveUp(current, attempts, reason);
   }
 
-  private async toRework(item: WorkItem, attempts: number, reason: string): Promise<WorkItem> {
+  private async toRework(item: WorkItem, attempts: number, reason: string, conditions: readonly GateCondition[]): Promise<WorkItem> {
+    if (item.kind !== "coverage" && coverageFailed(conditions)) this.allowTestsInBrief(item);
     const branch = this.branchOf(item);
     const head = await this.branchHead(branch);
     this.items.upsert({ ...item, attempts, lastFailure: reason, ...(head === null ? {} : { reworkBaseSha: head }) });
@@ -509,11 +571,25 @@ export class Gatekeeper {
 
   private async prIssues(n: number): Promise<string[]> {
     try {
-      const issues = await this.sonar.searchIssues({ projectKey: this.config.sonar.targetProjectKey, pullRequest: n });
+      const issues = await this.sonar.searchIssues({ projectKey: this.config.sonar.targetProjectKey, pullRequest: n, inNewCodePeriod: true });
       return issues.slice(0, MAX_PR_ISSUES).map(formatPrIssue);
     } catch {
       return [];
     }
+  }
+
+  /** A coverage gate failure: the rework may add tests for the new code to the module's test file (only add). */
+  private allowTestsInBrief(item: WorkItem): void {
+    const path = join(this.stateDir, "briefs", `${item.id}.md`);
+    const existing = readIfExists(path);
+    const brief =
+      allowedFilesIn(existing) === null
+        ? renderBrief(briefFromTemplate(item, item.message ?? "", this.config.testDir, this.config.maxChangedLines), this.config.briefConstraints)
+        : existing;
+    const testFile = testFileFor(item.file, this.config.testDir);
+    mkdirSync(join(this.stateDir, "briefs"), { recursive: true });
+    writeFileSync(path, allowTestFile(brief, testFile));
+    this.emit("rework_tests_allowed", item, `Coverage failed on the PR: the rework may add tests to ${testFile}.`, { testFile });
   }
 
   private savePr(id: string, pr: PullRequest): void {
