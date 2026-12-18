@@ -63,7 +63,7 @@ Never put a token or key in this table.
 ### Day 3 · Sat Dec 19
 - [x] 07 [TIRION] Planner and verifier
 - [x] 08 [TIRION] Coverage items
-- [ ] 09 [TIRION] The crew on Omega
+- [x] 09 [TIRION] The crew on Omega
 - [ ] 10 [TIRION] Reporter and morning report
 - [ ] R1 [YOU] Rehearsal run, 2 to 3 hours
 
@@ -106,6 +106,7 @@ Never put a token or key in this table.
 | 06 | Dec 17 | `sess_bbb707d5a13225d4` | 3.29 (Claude plan, estimate) | **Passed** first try, 0 issues (new coverage 94.3%) | Prompt tightened first: `gh pr checks --required` (verified on gh 2.107), gate_warning for non-required checks such as the 3.7–3.14 matrix, rule text via sonar.ruleDetails, minimal preflight. Merge only when required checks pass and the SonarQube gate is OK; 257 tests |
 | 07 | Dec 17 | `sess_e40fab1aac662e96` | 3.10 (Claude plan, estimate) | **Passed** first try, 0 issues (new coverage 94.5%) | Before Tirion: live Gemini call through Omega's runAgent verified the pattern (zod output, promptCaching false, usage tokens). After: the live Planner wrote NC-011's brief with Gemini in 8 s, no fallback, naming the function. 288 tests. budgetSpentUsd gap fixed |
 | 08 | Dec 17 | `sess_bfc146445c09d257` (+ fix1 .gitignore anchoring) | 2.44 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 94.6%) | Review caught `coverage/` in .gitignore hiding tests/fixtures/coverage/ (CI would have failed). 314 tests. Live baseline on the target: 30 files in 3.7 s, matches SonarQube per file (excutils 42.2, fileutils 59.3, urlutils 61.2, mboxutils 0, setutils 72.8), branch restored |
+| 09 | Dec 17–18 | `sess_6db296fe8d1141d0` (Part A, Part B, B2 after quota) | 8.22 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 94.7%) | All 30 Omega APIs checked in 1.4.2 first; prompt split into A/B with an M1 parity list. Live dry runs: Gemini brief, Tirion refactor of NC-037 (3 private helpers), checkpoint finished at superstep 9, omega-trace.jsonl written. Part B hit the Claude plan quota; added `quota` handling. Fixed: failed attempts didn't retry within a run. 343 tests |
 
 ## Runs
 
@@ -217,3 +218,9 @@ checks inside Tirion. When the organizers reply:
   redone. Gaps for step 11: no "stopped at / down for" before the first heartbeat; the killed Tirion session id isn't recorded.
   Reviewed diffs #3–#5: behaviour kept (even NaN/ZeroDivisionError edge cases). Averages: 2.8 min/item, Tirion 52 s, gate
   1.6 min, ~$0.09 est. See `docs/MEASUREMENTS.md`. Suggested `budgetUsd` 40 (waiting for the user).
+- **Dec 17, 23:12 UTC · Claude plan quota hit live** (during step 09 Part B): Tirion exited 1 with
+  `error: quota exhausted; resets in 4h 7m (2026-12-18 03:20)`. That day's Tirion work (steps 04–09 plus M1, about 15
+  build runs and ~10 crew fixes) used the plan's 5-hour allowance. The crew now treats it as status `quota`: it waits
+  until the reset (attempts unchanged, STOP checked every minute) or ends the run with reason `quota` if the reset falls
+  past `maxHours`. **For the official run:** start it with a fresh allowance (no heavy Tirion building that afternoon),
+  and expect the plan limit, not the $40 budget, to cap a night.

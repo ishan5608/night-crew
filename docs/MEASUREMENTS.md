@@ -29,7 +29,7 @@ Verifier come in step 07).
 
 ## Risks to check in the rehearsal (R1)
 
-1. **Claude plan usage limits.** Tirion runs on the Claude plan (via Claude Code). Step 01 alone read about 600K input tokens.
+1. **Claude plan usage limits** (CONFIRMED Dec 17: `quota exhausted`, Tirion exit 1; now handled as a wait, see PROGRESS). Tirion runs on the Claude plan (via Claude Code). Step 01 alone read about 600K input tokens.
    A full night may hit the plan's rolling usage limit, so watch what Tirion returns when it does (exit code, `final_text`)
    and make sure the crew pauses and retries instead of burning attempts. If needed, pace with `minMinutesPerItem`.
 2. **The gate wait is most of each item** (60%). GitHub Actions queueing at night may stretch it; `gateWaitMinutes` = 20 is generous.
