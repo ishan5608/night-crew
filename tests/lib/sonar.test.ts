@@ -7,6 +7,7 @@ import {
   SonarClient,
   SonarUnavailableError,
   filePathOf,
+  isOpenIssue,
   stripHtml,
   trimTrailingSlashes,
   type FetchLike,
@@ -179,5 +180,55 @@ describe("SonarClient", () => {
 
   it("uses the global fetch and a real sleep by default", () => {
     expect(() => new SonarClient("https://sonar.example", "t")).not.toThrow();
+  });
+});
+
+describe("freshness lookups", () => {
+  const base = { rule: "python:S3776", component: "proj:boltons/funcutils.py" };
+
+  it("refreshIssue asks for the key and returns its status, lines and message", async () => {
+    const issue = { ...base, key: "K1", status: "OPEN", message: "Refactor (17)", line: 630, textRange: { startLine: 630, endLine: 631 }, updateDate: "u" };
+    const { c, calls } = client(() => ({ issues: [issue] }));
+    expect(await c.refreshIssue("K1")).toEqual({
+      key: "K1",
+      open: true,
+      status: "OPEN",
+      message: "Refactor (17)",
+      line: 630,
+      textRange: { startLine: 630, endLine: 631 },
+      updateDate: "u",
+    });
+    expect(calls[0]?.url.pathname).toBe("/api/issues/search");
+    expect(calls[0]?.url.searchParams.get("issues")).toBe("K1");
+    expect(calls[0]?.url.searchParams.has("resolved")).toBe(false);
+  });
+
+  it("refreshIssue reports a closed issue as not open, and an unknown key as null", async () => {
+    const { c } = client((url) => ({ issues: url.searchParams.get("issues") === "K1" ? [{ ...base, key: "K1", status: "CLOSED", resolution: "FIXED" }] : [] }));
+    expect(await c.refreshIssue("K1")).toEqual({ key: "K1", open: false, status: "CLOSED" });
+    expect(await c.refreshIssue("K2")).toBeNull();
+  });
+
+  it("isOpenIssue reads resolution, issueStatus and status", () => {
+    expect(isOpenIssue({})).toBe(true);
+    expect(isOpenIssue({ status: "REOPENED" })).toBe(true);
+    expect(isOpenIssue({ status: "OPEN", resolution: "" })).toBe(true);
+    expect(isOpenIssue({ status: "OPEN", resolution: "FIXED" })).toBe(false);
+    expect(isOpenIssue({ status: "OPEN", issueStatus: "accepted" })).toBe(false);
+    expect(isOpenIssue({ status: "RESOLVED" })).toBe(false);
+  });
+
+  it("lastAnalysis returns the newest analysis, or null", async () => {
+    const { c, calls } = client((url) =>
+      url.searchParams.get("project") === "p"
+        ? { analyses: [{ key: "A1", date: "2026-12-18T19:30:00+0000", revision: "abc" }] }
+        : { analyses: [{ key: "A2", date: "d" }] },
+    );
+    expect(await c.lastAnalysis("p")).toEqual({ key: "A1", date: "2026-12-18T19:30:00+0000", revision: "abc" });
+    expect(calls[0]?.url.pathname).toBe("/api/project_analyses/search");
+    expect(calls[0]?.url.searchParams.get("ps")).toBe("1");
+    expect(await c.lastAnalysis("q")).toEqual({ key: "A2", date: "d" });
+    const empty = client(() => ({ analyses: [] }));
+    expect(await empty.c.lastAnalysis("p")).toBeNull();
   });
 });

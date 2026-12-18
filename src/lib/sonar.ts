@@ -59,6 +59,20 @@ const issuesPageSchema = z.object({
   issues: z.array(issueSchema),
 });
 
+/** One issue looked up by key, whatever its status (`refreshIssue`). */
+const issueStatusSchema = issueSchema.extend({
+  status: z.string().optional(),
+  issueStatus: z.string().optional(),
+  resolution: z.string().optional(),
+  updateDate: z.string().optional(),
+});
+
+const issueStatusPageSchema = z.object({ issues: z.array(issueStatusSchema) });
+
+const analysesSchema = z.object({
+  analyses: z.array(z.object({ key: z.string(), date: z.string(), revision: z.string().optional() })),
+});
+
 const hotspotSchema = z.object({
   key: z.string(),
   component: z.string(),
@@ -113,6 +127,33 @@ export interface ProjectMeasures {
 }
 
 export type GateStatus = "OK" | "ERROR" | "NONE";
+
+/** An issue's current state from `api/issues/search?issues=<key>`. */
+export interface IssueState {
+  key: string;
+  /** False once SonarQube resolved or closed it. */
+  open: boolean;
+  status?: string;
+  message?: string;
+  line?: number;
+  textRange?: { startLine: number; endLine: number };
+  updateDate?: string;
+}
+
+/** The latest analysis of the project's main branch. */
+export interface AnalysisInfo {
+  key: string;
+  date: string;
+  revision?: string;
+}
+
+const CLOSED_STATUSES: ReadonlySet<string> = new Set(["CLOSED", "RESOLVED", "FIXED", "ACCEPTED", "FALSE_POSITIVE", "WONTFIX"]);
+
+/** Open means no resolution and a status that isn't closed (`issueStatus` is the newer field). */
+export function isOpenIssue(issue: { status?: string; issueStatus?: string; resolution?: string }): boolean {
+  if (issue.resolution !== undefined && issue.resolution !== "") return false;
+  return !CLOSED_STATUSES.has((issue.issueStatus ?? issue.status ?? "OPEN").toUpperCase());
+}
 
 export interface RuleDetails {
   key: string;
@@ -284,6 +325,29 @@ export class SonarClient {
     const { projectStatus } = await this.get("/api/qualitygates/project_status", params, gateSchema);
     if (projectStatus.status === "OK" || projectStatus.status === "ERROR") return projectStatus.status;
     return "NONE";
+  }
+
+  /** The issue's current status, line and message; null when SonarQube no longer knows the key. */
+  async refreshIssue(key: string): Promise<IssueState | null> {
+    const { issues } = await this.get("/api/issues/search", { issues: key }, issueStatusPageSchema);
+    const found = issues.find((i) => i.key === key);
+    if (!found) return null;
+    const state: IssueState = { key, open: isOpenIssue(found) };
+    const status = found.issueStatus ?? found.status;
+    if (status !== undefined) state.status = status;
+    if (found.message !== undefined) state.message = found.message;
+    if (found.line !== undefined) state.line = found.line;
+    if (found.textRange !== undefined) state.textRange = found.textRange;
+    if (found.updateDate !== undefined) state.updateDate = found.updateDate;
+    return state;
+  }
+
+  /** The newest analysis of the project's main branch (`api/project_analyses/search`), or null when there is none. */
+  async lastAnalysis(projectKey: string): Promise<AnalysisInfo | null> {
+    const { analyses } = await this.get("/api/project_analyses/search", { project: projectKey, ps: 1 }, analysesSchema);
+    const first = analyses[0];
+    if (!first) return null;
+    return first.revision === undefined ? { key: first.key, date: first.date } : { key: first.key, date: first.date, revision: first.revision };
   }
 
   async ruleDetails(key: string, organization: string): Promise<RuleDetails> {

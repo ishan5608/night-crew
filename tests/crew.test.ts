@@ -1070,3 +1070,117 @@ describe("quota exhaustion", () => {
     expect(names("q")).toEqual(["tirion_quota", "stop_file"]);
   });
 });
+
+describe("stale items after an earlier merge to the same file", () => {
+  const OTHER = "boltons/other.py";
+  const MERGED_AT = "2026-12-20T21:30:00+05:30";
+  const BEFORE = "2026-12-20T21:00:00+05:30";
+  const AFTER = "2026-12-20T21:45:00+05:30";
+  let clock: number;
+  let analyses: string[];
+  let refreshes: string[];
+  let open: boolean;
+  let fixesAt: string[];
+  const now = () => new Date(clock);
+  const sleep = async (ms: number): Promise<void> => {
+    clock += ms;
+  };
+  /** SonarQube's last analysis dates, one per call; the last one repeats. */
+  const fresh = (dates: string[]): CrewSonar => ({
+    ...sonar,
+    lastAnalysis: async () => ({ key: "A", date: dates.length > 1 ? (dates.shift() as string) : (dates[0] as string) }),
+    refreshIssue: async (key) => (refreshes.push(key), { key, open, line: 30, message: "Remove this jump." }),
+  });
+  const queued = (id: string, extra: Partial<WorkItem> = {}) => item(id, "QUEUED", { lines: [10, 10], ...extra });
+  const fixFor = (file: string) => ({ code: 0, writes: { [file]: "x = 1\n" }, status: { [file]: " M" }, numstat: `1\t1\t${file}\n` });
+
+  beforeEach(() => {
+    clock = NOW.getTime();
+    analyses = [];
+    refreshes = [];
+    open = true;
+    fixesAt = [];
+    const store = new ItemStore(paths().items).load();
+    store.upsert(item("NC-001", "MERGED", { history: [{ ts: MERGED_AT, from: "GATE_PASSED", to: "MERGED" }] }));
+    world.overrides.unshift((cmd) => {
+      const prompt = cmd[0] === "tirion" ? cmd.indexOf("--prompt") : -1;
+      if (prompt !== -1) fixesAt.push(String(cmd[prompt + 1]).split("/").at(-1) ?? "");
+      return undefined;
+    });
+  });
+
+  it("waits for SonarQube's analysis while another item goes first, then plans with the refreshed line", async () => {
+    const store = new ItemStore(paths().items).load();
+    store.upsert(queued("NC-002"));
+    store.upsert(queued("NC-003", { file: OTHER, sonarKeys: ["key-NC-003"] }));
+    world.tirion.push(fixFor(OTHER), goodFix());
+    analyses = [BEFORE, AFTER];
+    expect(await runCrew(flags(), deps({ sonar: fresh(analyses), now, sleep }))).toBe(0);
+
+    const ev = events(RUN_ID);
+    expect(ev.find((e) => e.event === "analysis_wait")).toMatchObject({ item: "NC-002", data: { file: FILE, mergedAt: MERGED_AT } });
+    expect(fixesAt).toEqual(["NC-003.md", "NC-002.md"]);
+    expect(refreshes).toEqual(["key-NC-002"]);
+    expect(ev.find((e) => e.event === "item_refreshed")?.data).toEqual({
+      before: { lines: [10, 10], message: "Remove this redundant jump." },
+      after: { lines: [30, 30], message: "Remove this jump." },
+    });
+    const items = new ItemStore(paths().items).load();
+    expect(items.get("NC-002")).toMatchObject({ state: "TESTED", lines: [30, 30], message: "Remove this jump." });
+    expect(items.get("NC-002")?.refreshedAt).toBeDefined();
+    expect(readFileSync(join(root, "state", "briefs", "NC-002.md"), "utf8")).toContain(`File: ${FILE}, lines 30-30`);
+  });
+
+  it("skips an item SonarQube closed with no Tirion call, and doesn't count it as a failure", async () => {
+    new ItemStore(paths().items).load().upsert(queued("NC-002"));
+    open = false;
+    expect(await runCrew(flags(), deps({ sonar: fresh([AFTER]), now, sleep }))).toBe(0);
+
+    const got = new ItemStore(paths().items).load().get("NC-002");
+    expect(got).toMatchObject({ state: "SKIPPED", skipReason: "already fixed on main" });
+    expect(fixesAt).toEqual([]);
+    expect(names(RUN_ID)).not.toContain("tirion_start");
+    expect(events(RUN_ID).find((e) => e.event === "skipped")).toMatchObject({ agent: "scout", item: "NC-002" });
+    expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(0);
+  });
+
+  it("polls alone while nothing else is queued, and refreshes anyway after gateWaitMinutes", async () => {
+    new ItemStore(paths().items).load().upsert(queued("NC-002"));
+    world.tirion.push(goodFix());
+    expect(await runCrew(flags(), deps({ sonar: fresh([BEFORE]), now, sleep }))).toBe(0);
+
+    const ev = events(RUN_ID);
+    expect(count(names(RUN_ID), "analysis_wait")).toBe(1);
+    expect(ev.find((e) => e.event === "analysis_wait_timeout")?.item).toBe("NC-002");
+    expect(clock - NOW.getTime()).toBe(config().gateWaitMinutes * 60_000);
+    expect(refreshes).toEqual(["key-NC-002"]);
+    expect(fixesAt).toEqual(["NC-002.md"]);
+  });
+
+  it("goes on unchanged when SonarQube can't be asked, or the item was scanned after the merge", async () => {
+    const store = new ItemStore(paths().items).load();
+    store.upsert(queued("NC-002"));
+    store.upsert(queued("NC-003", { createdAt: AFTER, sonarKeys: ["key-NC-003"] }));
+    world.tirion.push(goodFix(), goodFix());
+    const broken: CrewSonar = { ...fresh([AFTER]), lastAnalysis: async () => Promise.reject(new Error("sonar down")) };
+    expect(await runCrew(flags(), deps({ sonar: broken, now, sleep }))).toBe(0);
+
+    expect(events(RUN_ID).find((e) => e.event === "error" && e.item === "NC-002")?.msg).toContain("sonar down");
+    expect(refreshes).toEqual([]);
+    expect(fixesAt).toEqual(["NC-002.md", "NC-003.md"]);
+  });
+
+  it("skips as stale after one Tirion call that changed nothing when SonarQube closed the issue", async () => {
+    new ItemStore(paths().items).load().upsert(item("NC-002", "PLANNED", { createdAt: AFTER }));
+    world.tirion.push({ code: 0, finalText: "Already small; the brief looks like an older revision." });
+    open = false;
+    expect(await runCrew(flags(), deps({ sonar: fresh([AFTER]), now, sleep }))).toBe(0);
+
+    const got = new ItemStore(paths().items).load().get("NC-002");
+    expect(got?.state).toBe("SKIPPED");
+    expect(got?.skipReason).toMatch(/^stale: /);
+    expect(fixesAt).toEqual(["NC-002.md"]);
+    expect(events(RUN_ID).find((e) => e.event === "skipped")?.data).toEqual({ finalText: "Already small; the brief looks like an older revision." });
+    expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(0);
+  });
+});

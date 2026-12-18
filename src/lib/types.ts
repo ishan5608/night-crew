@@ -25,6 +25,8 @@ export interface WorkItem {
   branch?: string;               // 'nightcrew/NC-014'
   prNumber?: number;
   prUrl?: string;
+  mergeSha?: string;             // the PR's merge commit on main (from gh)
+  mergedAt?: string;             // when GitHub merged the PR (from gh; more exact than the history time after a restart)
   reworkBaseSha?: string;        // branch head when a gate failure sent it to REWORK
   tirionSessionIds: string[];
   costUsd: number;               // Tirion + model spend on this item
@@ -35,6 +37,8 @@ export interface WorkItem {
   needsPersonReason?: string;
   omegaRunIds: string[];
   createdAt: string;
+  /** When the crew last re-read the item's findings from SonarQube after a merge to its file. */
+  refreshedAt?: string;
   updatedAt: string;
   history: { ts: string; from: ItemState; to: ItemState; note?: string }[];
 }

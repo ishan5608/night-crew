@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
 import type { RunLog } from "../lib/log.js";
-import type { FileCoverage, GateStatus, ProjectMeasures, SonarHotspot, SonarIssue } from "../lib/sonar.js";
+import type { AnalysisInfo, FileCoverage, GateStatus, IssueState, ProjectMeasures, SonarHotspot, SonarIssue } from "../lib/sonar.js";
 import { filePathOf, trimTrailingSlashes } from "../lib/sonar.js";
 import { nowIso } from "../lib/time.js";
 import type { CrewState, ItemKind, ItemState, MetricsSnapshot, WorkItem } from "../lib/types.js";
@@ -425,6 +425,125 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
   const result: ScanResult = { added, verified };
   if (opts.runDir !== undefined) result.metrics = await writeMetrics(opts, opts.runDir, ts, issues, hotspots);
   return result;
+}
+
+// ---- freshness: items whose file an earlier merge changed ----
+
+/** The parts of `SonarClient` the freshness check uses. */
+export interface FreshnessSonar {
+  refreshIssue(key: string): Promise<IssueState | null>;
+  lastAnalysis(projectKey: string): Promise<AnalysisInfo | null>;
+}
+
+/** What SonarQube reports for an item's keys now. */
+export interface ItemRefresh {
+  /** At least one key is still open. */
+  open: boolean;
+  lines?: [number, number];
+  message?: string;
+}
+
+/** Skip reason for an item SonarQube closed after a merge to its file, before any Tirion call. */
+export const ALREADY_FIXED = "already fixed on main";
+/** Skip reason the Builder gives when Tirion changed nothing and SonarQube has closed the finding. */
+export const STALE_CLOSED = "stale: Tirion finished without changing any file and SonarQube no longer reports the finding (already fixed on main)";
+
+/**
+ * A skip that isn't a failure: SonarQube closed the finding (before planning, or after a no-change Tirion run). The
+ * crew doesn't count it in the failure streak. A finding still open after a no-change run is a normal failure.
+ */
+export function isStaleSkip(item: Pick<WorkItem, "state" | "skipReason">): boolean {
+  return item.state === "SKIPPED" && (item.skipReason === ALREADY_FIXED || item.skipReason === STALE_CLOSED);
+}
+
+/** One merge to main by an item: when, and its merge commit when GitHub reported it. */
+export interface MergeRef {
+  id: string;
+  mergedAt: string;
+  mergeSha?: string;
+}
+
+/** Items the freshness check covers: SonarQube issues (not hotspots, not coverage items) not yet planned. */
+export function needsFreshness(item: WorkItem): boolean {
+  return item.state === "QUEUED" && item.sonarKeys.length > 0 && item.kind !== "hotspot";
+}
+
+/**
+ * When `item` merged: GitHub's `mergedAt` when stored (exact even after a restart), else the time of its move to
+ * MERGED in the history. Undefined for items that didn't merge.
+ */
+export function mergedAtOf(item: WorkItem): string | undefined {
+  if (item.state !== "MERGED" && item.state !== "VERIFIED") return undefined;
+  return item.mergedAt ?? item.history.filter((h) => h.to === "MERGED").at(-1)?.ts;
+}
+
+/** Every merge this run knows of, oldest first. Read from the items, so a restart still knows them. */
+export function mergesOf(all: readonly WorkItem[]): MergeRef[] {
+  const out: MergeRef[] = [];
+  for (const item of all) {
+    const mergedAt = mergedAtOf(item);
+    if (mergedAt === undefined) continue;
+    out.push(item.mergeSha === undefined ? { id: item.id, mergedAt } : { id: item.id, mergedAt, mergeSha: item.mergeSha });
+  }
+  return out.sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt));
+}
+
+/** The latest merge of another item into `item.file` after `item` was scanned (or last refreshed), or undefined. */
+export function lastMergeOnFile(item: WorkItem, all: readonly WorkItem[]): MergeRef | undefined {
+  const since = Date.parse(item.refreshedAt ?? item.createdAt);
+  const onFile = new Set(all.filter((o) => o.id !== item.id && o.file === item.file).map((o) => o.id));
+  return mergesOf(all)
+    .filter((m) => onFile.has(m.id) && Date.parse(m.mergedAt) > since)
+    .at(-1);
+}
+
+/**
+ * Whether SonarQube's last analysis of main includes `merge`. With both a merge SHA and an analysis revision, the
+ * revision must be that merge's commit or the commit of a merge after it (`merges`, e.g. from `mergesOf`): an
+ * analysis dated later can still come from a CI run an earlier merge started. Without either, it falls back to
+ * comparing the analysis date with the merge time.
+ */
+export async function analysedSince(
+  sonar: Pick<FreshnessSonar, "lastAnalysis">,
+  projectKey: string,
+  merge: MergeRef,
+  merges: readonly MergeRef[],
+): Promise<boolean> {
+  const analysis = await sonar.lastAnalysis(projectKey);
+  if (analysis === null) return false;
+  if (merge.mergeSha === undefined || analysis.revision === undefined) return Date.parse(analysis.date) >= Date.parse(merge.mergedAt);
+  const since = Date.parse(merge.mergedAt);
+  const accepted = new Set([merge.mergeSha, ...merges.filter((m) => Date.parse(m.mergedAt) >= since).map((m) => m.mergeSha)]);
+  return accepted.has(analysis.revision);
+}
+
+/** Re-read every key of the item. A key SonarQube no longer knows counts as closed. */
+export async function refreshItem(sonar: Pick<FreshnessSonar, "refreshIssue">, item: Pick<WorkItem, "sonarKeys">): Promise<ItemRefresh> {
+  const states = await Promise.all(item.sonarKeys.map((key) => sonar.refreshIssue(key)));
+  const open = states.filter((s): s is IssueState => s !== null && s.open);
+  if (open.length === 0) return { open: false };
+  const out: ItemRefresh = { open: true };
+  const lines = linesOf(open.map(rangeOf));
+  if (lines) out.lines = lines;
+  const message = open[0]?.message;
+  if (message !== undefined) out.message = message;
+  return out;
+}
+
+/** Whether SonarQube now reports the item at other lines or with another message. */
+export function refreshChanged(item: Pick<WorkItem, "lines" | "message">, refresh: ItemRefresh): boolean {
+  const linesMoved = refresh.lines !== undefined && (refresh.lines[0] !== item.lines?.[0] || refresh.lines[1] !== item.lines[1]);
+  return linesMoved || (refresh.message !== undefined && refresh.message !== item.message);
+}
+
+/** The item with SonarQube's current lines and message, and a title to match. */
+export function refreshedItem(item: WorkItem, refresh: ItemRefresh): WorkItem {
+  const lines = refresh.lines ?? item.lines;
+  const message = refresh.message ?? item.message;
+  const out: WorkItem = { ...item, title: titleOf(item.file, lines, message, item.rule) };
+  if (lines !== undefined) out.lines = lines;
+  if (message !== undefined) out.message = message;
+  return out;
 }
 
 /** In-memory item store for read-only scans (`npm run scout`). */

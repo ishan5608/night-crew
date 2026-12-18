@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
 import { Git, isTransientError, removedTestDefLines, type DiffStat } from "../lib/git.js";
-import type { GitHub, PrCheck, PullRequest } from "../lib/github.js";
+import { mergeInfoSafely, type GitHub, type PrCheck, type PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
 import type { ProviderFromModel, UsageCrew } from "../lib/omega.js";
 import { filePathOf, type GateStatus, type SonarIssue } from "../lib/sonar.js";
@@ -33,7 +33,8 @@ export type GatekeeperGit = Pick<
   "fetch" | "remoteBranchExists" | "localBranchExists" | "headSha" | "push" | "mergeBase" | "diffStat" | "deletedFiles" | "diff" | "deleteLocalBranch"
 >;
 
-export type GitHubPort = Pick<GitHub, "findPr" | "createPr" | "prChecks" | "mergePr" | "closePr">;
+/** `mergeInfo` is optional so fakes without it still work (the analysis check then falls back to dates). */
+export type GitHubPort = Pick<GitHub, "findPr" | "createPr" | "prChecks" | "mergePr" | "closePr"> & Partial<Pick<GitHub, "mergeInfo">>;
 
 /** The parts of `SonarClient` the Gatekeeper reads. */
 export interface GateSonar {
@@ -251,7 +252,7 @@ export class Gatekeeper {
   async open(item: WorkItem): Promise<WorkItem> {
     const branch = this.branchOf(item);
     const pr = await this.github.findPr(branch);
-    const settled = pr ? this.settledPr(item, pr) : null;
+    const settled = pr ? await this.settledPr(item, pr) : null;
     if (settled) return settled;
     await this.pushIfNeeded(item, branch);
     if (pr) {
@@ -295,7 +296,7 @@ export class Gatekeeper {
     const branch = this.branchOf(item);
     const pr = await this.github.findPr(branch);
     if (!pr) return this.gateFailure(item, [`no PR found for ${branch}`]);
-    const settled = this.settledPr(item, pr);
+    const settled = await this.settledPr(item, pr);
     if (settled) return settled;
     this.savePr(item.id, pr);
     const { snap, timedOut } = await this.waitForGate(item, pr.number);
@@ -406,7 +407,7 @@ export class Gatekeeper {
     const branch = this.branchOf(item);
     const pr = await this.github.findPr(branch);
     if (!pr) return this.gateFailure(item, [`no PR found for ${branch}`]);
-    const settled = this.settledPr(item, pr);
+    const settled = await this.settledPr(item, pr);
     if (settled) return settled;
     try {
       await this.github.mergePr(pr.number);
@@ -427,8 +428,14 @@ export class Gatekeeper {
     return this.gateFailure(item, [`GitHub refused the merge: ${clip(errorText(err), 400)}`]);
   }
 
-  private markMerged(item: WorkItem, pr: PullRequest, how: "merged" | "found merged"): WorkItem {
+  /** MERGED, with the merge commit and time from GitHub (for the Scout's analysis check). */
+  private async markMerged(item: WorkItem, pr: PullRequest, how: "merged" | "found merged"): Promise<WorkItem> {
     this.savePr(item.id, pr);
+    const info = await mergeInfoSafely(this.github, pr.number, {
+      timezone: this.config.timezone,
+      onError: (msg) => this.emit("merge_info_failed", item, `Could not read PR #${pr.number}'s merge commit: ${clip(msg, 300)}`, { level: "warn" }),
+    });
+    if (info.mergeSha !== undefined || info.mergedAt !== undefined) this.items.upsert({ ...this.mustGet(item.id), ...info });
     this.crew.update({ consecutiveFailures: 0 });
     const msg = how === "merged" ? `Merged PR #${pr.number}: ${pr.url}` : `PR #${pr.number} was already merged: ${pr.url}`;
     this.emit(how === "merged" ? "merged" : "reconciled", item, msg, { url: pr.url });
@@ -448,7 +455,7 @@ export class Gatekeeper {
   // ---- shared ----
 
   /** A merged or closed PR decides the item: MERGED or SKIPPED. Null when the PR is still open. */
-  private settledPr(item: WorkItem, pr: PullRequest): WorkItem | null {
+  private async settledPr(item: WorkItem, pr: PullRequest): Promise<WorkItem | null> {
     const state = pr.state.toUpperCase();
     if (state === "MERGED") return this.markMerged(item, pr, "found merged");
     if (state !== "CLOSED") return null;

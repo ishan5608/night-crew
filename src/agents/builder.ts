@@ -2,7 +2,7 @@
  * Builder (SPEC 5.3 and the Builder rows of section 6): PLANNED → BRANCHED → FIXED → TESTED, and REWORK → FIXED.
  * Every step checks git (and GitHub, when given) before it acts, so each step is safe to run twice.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
 import { CoverageChecker, type CoverageCheck } from "../lib/coverage.js";
@@ -13,11 +13,14 @@ import type { RunLog } from "../lib/log.js";
 import { trimTrailingSlashes } from "../lib/sonar.js";
 import { runFix, type RunFixOptions, type RunFixResult, type Runner } from "../lib/tirion.js";
 import type { Brief, CrewState, ItemState, WorkItem } from "../lib/types.js";
-import { isTestFile, matchesAny } from "./scout.js";
+import { isTestFile, matchesAny, refreshChanged, refreshedItem, STALE_CLOSED, type ItemRefresh } from "./scout.js";
 
 /** Waits before rerunning Tirion after exit 75; a fourth connection loss counts as an attempt. */
 export const RETRY_DELAYS_MS: readonly number[] = [60_000, 120_000, 240_000];
 const TAIL_CHARS = 600;
+/** How much of Tirion's final text a `retry` or `skipped` event keeps after a run that changed nothing. */
+export const FINAL_TEXT_CHARS = 300;
+export const NO_CHANGE = "Tirion finished without changing any file";
 const FINAL_LINE = "Do not commit, push, or create branches.";
 
 export interface BuilderItems {
@@ -88,9 +91,22 @@ export interface BuilderOptions {
    * (no attempt used); throw to stop. Without it a quota result counts as a failed attempt.
    */
   onQuota?: (id: string, result: RunFixResult) => Promise<void>;
+  /**
+   * Re-reads the item's SonarQube issues after Tirion changed nothing. Without it (or for coverage items and
+   * hotspots) a no-change run is a plain failed attempt.
+   */
+  refresh?: (item: WorkItem) => Promise<ItemRefresh>;
 }
 
-type Outcome = { kind: "ok" } | { kind: "fail"; reason: string } | { kind: "needs_person"; reason: string };
+type EventData = Record<string, unknown>;
+
+type Outcome =
+  | { kind: "ok" }
+  | { kind: "fail"; reason: string; data?: EventData }
+  | { kind: "stale"; reason: string; data?: EventData }
+  | { kind: "needs_person"; reason: string };
+
+type FailOutcome = Extract<Outcome, { kind: "fail" }>;
 
 // ---- brief ----
 
@@ -229,12 +245,39 @@ function tirionFailure(result: RunFixResult): string {
   return `Tirion ${result.status}${outcome}${detail ? `: ${detail}` : ""}`;
 }
 
+/** `{ finalText }` with the first 300 chars of Tirion's final text, or nothing when it gave none. */
+function finalTextData(result: Pick<RunFixResult, "finalText">): EventData | undefined {
+  const text = (result.finalText ?? "").trim();
+  return text === "" ? undefined : { finalText: text.slice(0, FINAL_TEXT_CHARS) };
+}
+
+/**
+ * Whether a no-change run may re-read the finding: issue items only, and not REWORK or a published item, whose fix
+ * hasn't merged (main still shows the finding, so the re-read would say nothing about the brief).
+ */
+function refreshable(item: WorkItem): boolean {
+  return item.kind !== "hotspot" && item.sonarKeys.length > 0 && item.state !== "REWORK" && item.prNumber === undefined;
+}
+
 function coverageMessage(res: CoverageCheck): string {
   if (res.ok) return `Coverage of ${res.file} rose from ${res.before}% to ${res.after}% (+${res.gain} points); tests pass.`;
   return `Coverage check failed: ${res.reason}`;
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+interface AttemptOpts {
+  /** Skip now, whatever the attempt count (a stale item). */
+  skip?: boolean;
+  /** Extra data for the `retry` or `skipped` event. */
+  data?: EventData;
+}
+
+function attemptOpts(outcome: Outcome): AttemptOpts {
+  const opts: AttemptOpts = outcome.kind === "stale" ? { skip: true } : {};
+  if ((outcome.kind === "fail" || outcome.kind === "stale") && outcome.data) opts.data = outcome.data;
+  return opts;
+}
 
 // ---- builder ----
 
@@ -252,9 +295,11 @@ export class Builder {
   private readonly coverage: CoveragePort;
   private readonly fixer: (opts: RunFixOptions) => Promise<RunFixResult>;
   private readonly onQuota: ((id: string, result: RunFixResult) => Promise<void>) | undefined;
+  private readonly refresh: ((item: WorkItem) => Promise<ItemRefresh>) | undefined;
 
   constructor(opts: BuilderOptions) {
     this.fixer = opts.fixer ?? runFix;
+    this.refresh = opts.refresh;
     this.onQuota = opts.onQuota;
     this.config = opts.config;
     this.items = opts.items;
@@ -339,7 +384,7 @@ export class Builder {
     const outcome = await this.tirionAndCommit(item);
     if (outcome.kind === "ok") return this.items.transition(item.id, "FIXED");
     if (outcome.kind === "needs_person") return this.needsPerson(item.id, outcome.reason);
-    return this.failedAttempt(item.id, outcome.reason);
+    return this.failedAttempt(item.id, outcome.reason, attemptOpts(outcome));
   }
 
   // ---- FIXED → TESTED ----
@@ -409,7 +454,7 @@ export class Builder {
     await this.ensureOnBranch(branch, false);
     const outcome = await this.tirionAndCommit(item);
     if (outcome.kind === "ok") return this.items.transition(item.id, "FIXED", "rework commit");
-    return this.failedAttempt(item.id, outcome.reason);
+    return this.failedAttempt(item.id, outcome.reason, attemptOpts(outcome));
   }
 
   // ---- shared steps ----
@@ -419,7 +464,7 @@ export class Builder {
     const result = await this.runTirion(item.id);
     if (typeof result === "string") return { kind: "fail", reason: result };
     const changed = await this.git.changedFiles();
-    if (changed.length === 0) return this.emptyDiff(item, result);
+    if (changed.length === 0) return this.emptyDiff(this.mustGet(item.id), result);
     const problem = await this.ruleCheck(changed, brief.allowedFiles);
     if (problem !== null) {
       this.emit("rule_check_fail", this.mustGet(item.id), `Rule check failed: ${problem}`);
@@ -431,11 +476,34 @@ export class Builder {
     return { kind: "ok" };
   }
 
-  private emptyDiff(item: WorkItem, result: RunFixResult): Outcome {
+  private async emptyDiff(item: WorkItem, result: RunFixResult): Promise<Outcome> {
     if (item.kind === "hotspot" && isSafeAnswer(result.finalText)) {
       return { kind: "needs_person", reason: (result.finalText ?? "").trim() };
     }
-    return { kind: "fail", reason: "Tirion finished without changing any file" };
+    const data = finalTextData(result);
+    const plain: FailOutcome = { kind: "fail", reason: NO_CHANGE };
+    if (data) plain.data = data;
+    if (!this.refresh || !refreshable(item)) return plain;
+    let refresh: ItemRefresh;
+    try {
+      refresh = await this.refresh(item);
+    } catch (err) {
+      this.emit("refresh_failed", item, `Could not re-read the finding from SonarQube: ${err instanceof Error ? err.message : String(err)}`);
+      return plain;
+    }
+    return this.afterRefresh(item, refresh, plain);
+  }
+
+  /**
+   * Tirion changed nothing: skip as stale when SonarQube closed the finding; a normal failed attempt when it still
+   * reports it unchanged; a failed attempt with the new lines and message (and a fresh brief) when it moved.
+   */
+  private afterRefresh(item: WorkItem, refresh: ItemRefresh, plain: FailOutcome): Outcome {
+    if (!refresh.open) return { kind: "stale", reason: STALE_CLOSED, ...(plain.data ? { data: plain.data } : {}) };
+    if (!refreshChanged(item, refresh)) return plain;
+    const moved = this.items.upsert(refreshedItem(item, refresh));
+    rmSync(this.briefPath(item.id), { force: true });
+    return { ...plain, reason: `${NO_CHANGE}; SonarQube now reports it at ${where(moved)}${moved.message ? ` (${moved.message})` : ""}` };
   }
 
   /** Reuse an existing brief file (the Planner's), refreshing its failure line; write the template only when missing. */
@@ -531,19 +599,19 @@ export class Builder {
   }
 
   /** Attempt rules: attempts++, lastFailure; back to PLANNED, or SKIPPED at the limit or once the branch is published. */
-  private async failedAttempt(id: string, reason: string): Promise<WorkItem> {
+  private async failedAttempt(id: string, reason: string, opts: AttemptOpts = {}): Promise<WorkItem> {
     const item = this.mustGet(id);
     const attempts = item.attempts + 1;
     const published = item.prNumber !== undefined || item.state === "REWORK";
-    const skip = attempts >= this.config.maxAttemptsPerItem || published;
+    const skip = opts.skip === true || attempts >= this.config.maxAttemptsPerItem || published;
     this.items.upsert({ ...item, attempts, lastFailure: reason, ...(skip ? { skipReason: reason } : {}) });
     await this.git.discardChanges();
     if (skip) {
-      this.emit("skipped", this.mustGet(id), `Skipped after ${attempts} attempt(s): ${reason}`);
+      this.emit("skipped", this.mustGet(id), `Skipped after ${attempts} attempt(s): ${reason}`, opts.data);
       return this.items.transition(id, "SKIPPED", reason);
     }
     await this.git.deleteLocalBranch(this.branchOf(item));
-    this.emit("retry", this.mustGet(id), `Attempt ${attempts} failed: ${reason}. Back to PLANNED.`);
+    this.emit("retry", this.mustGet(id), `Attempt ${attempts} failed: ${reason}. Back to PLANNED.`, opts.data);
     return this.items.transition(id, "PLANNED", reason);
   }
 

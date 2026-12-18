@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -260,6 +260,92 @@ describe("fix", () => {
     expect(out.state).toBe("SKIPPED");
     expect(out.attempts).toBe(2);
     expect(out.skipReason).toBe("Tirion finished without changing any file");
+  });
+
+  describe("no change and a SonarQube re-read", () => {
+    function logEvents(runLog: RunLog): LogEvent[] {
+      return readFileSync(runLog.jsonlPath, "utf8").trim().split("\n").map((l) => JSON.parse(l) as LogEvent);
+    }
+
+    it("skips as stale after one Tirion call when SonarQube closed the issue, logging Tirion's text", async () => {
+      const text = `_remove_injected_args is already small; the 20 in the brief looks old. ${"x".repeat(400)}`;
+      world.tirion.push({ code: 0, finalText: text });
+      const runLog = new RunLog(join(dir, "run"), "r1", "Asia/Kolkata");
+      const refreshed: string[] = [];
+      const refresh = async (i: WorkItem) => (refreshed.push(i.id), { open: false });
+      const out = await builder({ log: runLog, refresh }).step("NC-014");
+      expect(out.state).toBe("SKIPPED");
+      expect(out.attempts).toBe(1);
+      expect(out.skipReason).toMatch(/^stale: Tirion finished without changing any file and SonarQube no longer reports/);
+      expect(refreshed).toEqual(["NC-014"]);
+      expect(tirionCalls()).toHaveLength(1);
+      const skipped = logEvents(runLog).find((e) => e.event === "skipped");
+      expect(skipped?.data?.finalText).toBe(text.slice(0, 300));
+    });
+
+    it("retries as a normal failed attempt when SonarQube still reports the finding unchanged", async () => {
+      world.tirion.push({ code: 0 }, { code: 0 });
+      const b = builder({ refresh: async () => ({ open: true, lines: [10, 12], message: "Remove this redundant jump." }) });
+      const first = await b.step("NC-014");
+      expect(first.state).toBe("PLANNED");
+      expect(first.attempts).toBe(1);
+      expect(first.lastFailure).toBe("Tirion finished without changing any file");
+      expect(existsSync(b.briefPath("NC-014"))).toBe(true);
+      await b.step("NC-014");
+      const out = await b.step("NC-014");
+      expect(out.state).toBe("SKIPPED");
+      expect(out.attempts).toBe(2);
+      expect(out.skipReason).toBe("Tirion finished without changing any file");
+    });
+
+    it("doesn't re-read a REWORK item (its fix hasn't merged): a normal failed attempt", async () => {
+      items.upsert(item("REWORK", { branch: BRANCH, prNumber: 7, reworkBaseSha: "sha-base" }));
+      world.local.set(BRANCH, 1);
+      world.overrides.unshift((cmd) => (cmd[0] === "git" && cmd[1] === "rev-parse" ? { code: 0, stdout: "sha-base\n" } : undefined));
+      world.tirion.push({ code: 0 });
+      const calls: string[] = [];
+      const out = await builder({ refresh: async (i) => (calls.push(i.id), { open: false }) }).step("NC-014");
+      expect(calls).toEqual([]);
+      expect(out.state).toBe("SKIPPED");
+      expect(out.skipReason).toBe("Tirion finished without changing any file");
+      expect(tirionCalls()).toHaveLength(1);
+    });
+
+    it("retries with the new lines and a fresh brief when the finding moved", async () => {
+      world.tirion.push({ code: 0, finalText: "Nothing to do at 10." });
+      const runLog = new RunLog(join(dir, "run"), "r1", "Asia/Kolkata");
+      const refresh = async () => ({ open: true, lines: [30, 31] as [number, number], message: "Remove this jump." });
+      const b = builder({ log: runLog, refresh });
+      const out = await b.step("NC-014");
+      expect(out.state).toBe("PLANNED");
+      expect(out.lines).toEqual([30, 31]);
+      expect(out.message).toBe("Remove this jump.");
+      expect(out.lastFailure).toBe("Tirion finished without changing any file; SonarQube now reports it at boltons/strutils.py:30-31 (Remove this jump.)");
+      expect(existsSync(b.briefPath("NC-014"))).toBe(false);
+      expect(logEvents(runLog).find((e) => e.event === "retry")?.data).toEqual({ finalText: "Nothing to do at 10." });
+      world.tirion.push(goodFix());
+      await b.step("NC-014");
+      await b.step("NC-014");
+      expect(readFileSync(b.briefPath("NC-014"), "utf8")).toContain("File: boltons/strutils.py, lines 30-31");
+    });
+
+    it("is a plain failed attempt when the re-read fails, and for hotspots", async () => {
+      world.tirion.push({ code: 0 });
+      const runLog = new RunLog(join(dir, "run"), "r1", "Asia/Kolkata");
+      const out = await builder({ log: runLog, refresh: async () => Promise.reject(new Error("sonar down")) }).step("NC-014");
+      expect(out.state).toBe("PLANNED");
+      expect(out.lastFailure).toBe("Tirion finished without changing any file");
+      expect(logEvents(runLog).find((e) => e.event === "refresh_failed")?.msg).toContain("sonar down");
+
+      items.upsert(item("BRANCHED", { branch: BRANCH, kind: "hotspot" }));
+      world.local.set(BRANCH, 0);
+      world.current = BRANCH;
+      world.tirion.push({ code: 0, finalText: "Looks risky." });
+      const calls: string[] = [];
+      const hot = await builder({ refresh: async (i) => (calls.push(i.id), { open: false }) }).step("NC-014");
+      expect(hot.state).toBe("PLANNED");
+      expect(calls).toEqual([]);
+    });
   });
 
   it("feeds the last failure into the retry brief", async () => {

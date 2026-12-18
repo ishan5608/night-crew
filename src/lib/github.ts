@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { run } from "./exec.js";
 import { CommandError, runChecked, withNetworkRetry, type NetworkRetry } from "./git.js";
+import { nowIso } from "./time.js";
 import type { Runner } from "./tirion.js";
 
 export const GH_TIMEOUT_MS = 120_000;
@@ -26,11 +27,46 @@ const checkSchema = z.object({
 });
 export type PrCheck = z.infer<typeof checkSchema>;
 
+const mergeInfoSchema = z.object({
+  mergeCommit: z.object({ oid: z.string() }).nullable().optional(),
+  mergedAt: z.string().nullable().optional(),
+});
+
+/** Where and when a PR merged (`gh pr view --json mergeCommit,mergedAt`); fields are absent when unknown. */
+export interface MergeInfo {
+  mergeSha?: string;
+  mergedAt?: string;
+}
+
 export interface GitHubOptions {
   runner?: Runner;
   cwd?: string;
   /** Retry policy for transient network failures (every `gh` call is a network call). */
   network?: NetworkRetry;
+}
+
+/**
+ * `github.mergeInfo(n)` that never throws: a fake without it, or a failed lookup (reported to `onError`), gives `{}`.
+ * The merge already happened, so missing facts only mean the analysis check falls back to dates.
+ */
+export async function mergeInfoSafely(
+  github: { mergeInfo?: (n: number) => Promise<MergeInfo> },
+  n: number,
+  opts: { timezone: string; onError: (msg: string) => void },
+): Promise<MergeInfo> {
+  if (!github.mergeInfo) return {};
+  const { onError } = opts;
+  try {
+    const info = await github.mergeInfo(n);
+    const ms = info.mergedAt === undefined ? Number.NaN : Date.parse(info.mergedAt);
+    // gh answers in UTC; keep the crew's ISO 8601 with the local offset.
+    const out: MergeInfo = info.mergeSha === undefined ? {} : { mergeSha: info.mergeSha };
+    if (Number.isFinite(ms)) out.mergedAt = nowIso(opts.timezone, new Date(ms));
+    return out;
+  } catch (err) {
+    onError(err instanceof Error ? err.message : String(err));
+    return {};
+  }
 }
 
 export class GitHub {
@@ -110,6 +146,16 @@ export class GitHub {
         throw new CommandError(cmd, res.code, res.timedOut ? `timed out. ${res.stderr}` : res.stderr);
       }
     }, this.network);
+  }
+
+  /** The merge commit and time of PR `n` (empty when it hasn't merged). */
+  async mergeInfo(n: number): Promise<MergeInfo> {
+    const out = await this.gh(["pr", "view", String(n), "--json", "mergeCommit,mergedAt"]);
+    const parsed = mergeInfoSchema.parse(JSON.parse(out));
+    const info: MergeInfo = {};
+    if (parsed.mergeCommit?.oid) info.mergeSha = parsed.mergeCommit.oid;
+    if (parsed.mergedAt) info.mergedAt = parsed.mergedAt;
+    return info;
   }
 
   async mergePr(n: number): Promise<void> {

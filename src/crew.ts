@@ -29,12 +29,27 @@ import { Builder } from "./agents/builder.js";
 import { heartbeat, hourlyMetrics, writeReportSafely, type FetchLike, type ReportOptions } from "./agents/reporter.js";
 import { Gatekeeper, type GateSonar, type GitHubPort } from "./agents/gatekeeper.js";
 import { computeFanIn, Planner, prioritize } from "./agents/planner.js";
-import { scan, type SonarReader } from "./agents/scout.js";
+import {
+  ALREADY_FIXED,
+  analysedSince,
+  isStaleSkip,
+  lastMergeOnFile,
+  mergesOf,
+  needsFreshness,
+  refreshChanged,
+  refreshedItem,
+  refreshItem,
+  scan,
+  type FreshnessSonar,
+  type ItemRefresh,
+  type MergeRef,
+  type SonarReader,
+} from "./agents/scout.js";
 import { createVerifier } from "./agents/verifier.js";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
 import { run } from "./lib/exec.js";
 import { Git, isTransientError, type NetworkRetry } from "./lib/git.js";
-import { GitHub } from "./lib/github.js";
+import { GitHub, mergeInfoSafely } from "./lib/github.js";
 import { acquireLock, AlreadyRunningError, isAlive, releaseLock, type LockInfo } from "./lib/lock.js";
 import { RunLog } from "./lib/log.js";
 import { recordUsage, type ProviderFromModel } from "./lib/omega.js";
@@ -61,6 +76,8 @@ export const WAIT_CHUNK_MS = 60_000;
 export const QUOTA_GRACE_MS = 2 * 60_000;
 /** An item that ends with an unexpected error goes back in the queue at most this many times in a row. */
 export const MAX_ERROR_RESUMES = 3;
+/** While SonarQube hasn't analysed a merge yet and nothing else is queued, check again after this long. */
+export const ANALYSIS_POLL_MS = 30_000;
 const RULE_TEXT_CHARS = 600;
 const BOLD = "\u001b[1m";
 const RESET = "\u001b[0m";
@@ -105,8 +122,19 @@ export function parseCrewFlags(argv: readonly string[]): CrewFlags {
 
 // ---- dependencies and paths ----
 
-/** What the crew reads from SonarQube: the Scout's reads, the PR gate, and rule text. */
-export type CrewSonar = SonarReader & GateSonar & { ruleDetails(key: string, organization: string): Promise<RuleDetails> };
+/**
+ * What the crew reads from SonarQube: the Scout's reads, the PR gate, rule text, and (when present) the freshness
+ * lookups for items whose file an earlier merge changed.
+ */
+export type CrewSonar = SonarReader &
+  GateSonar & { ruleDetails(key: string, organization: string): Promise<RuleDetails> } & Partial<FreshnessSonar>;
+
+/** The freshness lookups, bound to `sonar`, or undefined when it has none. */
+export function freshnessOf(sonar: Partial<FreshnessSonar>): FreshnessSonar | undefined {
+  const refreshIssue = sonar.refreshIssue?.bind(sonar);
+  const lastAnalysis = sonar.lastAnalysis?.bind(sonar);
+  return refreshIssue && lastAnalysis ? { refreshIssue, lastAnalysis } : undefined;
+}
 
 export interface CrewDeps {
   config: CrewConfig;
@@ -548,8 +576,10 @@ interface LoopState {
   metricsBusy?: boolean;
   /** Item id → unexpected errors in a row; cleared when the item gets through a turn without one. */
   errorStreaks: Map<string, number>;
-  /** Errored items waiting for one other item to go first. */
+  /** Errored items, and items waiting for SonarQube to analyse a merge, that let one other item go first. */
   held: Set<string>;
+  /** Item id → clock ms when it started waiting for SonarQube to analyse a merge to its file. */
+  analysisWaits: Map<string, number>;
 }
 
 interface Team {
@@ -795,7 +825,12 @@ async function reconcileItem(ctx: Ctx, item: WorkItem): Promise<void> {
   if (item.branch === undefined) return;
   const pr = await ctx.github.findPr(item.branch);
   if (pr?.state.toUpperCase() !== "MERGED") return;
-  ctx.items.upsert({ ...item, prNumber: pr.number, prUrl: pr.url });
+  // After a restart the history time of this move can be hours late: keep GitHub's merge commit and time.
+  const info = await mergeInfoSafely(ctx.github, pr.number, {
+    timezone: ctx.config.timezone,
+    onError: (msg) => ctx.log.event("crew", "merge_info_failed", `Could not read PR #${pr.number}'s merge commit: ${msg.slice(0, 300)}`, { item: item.id, data: { level: "warn" } }),
+  });
+  ctx.items.upsert({ ...item, prNumber: pr.number, prUrl: pr.url, ...info });
   ctx.items.transition(item.id, "MERGED", `PR #${pr.number} merged`, { reconcile: true });
   ctx.log.event("crew", "reconciled", `${item.id} moved from ${item.state} to MERGED: PR #${pr.number} is merged.`, { item: item.id });
 }
@@ -1035,7 +1070,7 @@ async function workOn(ctx: Ctx, id: string): Promise<WorkResult> {
     const done = ctx.loop.errorStreaks.has(id) ? await resumeAfterError(ctx, id) : await processItem(ctx, id);
     ctx.loop.errorStreaks.delete(id);
     if (done?.state === "MERGED") await scanSafely(ctx);
-    return { failed: done?.state === "SKIPPED" };
+    return { failed: done?.state === "SKIPPED" && !isStaleSkip(done) };
   } catch (err) {
     if (err instanceof CrewEnd) return { failed: false, end: err.reason };
     return onItemError(ctx, id, err);
@@ -1068,11 +1103,107 @@ function onItemError(ctx: Ctx, id: string, err: unknown): WorkResult {
   return { failed: !network };
 }
 
+// ---- freshness: don't send Tirion to code an earlier merge already changed ----
+
+type Freshness = "go" | "wait" | "skipped";
+
+/** The Builder's re-read after a Tirion run that changed nothing, when SonarQube offers the lookups. */
+function builderRefresh(sonar: CrewSonar): { refresh?: (item: WorkItem) => Promise<ItemRefresh> } {
+  const fresh = freshnessOf(sonar);
+  return fresh ? { refresh: (item) => refreshItem(fresh, item) } : {};
+}
+
+/**
+ * Before planning an item whose file another item merged into after the scan: wait (up to `gateWaitMinutes`) for
+ * SonarQube to analyse main past that merge, then re-read the finding. Closed → SKIPPED (`already fixed on main`);
+ * open → its lines and message are updated for the brief. A SonarQube error lets the item go on as it is.
+ */
+export async function freshen(
+  ctx: Pick<Ctx, "config" | "sonar" | "items" | "log" | "now" | "loop">,
+  item: WorkItem,
+): Promise<Freshness> {
+  const sonar = freshnessOf(ctx.sonar);
+  const all = ctx.items.list();
+  const merge = sonar && needsFreshness(item) ? lastMergeOnFile(item, all) : undefined;
+  if (!sonar || merge === undefined) return "go";
+  try {
+    if (await mustWaitForAnalysis(ctx, sonar, item, merge, mergesOf(all))) return "wait";
+    ctx.loop.analysisWaits.delete(item.id);
+    return applyRefresh(ctx, item, await refreshItem(sonar, item), merge.mergedAt);
+  } catch (err) {
+    ctx.loop.analysisWaits.delete(item.id);
+    const msg = `Could not check ${item.id} against SonarQube after a merge to ${item.file}: ${err instanceof Error ? err.message : String(err)}`;
+    ctx.log.event("scout", "error", msg, { item: item.id });
+    return "go";
+  }
+}
+
+/** True while SonarQube's last analysis of main doesn't include `merge` and the item hasn't waited `gateWaitMinutes`. */
+async function mustWaitForAnalysis(
+  ctx: Pick<Ctx, "config" | "log" | "now" | "loop">,
+  sonar: FreshnessSonar,
+  item: WorkItem,
+  merge: MergeRef,
+  merges: readonly MergeRef[],
+): Promise<boolean> {
+  if (await analysedSince(sonar, ctx.config.sonar.targetProjectKey, merge, merges)) return false;
+  const { mergedAt } = merge;
+  const nowMs = ctx.now().getTime();
+  const since = ctx.loop.analysisWaits.get(item.id);
+  const data = { file: item.file, mergedAt, ...(merge.mergeSha === undefined ? {} : { mergeSha: merge.mergeSha }) };
+  if (since === undefined) {
+    ctx.loop.analysisWaits.set(item.id, nowMs);
+    const msg = `${item.id} waits for SonarQube to analyse the merge to ${item.file} at ${hms(mergedAt)}; working on other items meanwhile.`;
+    ctx.log.event("scout", "analysis_wait", msg, { item: item.id, data });
+    return true;
+  }
+  if (nowMs - since < ctx.config.gateWaitMinutes * 60_000) return true;
+  const msg = `SonarQube still hasn't analysed the merge to ${item.file} after ${ctx.config.gateWaitMinutes} min; re-reading ${item.id} anyway.`;
+  ctx.log.event("scout", "analysis_wait_timeout", msg, { item: item.id, data: { ...data, level: "warn" } });
+  return false;
+}
+
+/** Skip an item SonarQube closed, or move it to the lines and message SonarQube reports now. */
+function applyRefresh(ctx: Pick<Ctx, "config" | "items" | "log" | "now">, item: WorkItem, refresh: ItemRefresh, mergedAt: string): Freshness {
+  const refreshedAt = ts(ctx.config, ctx.now);
+  if (!refresh.open) {
+    ctx.items.upsert({ ...item, refreshedAt, skipReason: ALREADY_FIXED });
+    ctx.items.transition(item.id, "SKIPPED", ALREADY_FIXED);
+    const msg = `${item.id} skipped: ${ALREADY_FIXED} (SonarQube closed it after the merge to ${item.file} at ${hms(mergedAt)}).`;
+    ctx.log.event("scout", "skipped", msg, { item: item.id, data: { reason: ALREADY_FIXED, mergedAt } });
+    return "skipped";
+  }
+  const changed = refreshChanged(item, refresh);
+  const updated = ctx.items.upsert({ ...refreshedItem(item, refresh), refreshedAt });
+  if (changed) {
+    const where = updated.lines ? `${updated.file}:${updated.lines[0]}-${updated.lines[1]}` : updated.file;
+    const data = { before: { lines: item.lines ?? null, message: item.message ?? null }, after: { lines: updated.lines ?? null, message: updated.message ?? null } };
+    ctx.log.event("scout", "item_refreshed", `${item.id} moved after a merge: SonarQube now reports it at ${where}.`, { item: item.id, data });
+  }
+  return "go";
+}
+
+/**
+ * The freshness check for the picked item. A waiting item is held (F1's hold/release) so another item goes first;
+ * when nothing else is eligible, sleep one poll before looking again. Returns whether to work on the item now.
+ */
+async function readyToWork(ctx: Ctx, seen: Set<string>, item: WorkItem): Promise<boolean> {
+  const fresh = await freshen(ctx, item);
+  if (fresh === "go") return true;
+  if (fresh === "wait") {
+    ctx.loop.held.add(item.id);
+    if (!nextItem(ctx, seen)) await wait(ctx, ANALYSIS_POLL_MS);
+  }
+  return false;
+}
+
 async function loop(ctx: Ctx): Promise<string> {
   await scanSafely(ctx);
   const seen = new Set<string>();
+  // Items actually worked on, for --max-items: an item held for SonarQube's analysis doesn't count until it runs.
+  const processed = new Set<string>();
   for (;;) {
-    const stop = stopReason(ctx, seen.size);
+    const stop = stopReason(ctx, processed.size);
     if (stop) return stop;
     if (scanDue(ctx)) await scanSafely(ctx);
     const next = pickNext(ctx, seen);
@@ -1083,7 +1214,9 @@ async function loop(ctx: Ctx): Promise<string> {
     }
     ctx.loop.idleMs = 0;
     seen.add(next.id);
+    if (!(await readyToWork(ctx, seen, next))) continue;
     await pace(ctx);
+    processed.add(next.id);
     const worked = await workOn(ctx, next.id);
     if (worked.end !== undefined) return worked.end;
     releaseHeld(ctx, seen, next.id);
@@ -1132,12 +1265,13 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
       ruleText,
       fixer: (opts) => fixer.run({ ...opts, now, timezone: config.timezone }),
       onQuota: (id, result) => waitForQuota(late.ctx ?? base, id, result),
+      ...builderRefresh(deps.sonar),
     }),
     gatekeeper: new Gatekeeper({ ...common, ...sleep, git: new Git(config, { runner, network }), github, sonar: deps.sonar, verify, now: () => now().getTime() }),
     fanIn: new Map(),
     pass: newPass(),
     sleep: sleepFn,
-    loop: { budgetWarned: false, idleMs: 0, errorStreaks: new Map(), held: new Set() },
+    loop: { budgetWarned: false, idleMs: 0, errorStreaks: new Map(), held: new Set(), analysisWaits: new Map() },
     report: {
       config,
       log: opened.log,

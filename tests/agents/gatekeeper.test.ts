@@ -57,8 +57,18 @@ class FakeGh {
     if (verb === "checks") return this.checks(cmd.includes("--required"));
     if (verb === "merge") return this.merge();
     if (verb === "close") return this.close(cmd);
+    if (verb === "view") return this.view();
     return { code: 1, stderr: "fake gh: unknown" };
   };
+
+  /** `gh pr view --json mergeCommit,mergedAt`; `viewError` makes it fail. */
+  viewError: string | undefined;
+  private view(): Partial<RunResult> {
+    if (this.viewError) return { code: 1, stderr: this.viewError };
+    const merged = this.prs.some((p) => p.state === "MERGED");
+    const info = merged ? { mergeCommit: { oid: "merge-sha-31" }, mergedAt: "2026-12-20T20:15:00Z" } : { mergeCommit: null, mergedAt: null };
+    return { stdout: JSON.stringify(info) };
+  }
 
   private create(): Partial<RunResult> {
     this.creates++;
@@ -217,6 +227,9 @@ describe("happy path", () => {
     expect(out.state).toBe("MERGED");
     expect(out.prNumber).toBe(31);
     expect(out.prUrl).toBe(PR_URL);
+    expect(out.mergeSha).toBe("merge-sha-31");
+    expect(out.mergedAt).toBe("2026-12-21T01:45:00+05:30");
+    expect(ghCommands("view")).toEqual([`gh pr view 31 --json mergeCommit,mergedAt --repo ${String(baseConfig.targetRepo)}`]);
     expect(gh.merges).toBe(1);
     expect(ghCommands("merge")).toEqual([`gh pr merge 31 --squash --delete-branch --repo ${String(baseConfig.targetRepo)}`]);
     expect(world.commands).toContain(`git push -u origin ${BRANCH}`);
@@ -287,6 +300,18 @@ describe("reality checks", () => {
     expect(gh.creates).toBe(0);
     expect(world.commands).not.toContain(`git push -u origin ${BRANCH}`);
     expect(crew.load()?.consecutiveFailures).toBe(0);
+    expect(out.mergeSha).toBe("merge-sha-31");
+  });
+
+  it("still moves to MERGED when the merge commit can't be read, with a warning", async () => {
+    items.upsert(item("GATE_PASSED", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "MERGED", url: PR_URL }];
+    gh.viewError = "HTTP 404";
+    const out = await gatekeeper().step("NC-014");
+    expect(out.state).toBe("MERGED");
+    expect(out.mergeSha).toBeUndefined();
+    expect(out.mergedAt).toBeUndefined();
+    expect(events().find((e) => e.event === "merge_info_failed")).toMatchObject({ data: { level: "warn" } });
   });
 
   it("a merged PR at PR_OPEN or GATE_PASSED is MERGED without merging", async () => {

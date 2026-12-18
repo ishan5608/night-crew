@@ -3,8 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ALREADY_FIXED,
   MemoryCrew,
   MemoryItems,
+  analysedSince,
+  isStaleSkip,
+  lastMergeOnFile,
+  mergedAtOf,
+  mergesOf,
+  needsFreshness,
+  STALE_CLOSED,
+  refreshChanged,
+  refreshedItem,
+  refreshItem,
   globToRegExp,
   isTestFile,
   kindOf,
@@ -287,5 +298,106 @@ describe("MemoryItems / MemoryCrew", () => {
     const items = new MemoryItems();
     const result = await scan({ config: config(), sonar: fakeSonar({ issues: [smell("s1", 1)] }), items, crew: new MemoryCrew(undefined) });
     expect(result.added[0]?.id).toBe("NC-001");
+  });
+});
+
+describe("freshness", () => {
+  const merged = (id: string, ts: string, extra: Partial<WorkItem> = {}): WorkItem =>
+    item(id, "MERGED", { history: [{ ts, from: "GATE_PASSED", to: "MERGED" }], ...extra });
+
+  it("finds the latest merge to the same file after the item was scanned or refreshed", () => {
+    const target = item("NC-039", "QUEUED", { sonarKeys: ["K"], createdAt: "2026-12-18T19:00:00+05:30" });
+    const all = [
+      target,
+      merged("NC-030", "2026-12-18T18:00:00+05:30"),
+      merged("NC-037", "2026-12-18T19:20:00+05:30"),
+      merged("NC-038", "2026-12-18T19:10:00+05:30"),
+      merged("NC-040", "2026-12-18T19:30:00+05:30", { file: "boltons/other.py" }),
+      item("NC-041", "PR_OPEN", { history: [{ ts: "2026-12-18T19:40:00+05:30", from: "GATE_PASSED", to: "MERGED" }] }),
+    ];
+    expect(lastMergeOnFile(target, all)).toEqual({ id: "NC-037", mergedAt: "2026-12-18T19:20:00+05:30" });
+    expect(lastMergeOnFile({ ...target, refreshedAt: "2026-12-18T19:25:00+05:30" }, all)).toBeUndefined();
+    expect(mergedAtOf(item("NC-042", "VERIFIED", { history: [{ ts: "t1", from: "GATE_PASSED", to: "MERGED" }] }))).toBe("t1");
+    expect(mergedAtOf(item("NC-043", "VERIFIED"))).toBeUndefined();
+  });
+
+  it("prefers GitHub's mergedAt over the history time (a restart moves the history time late)", () => {
+    const target = item("NC-039", "QUEUED", { sonarKeys: ["K"], createdAt: "2026-12-18T19:00:00+05:30" });
+    const late = merged("NC-037", "2026-12-18T23:50:00+05:30", { mergedAt: "2026-12-18T19:20:00+05:30", mergeSha: "sha37" });
+    const other = merged("NC-038", "2026-12-18T19:30:00+05:30");
+    expect(mergedAtOf(late)).toBe("2026-12-18T19:20:00+05:30");
+    expect(mergesOf([other, late, target]).map((m) => m.id)).toEqual(["NC-037", "NC-038"]);
+    expect(lastMergeOnFile(target, [target, late, other])).toEqual({ id: "NC-038", mergedAt: "2026-12-18T19:30:00+05:30" });
+    expect(lastMergeOnFile(target, [target, late])).toEqual({ id: "NC-037", mergedAt: "2026-12-18T19:20:00+05:30", mergeSha: "sha37" });
+  });
+
+  it("covers queued issue items only", () => {
+    expect(needsFreshness(item("A", "QUEUED", { sonarKeys: ["K"] }))).toBe(true);
+    expect(needsFreshness(item("B", "QUEUED"))).toBe(false);
+    expect(needsFreshness(item("C", "QUEUED", { sonarKeys: ["K"], kind: "hotspot" }))).toBe(false);
+    expect(needsFreshness(item("D", "PLANNED", { sonarKeys: ["K"] }))).toBe(false);
+  });
+
+  describe("analysedSince", () => {
+    const at = (date: string | null, revision?: string) => ({
+      lastAnalysis: async () => (date === null ? null : revision === undefined ? { key: "a", date } : { key: "a", date, revision }),
+    });
+    const A = { id: "NC-036", mergedAt: "2026-12-18T19:00:00+05:30", mergeSha: "shaA" };
+    const B = { id: "NC-037", mergedAt: "2026-12-18T19:20:00+05:30", mergeSha: "shaB" };
+    const C = { id: "NC-038", mergedAt: "2026-12-18T19:40:00+05:30", mergeSha: "shaC" };
+    const merges = [A, B, C];
+    const LATER = "2026-12-18T14:30:00+0000";
+
+    it("waits for an analysis of an older revision even when it is dated after the merge", async () => {
+      expect(await analysedSince(at(LATER, "shaA"), "p", B, merges)).toBe(false);
+      expect(await analysedSince(at(LATER, "unknown"), "p", B, merges)).toBe(false);
+    });
+
+    it("accepts the merge's own revision or a later merge's", async () => {
+      expect(await analysedSince(at("2026-12-18T13:00:00+0000", "shaB"), "p", B, merges)).toBe(true);
+      expect(await analysedSince(at(LATER, "shaC"), "p", B, merges)).toBe(true);
+    });
+
+    it("falls back to the date when the merge SHA or the revision is missing", async () => {
+      const noSha = { id: B.id, mergedAt: B.mergedAt };
+      expect(await analysedSince(at("2026-12-18T14:00:00+0000", "shaA"), "p", noSha, merges)).toBe(true);
+      expect(await analysedSince(at("2026-12-18T13:40:00+0000", "shaA"), "p", noSha, merges)).toBe(false);
+      expect(await analysedSince(at("2026-12-18T14:00:00+0000"), "p", B, merges)).toBe(true);
+      expect(await analysedSince(at(null), "p", B, merges)).toBe(false);
+    });
+  });
+
+  it("refreshes every key: open keys give lines and message, none open means closed", async () => {
+    const states: Record<string, { key: string; open: boolean; line?: number; message?: string } | null> = {
+      K1: { key: "K1", open: false },
+      K2: { key: "K2", open: true, line: 40, message: "m2" },
+      K3: { key: "K3", open: true, line: 44 },
+      K4: null,
+    };
+    const sonar = { refreshIssue: async (k: string) => states[k] ?? null };
+    expect(await refreshItem(sonar, { sonarKeys: ["K1", "K2", "K3"] })).toEqual({ open: true, lines: [40, 44], message: "m2" });
+    expect(await refreshItem(sonar, { sonarKeys: ["K1", "K4"] })).toEqual({ open: false });
+    expect(await refreshItem({ refreshIssue: async () => ({ key: "K", open: true }) }, { sonarKeys: ["K"] })).toEqual({ open: true });
+  });
+
+  it("detects a moved finding and rewrites lines, message and title", () => {
+    const old = item("NC-039", "QUEUED", { lines: [626, 640], message: "complexity 20", rule: "python:S3776" });
+    expect(refreshChanged(old, { open: true, lines: [626, 640], message: "complexity 20" })).toBe(false);
+    expect(refreshChanged(old, { open: true })).toBe(false);
+    expect(refreshChanged(old, { open: true, lines: [600, 640] })).toBe(true);
+    expect(refreshChanged(old, { open: true, lines: [626, 641] })).toBe(true);
+    expect(refreshChanged(old, { open: true, message: "complexity 17" })).toBe(true);
+    const moved = refreshedItem(old, { open: true, lines: [600, 610], message: "complexity 17" });
+    expect(moved).toMatchObject({ lines: [600, 610], message: "complexity 17", title: "boltons/a.py:600 complexity 17" });
+    expect(refreshedItem(item("X", "QUEUED"), { open: true }).title).toBe("boltons/a.py finding");
+  });
+
+  it("tells stale skips from failures", () => {
+    expect(isStaleSkip(item("A", "SKIPPED", { skipReason: ALREADY_FIXED }))).toBe(true);
+    expect(isStaleSkip(item("B", "SKIPPED", { skipReason: STALE_CLOSED }))).toBe(true);
+    expect(isStaleSkip(item("B2", "SKIPPED", { skipReason: "Tirion finished without changing any file" }))).toBe(false);
+    expect(isStaleSkip(item("C", "SKIPPED", { skipReason: "tests failed" }))).toBe(false);
+    expect(isStaleSkip(item("D", "SKIPPED"))).toBe(false);
+    expect(isStaleSkip(item("E", "QUEUED", { skipReason: ALREADY_FIXED }))).toBe(false);
   });
 });
