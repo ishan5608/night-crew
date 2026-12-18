@@ -64,7 +64,7 @@ Never put a token or key in this table.
 - [x] 07 [TIRION] Planner and verifier
 - [x] 08 [TIRION] Coverage items
 - [x] 09 [TIRION] The crew on Omega
-- [ ] 10 [TIRION] Reporter and morning report
+- [x] 10 [TIRION] Reporter and morning report
 - [ ] R1 [YOU] Rehearsal run, 2 to 3 hours
 
 ### Day 4 · Sun Dec 20
@@ -107,6 +107,7 @@ Never put a token or key in this table.
 | 07 | Dec 17 | `sess_e40fab1aac662e96` | 3.10 (Claude plan, estimate) | **Passed** first try, 0 issues (new coverage 94.5%) | Before Tirion: live Gemini call through Omega's runAgent verified the pattern (zod output, promptCaching false, usage tokens). After: the live Planner wrote NC-011's brief with Gemini in 8 s, no fallback, naming the function. 288 tests. budgetSpentUsd gap fixed |
 | 08 | Dec 17 | `sess_bfc146445c09d257` (+ fix1 .gitignore anchoring) | 2.44 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 94.6%) | Review caught `coverage/` in .gitignore hiding tests/fixtures/coverage/ (CI would have failed). 314 tests. Live baseline on the target: 30 files in 3.7 s, matches SonarQube per file (excutils 42.2, fileutils 59.3, urlutils 61.2, mboxutils 0, setutils 72.8), branch restored |
 | 09 | Dec 17–18 | `sess_6db296fe8d1141d0` (Part A, Part B, B2 after quota) | 8.22 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 94.7%) | All 30 Omega APIs checked in 1.4.2 first; prompt split into A/B with an M1 parity list. Live dry runs: Gemini brief, Tirion refactor of NC-037 (3 private helpers), checkpoint finished at superstep 9, omega-trace.jsonl written. Part B hit the Claude plan quota; added `quota` handling. Fixed: failed attempts didn't retry within a run. 343 tests |
+| 10 | Dec 18 | `sess_79becc80ee1effa2` (+ fix1 reporter timeout and per-item words) | 6.45 (Claude plan, estimate) | **Passed**, 0 issues (new coverage 94.5%) | Prompt first: one batched Flash call, quota/dry-run/omega facts, the 3.8/3.9 note once, an HTML dashboard, an optional Discord summary (off). Live report for run 2026-12-17-2333 first fell back to template text (thinking model > 60 s idle limit); fixed with reasoningEffort low + 240 s, then real model text in 16 s. 377 tests |
 
 ## Runs
 
