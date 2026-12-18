@@ -192,6 +192,17 @@ Never put a token or key in this table.
 - Google AI Plus can't power Tirion (no Google subscription sign-in), and Copilot is the Free tier (200 chat
   requests, 0 premium), so neither is a backup.
 
+### Dec 19: resume plan for "continue" (after the weekly reset, Mon Dec 21 08:30 IST)
+
+- User's decision (Dec 19, ~01:55 IST): **every remaining Tirion task runs on Opus 5.5 at medium effort**, including PT
+  and the official run. When the user types "continue": (1) set `config/crew.config.json` `tirion.command` to
+  `["tirion","--build-base-model","claude-opus-5-5","--reasoning-effort","medium"]` and commit; (2) any build or fix
+  steps also use `--build-base-model claude-opus-5-5 --reasoning-effort medium`; (3) run PT (`npm run plug-test` 5 times,
+  stop at the first FAIL); (4) then prepare the OR checklist.
+- PT attempt 1 was stopped by the user on Dec 19 at 01:48 IST (low usage left): run `2026-12-19-0147` is unfinished
+  (NC-062 cut in Tirion attempt 1), and `state/crew.lock` names a dead pid. Plug-test's `--new-run` closes the run.
+- Optional before OR: F4 (morning report) and the step-12 review follow-ups.
+
 ## Vortex switch-back list (resolved Dec 17: Vortex not needed, nothing to switch back)
 
 Decided Dec 17 (user): build without Vortex rather than wait for the organizers. Nothing built in the meantime
