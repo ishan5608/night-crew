@@ -700,12 +700,20 @@ function mergedSection(facts: Facts, words: Words): string[] {
   return [head, ...table(["Item", "What changed", "PR", "Tries"], rows)];
 }
 
+/** `Still in flight when the run ended: NC-015 at GATE_PASSED, PR #10.`, or null when no item is. */
+export function inFlightLine(open: readonly ItemFact[], link: (f: ItemFact) => string, text: (s: string) => string = (s) => s): string | null {
+  if (open.length === 0) return null;
+  const parts = open.map((f) => `${text(f.id)} at ${text(f.state)}, ${f.prNumber === undefined ? "no PR yet" : `PR ${link(f)}`}`);
+  return `Still in flight when the run ended: ${parts.join("; ")}.`;
+}
+
 function didntSection(facts: Facts, words: Words): string[] {
   const list = [...facts.skipped, ...facts.open];
   const head = `## Didn't make it (${list.length}), and why`;
   if (list.length === 0) return [head, "Everything the crew tried made it."];
   const rows = list.map((f) => [f.id, reasonText(f), todoOf(words, f)]);
-  return [head, ...table(["Item", "What went wrong", "What a person should do"], rows)];
+  const inFlight = inFlightLine(facts.open, prLink);
+  return [head, ...table(["Item", "What went wrong", "What a person should do"], rows), ...(inFlight ? ["", inFlight] : [])];
 }
 
 function needsSection(facts: Facts, words: Words): string[] {
@@ -809,9 +817,11 @@ function tablesHtml(facts: Facts, words: Words): string {
   const merged = facts.merged.map((m) => [e(m.id), e(words.changed.get(m.id) ?? m.title), prHtml(m), String(m.tries)]);
   const didnt = [...facts.skipped, ...facts.open].map((f) => [e(f.id), e(reasonText(f)), e(todoOf(words, f))]);
   const needs = facts.needsPerson.map((f) => [e(f.id), e(reasonText(f)), e(todoOf(words, f))]);
+  const inFlight = inFlightLine(facts.open, prHtml, e);
   return [
     sectionHtml(`Merged (${merged.length})`, "Nothing merged tonight.", ["Item", "What changed", "PR", "Tries"], merged),
     sectionHtml(`Didn't make it (${didnt.length}), and why`, "Everything the crew tried made it.", ["Item", "What went wrong", "What a person should do"], didnt),
+    inFlight ? `<p>${inFlight}</p>` : "",
     sectionHtml(`Needs a person (${needs.length})`, "Nobody needed tonight.", ["Item", "Why", "What a person should do"], needs),
   ].join("");
 }

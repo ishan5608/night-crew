@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
-import { Git, removedTestDefLines, type DiffStat } from "../lib/git.js";
+import { Git, isTransientError, removedTestDefLines, type DiffStat } from "../lib/git.js";
 import type { GitHub, PrCheck, PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
 import type { ProviderFromModel, UsageCrew } from "../lib/omega.js";
@@ -411,9 +411,20 @@ export class Gatekeeper {
     try {
       await this.github.mergePr(pr.number);
     } catch (err) {
-      return this.gateFailure(item, [`GitHub refused the merge: ${clip(errorText(err), 400)}`]);
+      return this.afterMergeError(item, err);
     }
     return this.markMerged(item, pr, "merged");
+  }
+
+  /**
+   * `gh pr merge` failed. A lost response can hide a merge that happened (the retry then says "already merged"), so
+   * look again first. A network outage is thrown on, so the crew requeues the item; anything else is a gate failure.
+   */
+  private async afterMergeError(item: WorkItem, err: unknown): Promise<WorkItem> {
+    const again = await this.github.findPr(this.branchOf(item));
+    if (again?.state.toUpperCase() === "MERGED") return this.markMerged(item, again, "found merged");
+    if (isTransientError(err)) throw err;
+    return this.gateFailure(item, [`GitHub refused the merge: ${clip(errorText(err), 400)}`]);
   }
 
   private markMerged(item: WorkItem, pr: PullRequest, how: "merged" | "found merged"): WorkItem {
@@ -469,6 +480,11 @@ export class Gatekeeper {
   }
 
   private async giveUp(item: WorkItem, attempts: number, reason: string): Promise<WorkItem> {
+    if (item.prNumber !== undefined) {
+      // Never close a PR that merged after all.
+      const pr = await this.github.findPr(this.branchOf(item));
+      if (pr?.state.toUpperCase() === "MERGED") return this.markMerged(item, pr, "found merged");
+    }
     this.items.upsert({ ...item, attempts, lastFailure: reason, skipReason: reason });
     if (item.prNumber !== undefined) {
       const comment = `Night Crew is giving up on ${item.id} after ${attempts} attempt(s): ${reason}`;

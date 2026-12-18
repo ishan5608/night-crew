@@ -33,7 +33,7 @@ import { scan, type SonarReader } from "./agents/scout.js";
 import { createVerifier } from "./agents/verifier.js";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
 import { run } from "./lib/exec.js";
-import { Git } from "./lib/git.js";
+import { Git, isTransientError, type NetworkRetry } from "./lib/git.js";
 import { GitHub } from "./lib/github.js";
 import { acquireLock, AlreadyRunningError, isAlive, releaseLock, type LockInfo } from "./lib/lock.js";
 import { RunLog } from "./lib/log.js";
@@ -59,6 +59,8 @@ export const EMPTY_QUEUE_MINUTES = 60;
 export const WAIT_CHUNK_MS = 60_000;
 /** After the Claude plan's quota resets, wait this much longer before rerunning Tirion. */
 export const QUOTA_GRACE_MS = 2 * 60_000;
+/** An item that ends with an unexpected error goes back in the queue at most this many times in a row. */
+export const MAX_ERROR_RESUMES = 3;
 const RULE_TEXT_CHARS = 600;
 const BOLD = "\u001b[1m";
 const RESET = "\u001b[0m";
@@ -544,6 +546,10 @@ interface LoopState {
   idleMs: number;
   /** An hourly metrics snapshot is being taken. */
   metricsBusy?: boolean;
+  /** Item id → unexpected errors in a row; cleared when the item gets through a turn without one. */
+  errorStreaks: Map<string, number>;
+  /** Errored items waiting for one other item to go first. */
+  held: Set<string>;
 }
 
 interface Team {
@@ -780,14 +786,18 @@ async function reconcile(ctx: Ctx): Promise<boolean> {
     ctx.log.event("crew", "cleanup", "Discarded unfinished edits in the target tree.");
     discarded = true;
   }
-  for (const item of ctx.items.list((i) => isUnfinished(i) && i.branch !== undefined)) {
-    const pr = await ctx.github.findPr(item.branch ?? "");
-    if (pr?.state.toUpperCase() !== "MERGED") continue;
-    ctx.items.upsert({ ...item, prNumber: pr.number, prUrl: pr.url });
-    ctx.items.transition(item.id, "MERGED", `PR #${pr.number} merged`, { reconcile: true });
-    ctx.log.event("crew", "reconciled", `${item.id} moved from ${item.state} to MERGED: PR #${pr.number} is merged.`, { item: item.id });
-  }
+  for (const item of ctx.items.list((i) => isUnfinished(i) && i.branch !== undefined)) await reconcileItem(ctx, item);
   return discarded;
+}
+
+/** Move one item to MERGED when its PR already merged. */
+async function reconcileItem(ctx: Ctx, item: WorkItem): Promise<void> {
+  if (item.branch === undefined) return;
+  const pr = await ctx.github.findPr(item.branch);
+  if (pr?.state.toUpperCase() !== "MERGED") return;
+  ctx.items.upsert({ ...item, prNumber: pr.number, prUrl: pr.url });
+  ctx.items.transition(item.id, "MERGED", `PR #${pr.number} merged`, { reconcile: true });
+  ctx.log.event("crew", "reconciled", `${item.id} moved from ${item.state} to MERGED: PR #${pr.number} is merged.`, { item: item.id });
 }
 
 function printResume(ctx: Ctx, discarded: boolean, lastSeen: string | undefined): void {
@@ -892,11 +902,45 @@ function scanDue(ctx: Ctx): boolean {
   return last === undefined || ctx.now().getTime() - last >= ctx.config.scoutIntervalMinutes * 60_000;
 }
 
-/** The resumed item first, then QUEUED or unfinished items in priority order. */
+/** The resumed item first, then an item back from an error, then QUEUED or unfinished items in priority order. */
 function nextItem(ctx: Ctx, seen: ReadonlySet<string>): WorkItem | undefined {
   const current = ctx.crew.load()?.currentItemId;
   const candidates = ctx.items.list((i) => isUnfinished(i) && !seen.has(i.id));
-  return candidates.find((i) => i.id === current) ?? prioritize(candidates, ctx.fanIn)[0];
+  return (
+    candidates.find((i) => i.id === current) ??
+    candidates.find((i) => ctx.loop.errorStreaks.has(i.id)) ??
+    prioritize(candidates, ctx.fanIn)[0]
+  );
+}
+
+/** Make held items eligible again, except `keep` (the item that was just held). */
+function releaseHeld(ctx: Ctx, seen: Set<string>, keep?: string): void {
+  for (const id of ctx.loop.held) {
+    if (id === keep) continue;
+    seen.delete(id);
+    ctx.loop.held.delete(id);
+  }
+}
+
+/** The next item; when only held items are left, they don't wait for another item. */
+function pickNext(ctx: Ctx, seen: Set<string>): WorkItem | undefined {
+  const next = nextItem(ctx, seen);
+  if (next || ctx.loop.held.size === 0) return next;
+  releaseHeld(ctx, seen);
+  return nextItem(ctx, seen);
+}
+
+/** Items started but not finished (not QUEUED, not final, not MERGED), with their PR. */
+export function inFlightOf(items: readonly WorkItem[]): { id: string; state: ItemState; prUrl?: string }[] {
+  return items
+    .filter((i) => isUnfinished(i) && i.state !== "QUEUED")
+    .map((i) => ({ id: i.id, state: i.state, ...(i.prUrl === undefined ? {} : { prUrl: i.prUrl }) }));
+}
+
+/** ` Still in flight: NC-015 at GATE_PASSED (PR https://…/pull/10).`, or "" when nothing is. */
+export function inFlightText(list: readonly { id: string; state: ItemState; prUrl?: string }[]): string {
+  if (list.length === 0) return "";
+  return ` Still in flight: ${list.map((f) => `${f.id} at ${f.state}${f.prUrl ? ` (PR ${f.prUrl})` : ""}`).join(", ")}.`;
 }
 
 /** The Scout's scan (a code-driven role). A failed scan is logged and the run goes on. */
@@ -974,18 +1018,54 @@ export async function waitForQuota(
 
 type WorkResult = { failed: boolean; end?: string };
 
+/** An item back from an error: the reconciler checks reality first, then the item goes on from its saved state. */
+async function resumeAfterError(ctx: Ctx, id: string): Promise<WorkItem | undefined> {
+  const item = ctx.items.get(id);
+  if (item) {
+    await reconcileItem(ctx, item);
+    const at = ctx.items.get(id)?.state ?? item.state;
+    ctx.log.event("crew", "resume", `Resuming ${id} at ${at} after an error (attempt ${item.attempts} kept).`, { item: id, data: { state: at } });
+  }
+  return processItem(ctx, id);
+}
+
 /** Work one item; says whether it failed (SKIPPED or an error) or the run must end. */
 async function workOn(ctx: Ctx, id: string): Promise<WorkResult> {
   try {
-    const done = await processItem(ctx, id);
+    const done = ctx.loop.errorStreaks.has(id) ? await resumeAfterError(ctx, id) : await processItem(ctx, id);
+    ctx.loop.errorStreaks.delete(id);
     if (done?.state === "MERGED") await scanSafely(ctx);
     return { failed: done?.state === "SKIPPED" };
   } catch (err) {
     if (err instanceof CrewEnd) return { failed: false, end: err.reason };
-    const msg = err instanceof Error ? err.message : String(err);
-    ctx.log.event("crew", "error", `${id} stopped with an error: ${msg}`, { item: id });
-    return { failed: true };
+    return onItemError(ctx, id, err);
   }
+}
+
+/**
+ * An unexpected error doesn't drop the item: it goes back in the queue in its saved state (attempts unchanged) and is
+ * resumed after the next item, at most `MAX_ERROR_RESUMES` times in a row. Only a non-network error that outlasts
+ * those resumes counts as a failed item.
+ */
+function onItemError(ctx: Ctx, id: string, err: unknown): WorkResult {
+  const msg = err instanceof Error ? err.message : String(err);
+  // Only a gh/git network failure is a network error; "timeout" or "504" in other text (Tirion, tests) is not.
+  const network = isTransientError(err);
+  const streak = (ctx.loop.errorStreaks.get(id) ?? 0) + 1;
+  ctx.loop.errorStreaks.set(id, streak);
+  const state = ctx.items.get(id)?.state;
+  ctx.log.event("crew", "error", `${id} stopped with an error: ${msg}`, { item: id, data: { state: state ?? null, network } });
+  if (streak <= MAX_ERROR_RESUMES) {
+    ctx.loop.held.add(id);
+    const msgBack = `${id} goes back in the queue at ${String(state)}; resuming it after the next item (${streak} of ${MAX_ERROR_RESUMES}).`;
+    ctx.log.event("crew", "requeued", msgBack, { item: id, data: { state: state ?? null, resumes: streak } });
+    return { failed: false };
+  }
+  ctx.log.event("crew", "gave_up", `${id} stopped with an error ${streak} times in a row: leaving it at ${String(state)} for this run.`, {
+    item: id,
+    data: { state: state ?? null, network },
+  });
+  return { failed: !network };
 }
 
 async function loop(ctx: Ctx): Promise<string> {
@@ -995,7 +1075,7 @@ async function loop(ctx: Ctx): Promise<string> {
     const stop = stopReason(ctx, seen.size);
     if (stop) return stop;
     if (scanDue(ctx)) await scanSafely(ctx);
-    const next = nextItem(ctx, seen);
+    const next = pickNext(ctx, seen);
     if (!next) {
       const end = await idle(ctx);
       if (end) return end;
@@ -1006,6 +1086,7 @@ async function loop(ctx: Ctx): Promise<string> {
     await pace(ctx);
     const worked = await workOn(ctx, next.id);
     if (worked.end !== undefined) return worked.end;
+    releaseHeld(ctx, seen, next.id);
     if (worked.failed) await countFailure(ctx, next.id);
   }
 }
@@ -1016,11 +1097,13 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
   const paths = crewPaths(deps.root);
   const now = deps.now ?? (() => new Date());
   const items = new ItemStore(paths.items, config.timezone).load();
-  const github = deps.github ?? new GitHub(config, { runner, cwd: config.targetDir });
   const common = { config, items, crew, stateDir: paths.state, runner, log: opened.log, dryRun: flags.dryRun };
   const sleep = deps.sleep ? { sleep: deps.sleep } : {};
   const models = deps.providerFromModel ? { providerFromModel: deps.providerFromModel } : {};
   const ruleText = ruleTextLookup(deps.sonar, config.sonar.organization);
+  const sleepFn = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const network = networkRetry(paths, opened.log, crew, { sleep: sleepFn, now });
+  const github = deps.github ?? new GitHub(config, { runner, cwd: config.targetDir, network });
   const slot: FixSlot = {};
   const late: { ctx?: Ctx } = {};
   const fixer = { run: (opts: RunFixOptions): Promise<RunFixResult> => Promise.reject(new Error(`Omega team not ready for ${opts.briefPath}`)) };
@@ -1037,23 +1120,24 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
     items,
     crew,
     log: opened.log,
-    git: new Git(config, { runner }),
+    git: new Git(config, { runner, network }),
     github,
     sonar: deps.sonar,
     planner: new Planner({ config, items, crew, stateDir: paths.state, log: opened.log, ruleText, ...models, modelAllowed: caps.allows }),
     builder: new Builder({
       ...common,
       ...sleep,
+      git: new Git(config, { runner, dryRun: flags.dryRun, network }),
       github,
       ruleText,
       fixer: (opts) => fixer.run({ ...opts, now, timezone: config.timezone }),
       onQuota: (id, result) => waitForQuota(late.ctx ?? base, id, result),
     }),
-    gatekeeper: new Gatekeeper({ ...common, ...sleep, github, sonar: deps.sonar, verify, now: () => now().getTime() }),
+    gatekeeper: new Gatekeeper({ ...common, ...sleep, git: new Git(config, { runner, network }), github, sonar: deps.sonar, verify, now: () => now().getTime() }),
     fanIn: new Map(),
     pass: newPass(),
-    sleep: deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))),
-    loop: { budgetWarned: false, idleMs: 0 },
+    sleep: sleepFn,
+    loop: { budgetWarned: false, idleMs: 0, errorStreaks: new Map(), held: new Set() },
     report: {
       config,
       log: opened.log,
@@ -1074,6 +1158,23 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
   fixer.run = omegaFixer(new AgentWorkflowRunner({ runtime: team.runtime, agents: roleSpecs(team), journal: false }), slot);
   late.ctx = ctx;
   return ctx;
+}
+
+/** Network retries for git and gh: STOP ends the wait, and each outage logs one `network_wait` warning. */
+function networkRetry(paths: CrewPaths, log: RunLog, crew: CrewStateStore, clock: { sleep: (ms: number) => Promise<void>; now: () => Date }): NetworkRetry {
+  return {
+    sleep: clock.sleep,
+    now: () => clock.now().getTime(),
+    stopRequested: () => existsSync(paths.stop),
+    onWait: (err) => {
+      const id = crew.load()?.currentItemId;
+      const what = err.cmd.slice(0, 3).join(" ");
+      log.event("crew", "network_wait", `Network trouble on ${what}: retrying for up to 20 min. ${err.stderr.trim().slice(-200)}`, {
+        ...(id === undefined ? {} : { item: id }),
+        data: { level: "warn", cmd: what },
+      });
+    },
+  };
 }
 
 function takeLock(deps: CrewDeps, paths: CrewPaths, runId: string): { stale?: LockInfo } | string {
@@ -1126,7 +1227,10 @@ export async function runCrew(flags: CrewFlags, deps: CrewDeps): Promise<number>
     timer.id.unref();
     const reason = await loop(ctx);
     clearInterval(timer.id);
-    ctx.log.event("crew", "run_end", `Run ${runId} ended: ${reason}.`, { data: { reason } });
+    const inFlight = inFlightOf(ctx.items.list());
+    const data = inFlight.length > 0 ? { reason, inFlight } : { reason };
+    ctx.log.event("crew", "run_end", `Run ${runId} ended: ${reason}.${inFlightText(inFlight)}`, { data });
+    if (inFlight.length > 0) ctx.out(inFlightText(inFlight).trim());
     store.update({ endedAt: ts(deps.config, now), currentItemId: undefined });
     await morningReport(ctx, reason === "STOP file" ? "STOP" : "run_end");
     return 0;

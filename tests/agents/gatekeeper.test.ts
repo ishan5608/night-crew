@@ -389,6 +389,56 @@ describe("gate failures", () => {
     expect(out.lastFailure).toMatch(/GitHub refused the merge: .*policy prohibits/);
   });
 
+  it("a merge whose lost response is retried and refused as 'already merged' is MERGED, not a gate failure", async () => {
+    items.upsert(item("GATE_PASSED", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    let first = true;
+    world.overrides.unshift((cmd) => {
+      if (cmd[0] !== "gh" || cmd[2] !== "merge") return undefined;
+      if (!first) return { code: 1, stderr: "Pull request #31 was already merged" };
+      first = false;
+      gh.prs = [{ number: 31, state: "MERGED", url: PR_URL }];
+      return { code: 1, stderr: "error connecting to api.github.com" };
+    });
+    const g = gatekeeper({ github: new GitHub(config(), { runner: world.runner, network: { sleep: async () => undefined } }) });
+    const out = await g.step("NC-014");
+    expect(out.state).toBe("MERGED");
+    expect(out.attempts).toBe(0);
+    expect(ghCommands("merge")).toHaveLength(2);
+    expect(eventNames()).not.toContain("gate_fail");
+    expect(gh.closes).toHaveLength(0);
+  });
+
+  it("a merge that outlasts the network retries is thrown on for the crew to requeue, not a gate failure", async () => {
+    items.upsert(item("GATE_PASSED", { prNumber: 31, attempts: 1 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    gh.mergeError = "error connecting to api.github.com";
+    const g = gatekeeper({ github: new GitHub(config(), { runner: world.runner, network: { sleep: async () => undefined } }) });
+    await expect(g.step("NC-014")).rejects.toThrow(/error connecting/);
+    expect(items.get("NC-014")?.state).toBe("GATE_PASSED");
+    expect(items.get("NC-014")?.attempts).toBe(1);
+    expect(gh.closes).toHaveLength(0);
+    expect(eventNames()).not.toContain("gate_fail");
+  });
+
+  it("never closes a PR that turns out merged when giving up", async () => {
+    items.upsert(item("GATE_PASSED", { prNumber: 31, attempts: 1 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    let lists = 0;
+    // The merge is refused, but by the time the Gatekeeper would give up the PR shows as merged.
+    world.overrides.unshift((cmd) => {
+      if (cmd[0] !== "gh" || cmd[2] !== "list") return undefined;
+      lists++;
+      const state = lists >= 3 ? "MERGED" : "OPEN";
+      return { stdout: JSON.stringify([{ number: 31, state, url: PR_URL }]) };
+    });
+    gh.mergeError = "base branch policy prohibits the merge";
+    const out = await gatekeeper().step("NC-014");
+    expect(out.state).toBe("MERGED");
+    expect(gh.closes).toHaveLength(0);
+    expect(eventNames()).toContain("gate_fail");
+  });
+
   it("rule checks on the PR diff run again", async () => {
     items.upsert(item("PR_OPEN", { prNumber: 31 }));
     gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];

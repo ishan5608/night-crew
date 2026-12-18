@@ -852,6 +852,145 @@ describe("loop control", () => {
   });
 });
 
+describe("network blips and unexpected errors", () => {
+  const BLIP = { code: 1, stderr: "error connecting to api.github.com" };
+  let prs: Map<string, PullRequest>;
+  let merges: number[];
+  let prLists: number;
+  /** Answers for `gh pr list`; undefined means the normal answer. */
+  let listAnswer: (branch: string) => Partial<RunResult> | undefined;
+
+  const stateOf = (id: string): ItemState | undefined => new ItemStore(paths().items).load().get(id)?.state;
+
+  function ghList(branch: string): Partial<RunResult> {
+    prLists++;
+    const pr = prs.get(branch);
+    return listAnswer(branch) ?? { code: 0, stdout: JSON.stringify(pr ? [pr] : []) };
+  }
+
+  function ghCreate(cmd: string[]): Partial<RunResult> {
+    const branch = cmd[cmd.indexOf("--head") + 1] ?? "";
+    const n = prs.size + 1;
+    const url = `https://github.com/o/r/pull/${n}`;
+    prs.set(branch, { number: n, state: "OPEN", url });
+    return { code: 0, stdout: `${url}\n` };
+  }
+
+  function ghMerge(cmd: string[]): Partial<RunResult> {
+    const n = Number(cmd[3]);
+    merges.push(n);
+    for (const [branch, pr] of prs) if (pr.number === n) prs.set(branch, { ...pr, state: "MERGED" });
+    return { code: 0 };
+  }
+
+  beforeEach(() => {
+    prs = new Map();
+    merges = [];
+    prLists = 0;
+    listAnswer = () => undefined;
+    // A stateful fake `gh`, so the crew's real GitHub class (and its retries) runs.
+    world.overrides.unshift((cmd) => {
+      if (cmd[0] !== "gh") return undefined;
+      const verb = `${cmd[1]} ${cmd[2]}`;
+      if (verb === "pr list") return ghList(cmd[4] ?? "");
+      if (verb === "pr create") return ghCreate(cmd);
+      if (verb === "pr checks") return { code: 0, stdout: JSON.stringify([PASS]) };
+      if (verb === "pr merge") return ghMerge(cmd);
+      return { code: 0, stdout: "" };
+    });
+  });
+
+  it("waits out a blip on gh pr list: the item merges and one network_wait is logged", async () => {
+    issues = [issue("AX1", "python:S3626", 10)];
+    world.tirion.push(goodFix());
+    let blips = 2;
+    listAnswer = (branch) => (stateOf("NC-001") === "GATE_PASSED" && prs.has(branch) && blips-- > 0 ? BLIP : undefined);
+    const slept: number[] = [];
+    expect(await runCrew(flags({ dryRun: false }), deps({ sleep: async (ms) => void slept.push(ms) }))).toBe(0);
+
+    expect(stateOf("NC-001")).toBe("MERGED");
+    expect(merges).toEqual([1]);
+    const ev = events(RUN_ID);
+    const waits = ev.filter((e) => e.event === "network_wait");
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toMatchObject({ item: "NC-001", data: { level: "warn", cmd: "gh pr list" } });
+    expect(slept).toEqual(expect.arrayContaining([15_000, 30_000]));
+    expect(ev.map((e) => e.event)).not.toContain("error");
+  });
+
+  it("resumes an item that errored at GATE_PASSED after the next item, without retrying the error, and merges it once", async () => {
+    issues = [issue("AX1", "python:S3626", 10), issue("AX2", "python:S1481", 20)];
+    world.tirion.push(goodFix(), goodFix());
+    let fails = 1;
+    listAnswer = (branch) =>
+      branch === "nightcrew/NC-001" && stateOf("NC-001") === "GATE_PASSED" && fails-- > 0 ? { code: 1, stderr: "HTTP 404: Not Found" } : undefined;
+    expect(await runCrew(flags({ dryRun: false }), deps())).toBe(0);
+
+    const items = new ItemStore(paths().items).load();
+    expect(items.get("NC-001")?.state).toBe("MERGED");
+    expect(items.get("NC-001")?.attempts).toBe(0);
+    expect(items.get("NC-002")?.state).toBe("MERGED");
+    // NC-002 went first after the error; each PR merged once.
+    expect(merges).toEqual([2, 1]);
+    const ev = events(RUN_ID);
+    const names = ev.map((e) => e.event);
+    expect(names).not.toContain("network_wait");
+    expect(ev.find((e) => e.event === "error")).toMatchObject({ item: "NC-001", data: { state: "GATE_PASSED", network: false } });
+    expect(ev.find((e) => e.event === "requeued")?.msg).toBe("NC-001 goes back in the queue at GATE_PASSED; resuming it after the next item (1 of 3).");
+    expect(ev.find((e) => e.event === "resume")?.msg).toBe("Resuming NC-001 at GATE_PASSED after an error (attempt 0 kept).");
+    expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(0);
+  });
+
+  it("gives up after 3 resumes on a non-network error and counts one failure, even with 'timeout' or '504' in its text", async () => {
+    issues = [issue("AX1", "python:S3626", 10)];
+    world.tirion.push(goodFix());
+    const fake = new FakeGitHub();
+    const findPr = fake.findPr;
+    // Not a gh/git network failure, though its text looks like one.
+    fake.findPr = async (branch) => {
+      if (stateOf("NC-001") === "GATE_PASSED") throw new Error("Tirion run timed out (timeout after 900 s, HTTP 504)");
+      return findPr(branch);
+    };
+    const cfg = config({ pauseAfterFailures: 5, stopAfterFailures: 5 });
+    expect(await runCrew(flags({ dryRun: false }), deps({ config: cfg, github: fake }))).toBe(0);
+
+    const ev = events(RUN_ID);
+    const names = ev.map((e) => e.event);
+    expect(count(names, "error")).toBe(4);
+    expect(count(names, "requeued")).toBe(3);
+    expect(count(names, "gave_up")).toBe(1);
+    expect(names).not.toContain("network_wait");
+    expect(ev.find((e) => e.event === "gave_up")?.data).toEqual({ state: "GATE_PASSED", network: false });
+    expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(1);
+    expect(stateOf("NC-001")).toBe("GATE_PASSED");
+  });
+
+  it("gives up on an item after 3 resumes, doesn't count network errors as failures, and lists it at run_end with its PR", async () => {
+    issues = [issue("AX1", "python:S3626", 10)];
+    world.tirion.push(goodFix());
+    listAnswer = (branch) => (prs.has(branch) && stateOf("NC-001") === "GATE_PASSED" ? BLIP : undefined);
+    const cfg = config({ pauseAfterFailures: 1, stopAfterFailures: 1 });
+    expect(await runCrew(flags({ dryRun: false }), deps({ config: cfg }))).toBe(0);
+
+    expect(stateOf("NC-001")).toBe("GATE_PASSED");
+    expect(merges).toEqual([]);
+    const ev = events(RUN_ID);
+    const names = ev.map((e) => e.event);
+    expect(count(names, "error")).toBe(4);
+    expect(count(names, "requeued")).toBe(3);
+    expect(count(names, "network_wait")).toBe(4);
+    expect(ev.find((e) => e.event === "gave_up")?.data).toEqual({ state: "GATE_PASSED", network: true });
+    expect(names).not.toContain("failure_stop");
+    expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(0);
+    const end = ev.at(-1);
+    expect(end?.event).toBe("run_end");
+    expect(end?.data).toMatchObject({ inFlight: [{ id: "NC-001", state: "GATE_PASSED", prUrl: "https://github.com/o/r/pull/1" }] });
+    expect(end?.msg).toContain("Still in flight: NC-001 at GATE_PASSED (PR https://github.com/o/r/pull/1).");
+    expect(lines).toContain("Still in flight: NC-001 at GATE_PASSED (PR https://github.com/o/r/pull/1).");
+    expect(prLists).toBeGreaterThan(4 * 9);
+  });
+});
+
 describe("quota exhaustion", () => {
   const QUOTA = (h: number, m: number) => ({ code: 1, stderr: `error: quota exhausted; resets in ${h}h ${m}m (2026-12-21 03:20)\n` });
   let gh: FakeGitHub;
@@ -901,7 +1040,8 @@ describe("quota exhaustion", () => {
     const ev = events(RUN_ID);
     expect(ev.find((e) => e.event === "tirion_quota")?.msg).toContain("after the run's end");
     expect(ev.at(-1)?.event).toBe("run_end");
-    expect(ev.at(-1)?.data).toEqual({ reason: "quota" });
+    expect(ev.at(-1)?.data).toEqual({ reason: "quota", inFlight: [{ id: "NC-001", state: "BRANCHED" }] });
+    expect(ev.at(-1)?.msg).toContain("Still in flight: NC-001 at BRANCHED.");
     expect(ev.map((e) => e.event)).not.toContain("error");
     const it1 = new ItemStore(paths().items).load().get("NC-001");
     expect(it1?.state).toBe("BRANCHED");

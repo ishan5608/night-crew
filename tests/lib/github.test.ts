@@ -76,6 +76,67 @@ describe("GitHub calls", () => {
     expect(calls[1]).toEqual(["gh", "pr", "close", "5", "--comment", "skipped: tests failed", "--delete-branch", "--repo", REPO]);
   });
 
+  it("retries gh through a network blip, warning once per outage", async () => {
+    let left = 2;
+    const calls: string[][] = [];
+    const runner = async (cmd: string[]): Promise<RunResult> => {
+      calls.push(cmd);
+      if (left-- > 0) return { code: 1, stdout: "", stderr: "error connecting to api.github.com", timedOut: false, durationMs: 1 };
+      return { code: 0, stdout: '[{"number":7,"state":"OPEN","url":"u7"}]', stderr: "", timedOut: false, durationMs: 1 };
+    };
+    const slept: number[] = [];
+    const warned: CommandError[] = [];
+    const network = { sleep: async (ms: number) => void slept.push(ms), onWait: (e: CommandError) => warned.push(e) };
+    const gh = new GitHub(cfg, { runner, network });
+    expect(await gh.findPr("b")).toEqual({ number: 7, state: "OPEN", url: "u7" });
+    expect(calls).toHaveLength(3);
+    expect(slept).toEqual([15_000, 30_000]);
+    expect(warned).toHaveLength(1);
+
+    left = 1;
+    const timedOut = { code: null, stdout: "", stderr: "", timedOut: true, durationMs: 1 };
+    const pending = { code: 8, stdout: '[{"name":"tests","state":"PENDING"}]', stderr: "", timedOut: false, durationMs: 1 };
+    const checks = new GitHub(cfg, { runner: async () => (left-- > 0 ? timedOut : pending), network });
+    await expect(checks.prChecks(3)).resolves.toEqual([{ name: "tests", state: "PENDING" }]);
+    expect(slept).toEqual([15_000, 30_000, 15_000]);
+  });
+
+  it("returns the PR a lost create response already opened, instead of failing with 'already exists'", async () => {
+    const calls: string[] = [];
+    let created = false;
+    const runner = async (cmd: string[]): Promise<RunResult> => {
+      calls.push(`${cmd[1]} ${cmd[2]}`);
+      const done = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false, durationMs: 1 });
+      if (cmd[2] === "list") return done(created ? '[{"number":12,"state":"OPEN","url":"https://github.com/o/r/pull/12"}]' : "[]");
+      if (created) return { code: 1, stdout: "", stderr: "a pull request for branch b already exists", timedOut: false, durationMs: 1 };
+      // The PR is created, but the response is lost.
+      created = true;
+      return { code: 1, stdout: "", stderr: "error connecting to api.github.com", timedOut: false, durationMs: 1 };
+    };
+    const gh = new GitHub(cfg, { runner, network: { sleep: async () => undefined } });
+    expect(await gh.createPr({ branch: "b", title: "t", bodyFile: "f" })).toEqual({ number: 12, url: "https://github.com/o/r/pull/12" });
+    expect(calls).toEqual(["pr create", "pr list"]);
+
+    // No PR yet on the retry: create again.
+    created = false;
+    let blips = 1;
+    const flaky = async (cmd: string[]): Promise<RunResult> =>
+      cmd[2] === "create" && blips-- > 0
+        ? { code: 1, stdout: "", stderr: "HTTP 502", timedOut: false, durationMs: 1 }
+        : { code: 0, stdout: cmd[2] === "list" ? "[]" : "https://github.com/o/r/pull/13\n", stderr: "", timedOut: false, durationMs: 1 };
+    const again = new GitHub(cfg, { runner: flaky, network: { sleep: async () => undefined } });
+    expect(await again.createPr({ branch: "b", title: "t", bodyFile: "f" })).toEqual({ number: 13, url: "https://github.com/o/r/pull/13" });
+  });
+
+  it("does not retry a non-transient gh failure", async () => {
+    const { calls, runner } = fake({ "pr list": { code: 1, stderr: "HTTP 404: Not Found" } });
+    const slept: number[] = [];
+    const gh = new GitHub(cfg, { runner, network: { sleep: async (ms) => void slept.push(ms) } });
+    await expect(gh.findPr("b")).rejects.toThrow(/Not Found/);
+    expect(calls).toHaveLength(1);
+    expect(slept).toEqual([]);
+  });
+
   it("throws a CommandError when gh fails", async () => {
     const { runner } = fake({ "pr merge": { code: 1, stderr: "branch protection" } });
     await expect(new GitHub(cfg, { runner }).mergePr(5)).rejects.toThrow(/branch protection/);

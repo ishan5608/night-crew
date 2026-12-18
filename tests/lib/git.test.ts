@@ -6,11 +6,14 @@ import {
   CommandError,
   countLines,
   Git,
+  isTransientError,
+  isTransientText,
   parseNumstat,
   parsePorcelainZ,
   removedTestDefLines,
   runChecked,
   UnsafeCwdError,
+  withNetworkRetry,
 } from "../../src/lib/git.js";
 import { FakeWorld } from "../fixtures/fake-exec.js";
 
@@ -146,6 +149,109 @@ describe("Git", () => {
   it("throws a CommandError with the stderr on failure", async () => {
     world.overrides.push((cmd) => (cmd[1] === "commit" ? { code: 1, stderr: "nothing to commit" } : undefined));
     await expect(git.commit("m")).rejects.toThrow(/git commit -m failed \(exit 1\): nothing to commit/);
+  });
+});
+
+describe("network retries", () => {
+  const BLIP = { code: 128, stderr: "fatal: unable to access 'https://github.com/x/y/': Could not resolve host: github.com" };
+
+  function failing(times: number, answer: { code: number; stderr: string }, verb: string) {
+    let left = times;
+    world.overrides.unshift((cmd) => (cmd[1] === verb && left-- > 0 ? answer : undefined));
+  }
+
+  it("knows transient failures from real ones", () => {
+    for (const s of ["error connecting to api.github.com", "i/o timeout", "Connection timed out", "TLS handshake failed", "HTTP 502", "503 Service", "(504)", "Could not resolve host: x", "connection reset by peer"]) {
+      expect(isTransientText(s)).toBe(true);
+    }
+    for (const s of ["HTTP 404: Not Found", "commit 5021abc", "PR #1503", "5040 lines", "TLS certificate verify failed", "settles"]) {
+      expect(isTransientText(s)).toBe(false);
+    }
+    expect(isTransientError(new Error("error connecting"))).toBe(false);
+    expect(isTransientError(new CommandError(["gh"], 1, "error connecting"))).toBe(true);
+    expect(isTransientError(new CommandError(["git", "push"], 128, "Could not resolve host"))).toBe(true);
+    // "timeout" from Tirion or the tests is a real failure, not a network blip.
+    expect(isTransientError(new CommandError(["tirion", "--prompt"], 1, "timeout after 900 s"))).toBe(false);
+    expect(isTransientError(new CommandError(["pytest"], 1, "timed out. 504"))).toBe(false);
+  });
+
+  it("backs off 15 s, 30 s, 60 s, 120 s, then 5 min steps, sleeping at most a minute at a time, for 20 min", async () => {
+    let tries = 0;
+    const slept: number[] = [];
+    const blip = async (): Promise<string> => {
+      tries++;
+      throw new CommandError(["gh", "pr", "list"], 1, "error connecting to api.github.com");
+    };
+    await expect(withNetworkRetry(blip, { sleep: async (ms) => void slept.push(ms) })).rejects.toThrow(CommandError);
+    expect(slept.reduce((a, b) => a + b, 0)).toBe(20 * 60_000);
+    expect(slept.every((ms) => ms <= 60_000)).toBe(true);
+    expect(slept.slice(0, 4)).toEqual([15_000, 30_000, 60_000, 60_000]);
+    // Waits 15 s, 30 s, 60 s, 120 s, 5 min × 3, then the last 75 s: 9 tries in all.
+    expect(tries).toBe(9);
+  });
+
+  it("retries a push through a blip, warning once, and fetch too", async () => {
+    const slept: number[] = [];
+    const warned: CommandError[] = [];
+    const net = { sleep: async (ms: number) => void slept.push(ms), onWait: (e: CommandError) => warned.push(e) };
+    const g = new Git({ targetDir: dir }, { runner: world.runner, network: net });
+    failing(2, BLIP, "push");
+    expect(await g.push("b")).toEqual({ pushed: true });
+    expect(world.commands.filter((c) => c.startsWith("git push"))).toHaveLength(3);
+    expect(slept).toEqual([15_000, 30_000]);
+    expect(warned).toHaveLength(1);
+    failing(1, BLIP, "fetch");
+    await g.fetch();
+    expect(warned).toHaveLength(2);
+  });
+
+  it("does not retry a non-transient failure", async () => {
+    const slept: number[] = [];
+    const g = new Git({ targetDir: dir }, { runner: world.runner, network: { sleep: async (ms) => void slept.push(ms) } });
+    failing(1, { code: 1, stderr: "remote: Permission denied" }, "push");
+    await expect(g.push("b")).rejects.toThrow(/Permission denied/);
+    expect(slept).toEqual([]);
+  });
+
+  it("stops within a minute when STOP appears during a 5 min wait", async () => {
+    let tries = 0;
+    const blip = async (): Promise<string> => {
+      tries++;
+      throw new CommandError(["gh", "pr", "list"], 1, "error connecting to api.github.com");
+    };
+    let waited = 0;
+    let stopAt: number | undefined;
+    const sleep = async (ms: number): Promise<void> => {
+      waited += ms;
+      // STOP appears 10 s into the first 5 min wait (after 15 + 30 + 60 + 120 s).
+      if (waited > 225_000) stopAt ??= waited;
+    };
+    await expect(withNetworkRetry(blip, { sleep, stopRequested: () => stopAt !== undefined })).rejects.toThrow(/error connecting/);
+    expect(tries).toBe(5);
+    expect(waited - 225_000).toBeLessThanOrEqual(60_000);
+
+    tries = 0;
+    await expect(withNetworkRetry(blip, { sleep, stopRequested: () => true })).rejects.toThrow(/error connecting/);
+    expect(tries).toBe(1);
+  });
+
+  it("counts slow tries toward the 20 min cap, from the first failure", async () => {
+    let clock = 0;
+    let tries = 0;
+    const slept: number[] = [];
+    // Every try hangs 5 min before failing.
+    const slow = async (): Promise<string> => {
+      tries++;
+      clock += 300_000;
+      throw new CommandError(["git", "push"], null, "timed out. ");
+    };
+    const net = { now: () => clock, sleep: async (ms: number) => void (slept.push(ms), (clock += ms)) };
+    await expect(withNetworkRetry(slow, net)).rejects.toThrow(CommandError);
+    // Failures at 5, 10.25, 15.75, 21.75 and 28.75 min: the 5th is over 20 min after the first, so it gives up there.
+    // Counting sleeps alone would have gone on for 9 tries (about 65 min).
+    expect(tries).toBe(5);
+    expect(slept.reduce((a, b) => a + b, 0)).toBe(225_000);
+    expect(clock).toBe(28.75 * 60_000);
   });
 });
 

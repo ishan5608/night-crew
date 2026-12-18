@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { run } from "./exec.js";
-import { CommandError, runChecked } from "./git.js";
+import { CommandError, runChecked, withNetworkRetry, type NetworkRetry } from "./git.js";
 import type { Runner } from "./tirion.js";
 
 export const GH_TIMEOUT_MS = 120_000;
@@ -29,12 +29,15 @@ export type PrCheck = z.infer<typeof checkSchema>;
 export interface GitHubOptions {
   runner?: Runner;
   cwd?: string;
+  /** Retry policy for transient network failures (every `gh` call is a network call). */
+  network?: NetworkRetry;
 }
 
 export class GitHub {
   readonly repo: string;
   private readonly runner: Runner;
   private readonly cwd: string | undefined;
+  private readonly network: NetworkRetry;
 
   constructor(config: { targetRepo: string; upstreamRepo: string }, opts: GitHubOptions = {}) {
     const target = config.targetRepo.trim();
@@ -45,32 +48,47 @@ export class GitHub {
     this.repo = target;
     this.runner = opts.runner ?? run;
     this.cwd = opts.cwd;
+    this.network = opts.network ?? {};
   }
 
   private gh(args: string[]): Promise<string> {
+    return withNetworkRetry(() => this.ghOnce(args), this.network);
+  }
+
+  private ghOnce(args: string[]): Promise<string> {
     return runChecked(this.runner, ["gh", ...args, "--repo", this.repo], { cwd: this.cwd, timeoutMs: GH_TIMEOUT_MS });
+  }
+
+  private static listArgs(branch: string): string[] {
+    return ["pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url"];
+  }
+
+  private static firstPr(out: string): PullRequest | null {
+    return z.array(prSchema).parse(JSON.parse(out))[0] ?? null;
   }
 
   /** The newest PR for `branch` in any state, or null. */
   async findPr(branch: string): Promise<PullRequest | null> {
-    const out = await this.gh(["pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url"]);
-    const prs = z.array(prSchema).parse(JSON.parse(out));
-    return prs[0] ?? null;
+    return GitHub.firstPr(await this.gh(GitHub.listArgs(branch)));
   }
 
-  async createPr(opts: { branch: string; title: string; bodyFile: string }): Promise<{ number: number; url: string }> {
-    const out = await this.gh([
-      "pr",
-      "create",
-      "--base",
-      "main",
-      "--head",
-      opts.branch,
-      "--title",
-      opts.title,
-      "--body-file",
-      opts.bodyFile,
-    ]);
+  /**
+   * Open a PR. A retry first looks for an open PR on the branch: when the first try's response was lost, the PR
+   * exists and a second `gh pr create` would fail with "already exists".
+   */
+  createPr(opts: { branch: string; title: string; bodyFile: string }): Promise<{ number: number; url: string }> {
+    return withNetworkRetry(async (tryNo) => {
+      if (tryNo > 0) {
+        const pr = GitHub.firstPr(await this.ghOnce(GitHub.listArgs(opts.branch)));
+        if (pr?.state.toUpperCase() === "OPEN") return { number: pr.number, url: pr.url };
+      }
+      return this.createOnce(opts);
+    }, this.network);
+  }
+
+  private async createOnce(opts: { branch: string; title: string; bodyFile: string }): Promise<{ number: number; url: string }> {
+    const args = ["pr", "create", "--base", "main", "--head", opts.branch, "--title", opts.title, "--body-file", opts.bodyFile];
+    const out = await this.ghOnce(args);
     const url = out.trim().split("\n").pop() ?? "";
     const match = /\/pull\/(\d+)/.exec(url);
     if (!match?.[1]) throw new Error(`gh pr create printed no PR url: ${url}`);
@@ -81,15 +99,17 @@ export class GitHub {
    * Check runs on PR `n` (only the required ones with `required: true`). `gh pr checks` exits non-zero while
    * checks are pending or failing; the JSON still counts.
    */
-  async prChecks(n: number, opts: { required?: boolean } = {}): Promise<PrCheck[]> {
+  prChecks(n: number, opts: { required?: boolean } = {}): Promise<PrCheck[]> {
     const required = opts.required === true ? ["--required"] : [];
     const cmd = ["gh", "pr", "checks", String(n), ...required, "--json", "name,state,bucket", "--repo", this.repo];
-    const res = await this.runner(cmd, { cwd: this.cwd, timeoutMs: GH_TIMEOUT_MS });
-    try {
-      return z.array(checkSchema).parse(JSON.parse(res.stdout));
-    } catch {
-      throw new CommandError(cmd, res.code, res.stderr);
-    }
+    return withNetworkRetry(async () => {
+      const res = await this.runner(cmd, { cwd: this.cwd, timeoutMs: GH_TIMEOUT_MS });
+      try {
+        return z.array(checkSchema).parse(JSON.parse(res.stdout));
+      } catch {
+        throw new CommandError(cmd, res.code, res.timedOut ? `timed out. ${res.stderr}` : res.stderr);
+      }
+    }, this.network);
   }
 
   async mergePr(n: number): Promise<void> {

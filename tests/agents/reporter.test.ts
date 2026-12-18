@@ -11,6 +11,7 @@ import {
   heartbeat,
   hourBarsLine,
   hourlyMetrics,
+  inFlightLine,
   inventsNumber,
   latestRunId,
   mergeWords,
@@ -18,6 +19,7 @@ import {
   nightLabel,
   offsetMinutes,
   postDiscord,
+  renderHtml,
   renderMarkdown,
   reportMain,
   REPORTER_INSTRUCTIONS,
@@ -224,6 +226,17 @@ describe("the Markdown report", () => {
     expect(all.sort()).toEqual(["NC-001", "NC-002", "NC-003", "NC-004", "NC-005", "NC-006", "NC-007"]);
     expect(section("Didn't make it")).toMatch(/^Didn't make it \(2\), and why/);
     expect(section("Didn't make it")).toContain("| NC-005 | Tests failed twice: the fix changed rounding output | Run the tests on the branch");
+    expect(section("Didn't make it")).toContain(
+      "Still in flight when the run ended: NC-007 at REWORK, PR [#35](https://github.com/ishan5608/boltons-nightcrew/pull/35).",
+    );
+    const html = renderHtml(f, templateWords(f));
+    expect(html).toContain('<p>Still in flight when the run ended: NC-007 at REWORK, PR <a href="https://github.com/ishan5608/boltons-nightcrew/pull/35">#35</a>.</p>');
+  });
+
+  it("lists in-flight items without a PR, and nothing when no item is in flight", () => {
+    const fact: ItemFact = { id: "NC-015", title: "t", kind: "smell", state: "FIXED", tries: 1, costUsd: 0 };
+    expect(inFlightLine([fact], () => "never")).toBe("Still in flight when the run ended: NC-015 at FIXED, no PR yet.");
+    expect(inFlightLine([], () => "never")).toBeNull();
   });
 
   it("puts a warning line at the top when the counts don't add up, and still saves", async () => {

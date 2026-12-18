@@ -11,6 +11,27 @@ export const GIT_TIMEOUT_MS = 120_000;
 export const GIT_NETWORK_TIMEOUT_MS = 300_000;
 const STDERR_TAIL_CHARS = 800;
 
+/** Waits between tries of a network call: 15 s, 30 s, 60 s, 120 s, then 5 min each until 20 min have passed. */
+export const NETWORK_BACKOFF_MS: readonly number[] = [15_000, 30_000, 60_000, 120_000];
+export const NETWORK_STEADY_MS = 300_000;
+export const NETWORK_MAX_WAIT_MS = 20 * 60_000;
+/** Longest single sleep while waiting out an outage, so STOP is noticed within a minute. */
+export const NETWORK_SLEEP_CHUNK_MS = 60_000;
+
+/** stderr text that marks a failure as transient (a network blip, not a real refusal). Matched case-insensitively. */
+export const TRANSIENT_MARKERS: readonly string[] = [
+  "error connecting",
+  "timeout",
+  "timed out",
+  "tls handshake",
+  "could not resolve host",
+  "connection reset",
+];
+/** HTTP 502, 503 and 504 as whole words (not inside a SHA or a longer number). */
+const GATEWAY_STATUS = /\b50[234]\b/;
+/** Only these programs make network calls whose failures are retried. */
+const NETWORK_PROGRAMS: ReadonlySet<string> = new Set(["gh", "git"]);
+
 /** A command that exited non-zero (or timed out). Carries a short stderr tail, never the environment. */
 export class CommandError extends Error {
   constructor(
@@ -36,6 +57,87 @@ export async function runChecked(
   return res.stdout;
 }
 
+/** True when `text` (a command's stderr or an error message) names a transient network failure. */
+export function isTransientText(text: string): boolean {
+  const lower = text.toLowerCase();
+  return TRANSIENT_MARKERS.some((m) => lower.includes(m)) || GATEWAY_STATUS.test(text);
+}
+
+/** True for a `CommandError` from `gh` or `git` whose stderr names a transient network failure. */
+export function isTransientError(err: unknown): err is CommandError {
+  return err instanceof CommandError && NETWORK_PROGRAMS.has(err.cmd[0] ?? "") && isTransientText(err.stderr);
+}
+
+/** How network calls wait out an outage. Tests inject `sleep` and `now`; the crew adds the STOP check and the log. */
+export interface NetworkRetry {
+  sleep?: (ms: number) => Promise<void>;
+  /** Clock in ms (default `Date.now`): the 20 min cap counts from the first failure, time spent in tries included. */
+  now?: () => number;
+  /** Checked between tries and after every sleep chunk: true gives up at once and throws the last error. */
+  stopRequested?: () => boolean;
+  /** Called once per outage (the first transient failure of a call), not once per try. */
+  onWait?: (err: CommandError) => void;
+  /** How long after the first failure to keep trying (default 20 min). */
+  maxWaitMs?: number;
+}
+
+const realSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** One outage of one call: when it started, how many waits so far, and how long they slept. */
+interface Outage {
+  start: number | undefined;
+  waits: number;
+  slept: number;
+}
+
+/** The next wait, or null to give up (STOP, or the cap has passed). Logs the outage on its first failure. */
+function nextWait(o: Outage, net: NetworkRetry, err: CommandError): number | null {
+  if (net.stopRequested?.() === true) return null;
+  const now = net.now ?? Date.now;
+  if (o.start === undefined) {
+    o.start = now();
+    net.onWait?.(err);
+  }
+  const max = net.maxWaitMs ?? NETWORK_MAX_WAIT_MS;
+  // The sleeps count even when a fake clock doesn't move, so the cap always ends the retries.
+  const elapsed = Math.max(now() - o.start, o.slept);
+  if (elapsed >= max) return null;
+  const step = NETWORK_BACKOFF_MS[o.waits] ?? NETWORK_STEADY_MS;
+  o.waits++;
+  return Math.min(step, max - elapsed);
+}
+
+/** Sleep `ms` in chunks of at most a minute; false as soon as STOP is requested. */
+async function sleepUnlessStopped(o: Outage, net: NetworkRetry, ms: number): Promise<boolean> {
+  const sleep = net.sleep ?? realSleep;
+  let left = ms;
+  while (left > 0) {
+    const chunk = Math.min(NETWORK_SLEEP_CHUNK_MS, left);
+    await sleep(chunk);
+    o.slept += chunk;
+    left -= chunk;
+    if (net.stopRequested?.() === true) return false;
+  }
+  return true;
+}
+
+/**
+ * Run `attempt` (given the try number, 0 first), retrying transient `gh`/`git` failures with backoff until 20 min
+ * have passed since the first failure. Other errors are thrown at once; STOP throws the last error at once.
+ */
+export async function withNetworkRetry<T>(attempt: (tryNo: number) => Promise<T>, net: NetworkRetry = {}): Promise<T> {
+  const outage: Outage = { start: undefined, waits: 0, slept: 0 };
+  for (let tryNo = 0; ; tryNo++) {
+    try {
+      return await attempt(tryNo);
+    } catch (err) {
+      if (!isTransientError(err)) throw err;
+      const wait = nextWait(outage, net, err);
+      if (wait === null || !(await sleepUnlessStopped(outage, net, wait))) throw err;
+    }
+  }
+}
+
 export class UnsafeCwdError extends Error {
   constructor(cwd: string, targetDir: string) {
     super(`refusing a destructive git command: cwd ${cwd} is not targetDir ${targetDir}`);
@@ -57,6 +159,8 @@ export interface GitOptions {
   runner?: Runner;
   /** `push` becomes a no-op that reports `pushed: false`. */
   dryRun?: boolean;
+  /** Retry policy for `fetch` and `push` (the only network calls). */
+  network?: NetworkRetry;
 }
 
 /** Count lines of a file's text the way `git diff --numstat` counts added lines. */
@@ -100,12 +204,14 @@ export class Git {
   readonly targetDir: string;
   private readonly runner: Runner;
   private readonly dryRun: boolean;
+  private readonly network: NetworkRetry;
 
   constructor(config: { targetDir: string }, opts: GitOptions = {}) {
     this.targetDir = config.targetDir;
     this.cwd = opts.cwd ?? config.targetDir;
     this.runner = opts.runner ?? run;
     this.dryRun = opts.dryRun ?? false;
+    this.network = opts.network ?? {};
   }
 
   private git(args: string[], timeoutMs = GIT_TIMEOUT_MS): Promise<string> {
@@ -123,7 +229,7 @@ export class Git {
   }
 
   async fetch(): Promise<void> {
-    await this.git(["fetch", "--prune", "origin"], GIT_NETWORK_TIMEOUT_MS);
+    await withNetworkRetry(() => this.git(["fetch", "--prune", "origin"], GIT_NETWORK_TIMEOUT_MS), this.network);
   }
 
   remoteBranchExists(branch: string): Promise<boolean> {
@@ -222,7 +328,7 @@ export class Git {
 
   async push(branch: string): Promise<{ pushed: boolean }> {
     if (this.dryRun) return { pushed: false };
-    await this.git(["push", "-u", "origin", branch], GIT_NETWORK_TIMEOUT_MS);
+    await withNetworkRetry(() => this.git(["push", "-u", "origin", branch], GIT_NETWORK_TIMEOUT_MS), this.network);
     return { pushed: true };
   }
 
