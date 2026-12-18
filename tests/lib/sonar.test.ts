@@ -164,6 +164,17 @@ describe("SonarClient", () => {
     expect(await none.c.failedConditions({ projectKey: "proj" })).toEqual([]);
   });
 
+  it("validates the token, and says false without one", async () => {
+    const { c, calls } = client(() => ({ valid: true }));
+    expect(await c.validateToken()).toBe(true);
+    expect(calls[0]?.url.pathname).toBe("/api/authentication/validate");
+    expect(calls[0]?.headers.Authorization).toBe("Bearer tok");
+    expect(await client(() => ({ valid: false })).c.validateToken()).toBe(false);
+    const anon = client(() => ({ valid: true }), "");
+    expect(await anon.c.validateToken()).toBe(false);
+    expect(anon.calls).toHaveLength(0);
+  });
+
   it("maps the quality gate status", async () => {
     for (const [status, want] of [["OK", "OK"], ["ERROR", "ERROR"], ["NONE", "NONE"], ["WARN", "NONE"]] as const) {
       const { c, calls } = client(() => ({ projectStatus: { status } }));

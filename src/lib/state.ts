@@ -6,11 +6,16 @@ import { FINAL_STATES, type CrewState, type ItemKind, type ItemState, type WorkI
 
 /** Write JSON to `<path>.tmp-<pid>` in the same folder, flush it, then rename it over `path`. */
 export function writeJsonAtomic(path: string, data: unknown): void {
+  writeTextAtomic(path, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+/** Write text to `<path>.tmp-<pid>` in the same folder, flush it, then rename it over `path`. */
+export function writeTextAtomic(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp-${process.pid}`;
   const fd = openSync(tmp, "w");
   try {
-    writeSync(fd, `${JSON.stringify(data, null, 2)}\n`);
+    writeSync(fd, text);
     fsyncSync(fd);
   } finally {
     closeSync(fd);

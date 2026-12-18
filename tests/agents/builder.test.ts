@@ -8,6 +8,7 @@ import {
   commitMessage,
   allowedFilesIn,
   countedLines,
+  testLinesProblem,
   isSafeAnswer,
   refreshBrief,
   renderBrief,
@@ -644,6 +645,13 @@ describe("brief helpers", () => {
     const stat = { files: ["a.py", "tests/t.py"], added: 30, deleted: 0, changedLines: 30, fileLines: { "a.py": 10, "tests/t.py": 20 } };
     expect(countedLines(stat, "smell", "tests")).toBe(10);
     expect(countedLines(stat, "coverage", "tests")).toBe(30);
+  });
+
+  it("caps test lines of a non-coverage item on their own", () => {
+    const stat = { files: ["a.py", "tests/t.py"], added: 30, deleted: 0, changedLines: 30, fileLines: { "a.py": 10, "tests/t.py": 20 } };
+    expect(testLinesProblem(stat, "smell", "tests", 20)).toBeNull();
+    expect(testLinesProblem(stat, "smell", "tests/", 19)).toBe("changed 20 lines under tests/, more than maxChangedLines 19");
+    expect(testLinesProblem(stat, "coverage", "tests", 5)).toBeNull();
   });
 
   it("renders without constraints and still ends with the no-commit line", () => {

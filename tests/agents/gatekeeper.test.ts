@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scriptedModel } from "@future-agi/omega-core/testing";
@@ -443,6 +443,35 @@ describe("gate failures", () => {
     expect(eventNames()).toContain("rework_tests_allowed");
   });
 
+  it("logs a warn event with the item id when the gate conditions or PR issues can't be read, and goes on", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 29 }));
+    gh.prs = [{ number: 29, state: "OPEN", url: PR_URL }];
+    sonar.gates = ["ERROR"];
+    sonar.conditions = new Error("conditions HTTP 503");
+    sonar.searchIssues = async () => Promise.reject(new Error("issues HTTP 503"));
+
+    const out = await gatekeeper().step("NC-014");
+
+    expect(out.state).toBe("REWORK");
+    const warns = events().filter((e) => e.event === "warn");
+    expect(warns.map((e) => [e.item, e.msg])).toEqual([
+      ["NC-014", "Could not read PR #29's failed gate conditions: conditions HTTP 503"],
+      ["NC-014", "Could not read PR #29's SonarQube issues: issues HTTP 503"],
+    ]);
+    expect(warns[0]?.data).toEqual({ level: "warn", error: "conditions HTTP 503" });
+  });
+
+  it("writes the rework brief atomically, leaving no temp file", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 29 }));
+    gh.prs = [{ number: 29, state: "OPEN", url: PR_URL }];
+    sonar.gates = ["ERROR"];
+    sonar.conditions = [NEW_COVERAGE];
+    await gatekeeper().step("NC-014");
+    const briefs = join(stateDir, "briefs");
+    expect(readdirSync(briefs).filter((f) => f.startsWith("NC-014.md"))).toEqual(["NC-014.md"]);
+    expect(readFileSync(join(briefs, "NC-014.md"), "utf8")).toContain("tests/test_strutils.py");
+  });
+
   it("writes a template brief that allows tests when a coverage failure finds none", async () => {
     items.upsert(item("PR_OPEN", { prNumber: 31 }));
     gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
@@ -679,6 +708,19 @@ describe("helpers", () => {
     };
     expect(ruleProblems(input)).toEqual([]);
     expect(ruleProblems({ ...input, kind: "coverage" })).toEqual(["changed 200 lines, more than maxChangedLines 150"]);
+  });
+
+  it("caps a non-coverage item's lines under testDir at maxChangedLines as a separate problem", () => {
+    const input = {
+      stat: { files: ["a.py", "tests/test_a.py"], added: 170, deleted: 0, changedLines: 170, fileLines: { "a.py": 10, "tests/test_a.py": 160 } },
+      deleted: [],
+      diff: "",
+      allowed: ["a.py", "tests/**"],
+      maxChangedLines: 150,
+      testDir: "tests",
+    };
+    expect(ruleProblems(input)).toEqual(["changed 160 lines under tests, more than maxChangedLines 150"]);
+    expect(ruleProblems({ ...input, kind: "coverage" })).toEqual(["changed 170 lines, more than maxChangedLines 150"]);
   });
 
   it("names the gate conditions in the reason", () => {

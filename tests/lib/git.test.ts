@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  changedLinesInside,
   changedLinesOutside,
   CommandError,
   countLines,
@@ -54,6 +55,9 @@ describe("parsers", () => {
     expect(changedLinesOutside(stat, "tests/")).toBe(120);
     expect(changedLinesOutside(stat, "other")).toBe(210);
     expect(changedLinesOutside({ files: ["tests/x.py"], added: 5, deleted: 0, changedLines: 5 }, "tests")).toBe(5);
+    expect(changedLinesInside(stat, "tests/")).toBe(90);
+    expect(changedLinesInside(stat, "other")).toBe(0);
+    expect(changedLinesInside({ files: ["tests/x.py"], added: 5, deleted: 0, changedLines: 5 }, "tests")).toBe(0);
   });
 
   it("parses porcelain -z output", () => {
@@ -164,6 +168,13 @@ describe("Git", () => {
     expect(world.local.has("b")).toBe(false);
     expect(world.commands).toContain("git checkout --detach origin/main");
     expect(world.commands).toContain("git branch -D b");
+  });
+
+  it("fast-forwards the current branch from origin, and fails when it can't", async () => {
+    await git.pullFastForward();
+    expect(world.commands).toEqual(["git pull --ff-only origin main"]);
+    world.overrides.push((cmd) => (cmd[1] === "pull" ? { code: 128, stderr: "fatal: Not possible to fast-forward" } : undefined));
+    await expect(git.pullFastForward("dev")).rejects.toThrow(/Not possible to fast-forward/);
   });
 
   it("throws a CommandError with the stderr on failure", async () => {

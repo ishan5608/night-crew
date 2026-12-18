@@ -10,6 +10,7 @@ import { mergeInfoSafely, type GitHub, type PrCheck, type PullRequest } from "..
 import type { RunLog } from "../lib/log.js";
 import type { ProviderFromModel, UsageCrew } from "../lib/omega.js";
 import { filePathOf, formatCondition, trimTrailingSlashes, type GateCondition, type GateStatus, type SonarIssue } from "../lib/sonar.js";
+import { writeTextAtomic } from "../lib/state.js";
 import { nowIso } from "../lib/time.js";
 import type { Runner } from "../lib/tirion.js";
 import type { ItemKind, ItemState, WorkItem } from "../lib/types.js";
@@ -18,6 +19,7 @@ import {
   briefFromTemplate,
   countedLines,
   renderBrief,
+  testLinesProblem,
   tirionSummaryPath,
   type BuilderCrew,
   type BuilderItems,
@@ -196,6 +198,8 @@ export function ruleProblems(input: RuleInput): string[] {
   if (counted > input.maxChangedLines) {
     problems.push(`changed ${counted} lines, more than maxChangedLines ${input.maxChangedLines}`);
   }
+  const testLines = testLinesProblem(input.stat, input.kind ?? "smell", input.testDir, input.maxChangedLines);
+  if (testLines !== null) problems.push(testLines);
   const tests = input.deleted.filter((f) => isTestFile(f, input.testDir));
   if (tests.length > 0) problems.push(`deleted test files: ${tests.join(", ")}`);
   const defs = removedTestDefLines(input.diff);
@@ -350,7 +354,7 @@ export class Gatekeeper {
     this.savePr(item.id, pr);
     const { snap, timedOut } = await this.waitForGate(item, pr.number);
     await this.warnOptionalFailures(item.id, pr.number, snap.checks ?? []);
-    const conditions = snap.gate === "ERROR" ? await this.prConditions(pr.number) : [];
+    const conditions = snap.gate === "ERROR" ? await this.prConditions(item.id, pr.number) : [];
     const reasons = gateReasons(snap, timedOut, conditions);
     if (reasons.length > 0) return this.gateFailure(item, reasons, conditions);
     const problems = await this.ruleCheck(item, branch);
@@ -412,11 +416,12 @@ export class Gatekeeper {
   }
 
   /** The PR gate's failing conditions; empty when SonarQube can't say (the reason then stays generic). */
-  private async prConditions(n: number): Promise<GateCondition[]> {
+  private async prConditions(id: string, n: number): Promise<GateCondition[]> {
     if (this.sonar.failedConditions === undefined) return [];
     try {
       return await this.sonar.failedConditions({ projectKey: this.config.sonar.targetProjectKey, pullRequest: n });
-    } catch {
+    } catch (err) {
+      this.warnLookup(id, `Could not read PR #${n}'s failed gate conditions`, err);
       return [];
     }
   }
@@ -530,7 +535,7 @@ export class Gatekeeper {
   /** Gate failure: collect reasons; REWORK while attempts remain, else close the PR, delete the branch, SKIPPED. */
   private async gateFailure(item: WorkItem, reasons: string[], conditions: readonly GateCondition[] = []): Promise<WorkItem> {
     const current = this.mustGet(item.id);
-    const issues = current.prNumber === undefined ? [] : await this.prIssues(current.prNumber);
+    const issues = current.prNumber === undefined ? [] : await this.prIssues(current.id, current.prNumber);
     const all = issues.length > 0 ? [...reasons, `SonarQube issues: ${issues.join(" | ")}`] : reasons;
     const reason = clip(all.join("; "), FAILURE_CHARS);
     const attempts = current.attempts + 1;
@@ -569,13 +574,20 @@ export class Gatekeeper {
     return (await this.git.remoteBranchExists(branch)) ? this.git.headSha(`origin/${branch}`) : null;
   }
 
-  private async prIssues(n: number): Promise<string[]> {
+  private async prIssues(id: string, n: number): Promise<string[]> {
     try {
       const issues = await this.sonar.searchIssues({ projectKey: this.config.sonar.targetProjectKey, pullRequest: n, inNewCodePeriod: true });
       return issues.slice(0, MAX_PR_ISSUES).map(formatPrIssue);
-    } catch {
+    } catch (err) {
+      this.warnLookup(id, `Could not read PR #${n}'s SonarQube issues`, err);
       return [];
     }
+  }
+
+  /** A failed optional lookup: a `warn` event with the item id and the error; the caller falls back. */
+  private warnLookup(id: string, what: string, err: unknown): void {
+    const error = err instanceof Error ? err.message : String(err);
+    this.log?.event("gatekeeper", "warn", `${what}: ${error.slice(0, 300)}`, { item: id, data: { level: "warn", error: error.slice(0, 300) } });
   }
 
   /** A coverage gate failure: the rework may add tests for the new code to the module's test file (only add). */
@@ -587,8 +599,7 @@ export class Gatekeeper {
         ? renderBrief(briefFromTemplate(item, item.message ?? "", this.config.testDir, this.config.maxChangedLines), this.config.briefConstraints)
         : existing;
     const testFile = testFileFor(item.file, this.config.testDir);
-    mkdirSync(join(this.stateDir, "briefs"), { recursive: true });
-    writeFileSync(path, allowTestFile(brief, testFile));
+    writeTextAtomic(path, allowTestFile(brief, testFile));
     this.emit("rework_tests_allowed", item, `Coverage failed on the PR: the rework may add tests to ${testFile}.`, { testFile });
   }
 

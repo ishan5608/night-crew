@@ -165,6 +165,12 @@ export function changedLinesOutside(stat: DiffStat, dir: string): number {
     .reduce((sum, [, n]) => sum + n, 0);
 }
 
+/** Changed lines under `dir` (e.g. `testDir`); 0 when the stat has no per-file numbers. */
+export function changedLinesInside(stat: DiffStat, dir: string): number {
+  if (stat.fileLines === undefined) return 0;
+  return Object.values(stat.fileLines).reduce((sum, n) => sum + n, 0) - changedLinesOutside(stat, dir);
+}
+
 export interface GitOptions {
   /** Defaults to `config.targetDir`. Only tests set it. */
   cwd?: string;
@@ -346,6 +352,11 @@ export class Git {
   async commit(message: string): Promise<string> {
     await this.git(["commit", "-m", message]);
     return this.headSha();
+  }
+
+  /** `git pull --ff-only origin <branch>` on the current branch; fails when it has diverged. */
+  async pullFastForward(branch = "main"): Promise<void> {
+    await withNetworkRetry(() => this.git(["pull", "--ff-only", "origin", branch], GIT_NETWORK_TIMEOUT_MS), this.network);
   }
 
   async push(branch: string): Promise<{ pushed: boolean }> {

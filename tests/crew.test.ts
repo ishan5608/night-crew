@@ -46,7 +46,8 @@ import { RunLog } from "../src/lib/log.js";
 import type { SonarIssue } from "../src/lib/sonar.js";
 import { CrewStateStore, ItemStore, readJson, writeJsonAtomic } from "../src/lib/state.js";
 import type { CrewState, ItemState, LogEvent, WorkItem } from "../src/lib/types.js";
-import { FakeWorld } from "./fixtures/fake-exec.js";
+import { FakeWorld, PREFLIGHT_ENV } from "./fixtures/fake-exec.js";
+import { hasToken, scanDir } from "../src/lib/secretscan.js";
 
 const baseConfig = JSON.parse(readFileSync(join(import.meta.dirname, "..", "config", "crew.config.json"), "utf8")) as Record<string, unknown>;
 
@@ -66,7 +67,7 @@ let issues: SonarIssue[];
 let ruleCalls: string[];
 
 function config(patch: Record<string, unknown> = {}): CrewConfig {
-  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], tirion: { command: ["tirion"], timeoutSec: 30 }, ...patch });
+  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], tirion: { command: ["tirion"], timeoutSec: 30 }, minQueueToStart: 0, ...patch });
 }
 
 const sonar: CrewSonar = {
@@ -93,6 +94,7 @@ function deps(patch: Partial<CrewDeps> = {}): CrewDeps {
     kill: (pid) => killed.push(pid),
     // No real model: every Planner and Verifier call fails, so they fall back (template brief, verifier skipped).
     providerFromModel: (model) => functionModel({ id: model, respond: () => new Error("429 rate limited") }),
+    env: PREFLIGHT_ENV,
     ...patch,
   };
 }
@@ -191,12 +193,14 @@ describe("refusing to start", () => {
     expect(world.calls).toHaveLength(0);
   });
 
-  it("refuses when preflight fails, keeping the run unfinished and releasing the lock", async () => {
-    expect(await runCrew(flags(), deps({ config: config({ requireVortex: true }) }))).toBe(1);
-    expect(names(RUN_ID)).toEqual(["run_start", "preflight_fail"]);
-    expect(lines[0]).toMatch(/Preflight failed: Tirion Vortex is not ready/);
+  it("refuses when preflight fails, ending the unstarted run and releasing the lock", async () => {
+    expect(await runCrew(flags(), deps({ env: { SONAR_TOKEN: "fake-sonar-value" } }))).toBe(1);
+    expect(names(RUN_ID)).toEqual(["run_start", "preflight_fail", "run_end"]);
+    expect(events(RUN_ID)[1]?.data).toEqual({ check: "model provider key", resume: false });
+    expect(lines[0]).toBe("Preflight failed: model provider key: no key for google: set GEMINI_API_KEY or GOOGLE_API_KEY. Not starting.");
     expect(existsSync(paths().lock)).toBe(false);
-    expect(new CrewStateStore(paths().crew).load()?.endedAt).toBeUndefined();
+    expect(new CrewStateStore(paths().crew).load()?.endedAt).toBeDefined();
+    expect(world.commands.some((c) => c.startsWith("tirion"))).toBe(false);
   });
 });
 
@@ -216,7 +220,8 @@ describe("a new dry run", () => {
 
     const ev = names(RUN_ID);
     expect(ev[0]).toBe("run_start");
-    expect(ev.filter((e) => e === "vortex_unavailable")).toHaveLength(1);
+    expect(ev).not.toContain("vortex_unavailable");
+    expect(world.commands).not.toContain("tirion vortex status");
     expect(ev).toEqual(expect.arrayContaining(["preflight_ok", "scout_scan", "plan_fallback", "tirion_start", "tests_pass", "dry_run"]));
     expect(ev.at(-1)).toBe("run_end");
     expect(events(RUN_ID).at(-1)?.msg).toContain("queue empty");
@@ -243,7 +248,7 @@ describe("a new dry run", () => {
     world.tirion.push(goodFix());
     const posts: string[] = [];
     const fetch = async (url: string) => (posts.push(url), { ok: true, status: 204 });
-    expect(await runCrew(flags(), deps({ env: {}, fetch }))).toBe(0);
+    expect(await runCrew(flags(), deps({ env: PREFLIGHT_ENV, fetch }))).toBe(0);
     const all = allEvents(RUN_ID);
     expect(all.map((e) => e.event).slice(-2)).toEqual(["run_end", "report_written"]);
     expect(all.at(-1)).toMatchObject({ agent: "reporter", data: { trigger: "run_end", words: "template" } });
@@ -271,10 +276,13 @@ describe("a new dry run", () => {
   });
 
   it("logs a failed scan and an item error, and keeps going", async () => {
-    const broken: CrewSonar = { ...sonar, searchIssues: async () => Promise.reject(new Error("sonar down")) };
+    // Preflight's own scan and fetch succeed; every later one fails.
+    let scans = 0;
+    let fetches = 0;
+    const broken: CrewSonar = { ...sonar, searchIssues: async () => (scans++ === 0 ? [] : Promise.reject(new Error("sonar down"))) };
     new ItemStore(paths().items).load().upsert(item("NC-001", "PLANNED"));
-    world.overrides.unshift((cmd) => (cmd[0] === "git" && cmd[1] === "fetch" ? { code: 128, stderr: "network down" } : undefined));
-    expect(await runCrew(flags(), deps({ sonar: broken }))).toBe(0);
+    world.overrides.unshift((cmd) => (cmd[0] === "git" && cmd[1] === "fetch" && fetches++ > 0 ? { code: 128, stderr: "network down" } : undefined));
+    expect(await runCrew(flags({ dryRun: false }), deps({ sonar: broken }))).toBe(0);
     const ev = events(RUN_ID);
     expect(ev.find((e) => e.agent === "scout" && e.event === "error")?.msg).toContain("sonar down");
     expect(ev.find((e) => e.agent === "crew" && e.event === "error")?.msg).toMatch(/NC-001 stopped with an error: .*network down/);
@@ -308,7 +316,7 @@ describe("resume", () => {
       "Resuming NC-002 at BRANCHED: discarded unfinished edits, retrying (attempt 2). Skipping 1 items already merged. Stopped at 21:58:30, down for 2 min.";
     expect(lines).toContain(`\u001b[1m${expected}\u001b[0m`);
     const ev = events(OLD_RUN);
-    expect(ev.map((e) => e.event).slice(0, 5)).toEqual(["restart_detected", "vortex_unavailable", "preflight_ok", "cleanup", "resume"]);
+    expect(ev.map((e) => e.event).slice(0, 4)).toEqual(["restart_detected", "preflight_ok", "cleanup", "resume"]);
     expect(ev[0]?.msg).toBe("Restart detected. Last heartbeat 21:58:30");
     expect(ev.find((e) => e.event === "resume")?.msg).toBe(expected);
     expect(ev.map((e) => e.event)).not.toContain("run_start");
@@ -1183,5 +1191,157 @@ describe("stale items after an earlier merge to the same file", () => {
     expect(fixesAt).toEqual(["NC-002.md"]);
     expect(events(RUN_ID).find((e) => e.event === "skipped")?.data).toEqual({ finalText: "Already small; the brief looks like an older revision." });
     expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(0);
+  });
+});
+
+describe("preflight (step 12)", () => {
+  const failOf = (): LogEvent | undefined => events(RUN_ID).find((e) => e.event === "preflight_fail");
+
+  async function refuses(check: string, d: CrewDeps = deps()): Promise<LogEvent | undefined> {
+    expect(await runCrew(flags(), d)).toBe(1);
+    const fail = failOf();
+    expect(fail?.data).toEqual({ check, resume: false });
+    expect(lines.at(-1)).toMatch(/^Preflight failed: .*Not starting\.$/);
+    const ev = names(RUN_ID);
+    expect(ev.slice(-2)).toEqual(["preflight_fail", "run_end"]);
+    expect(ev.filter((e) => !["item_added", "scout_scan", "metrics"].includes(e))).toEqual(["run_start", "preflight_fail", "run_end"]);
+    expect(world.commands.some((c) => c.startsWith("tirion --prompt") || c.startsWith("tirion vortex"))).toBe(false);
+    expect(existsSync(paths().lock)).toBe(false);
+    return fail;
+  }
+
+  it("passes on a new run and logs every check it ran, without tirion vortex status", async () => {
+    issues = [issue("AX1", "python:S3626", 10)];
+    world.tirion.push(goodFix());
+    expect(await runCrew(flags({ maxItems: 1 }), deps({ config: config({ minQueueToStart: 1 }) }))).toBe(0);
+    const ok = events(RUN_ID).find((e) => e.event === "preflight_ok");
+    expect(ok?.data).toEqual({ checks: ["gh", "sonar", "provider_key", "tirion", "target", "queue"], queued: 1, resume: false });
+    expect(world.commands).toEqual(expect.arrayContaining(["gh auth status", "tirion doctor --json", "git pull --ff-only origin main"]));
+    expect(world.commands.some((c) => c.includes("vortex"))).toBe(false);
+    // The loop doesn't rescan right after preflight's scan.
+    expect(count(names(RUN_ID), "scout_scan")).toBe(1);
+  });
+
+  it("stops when gh is not logged in", async () => {
+    world.overrides.unshift((cmd) => (cmd.join(" ") === "gh auth status" ? { code: 1, stderr: "You are not logged into any GitHub hosts." } : undefined));
+    expect((await refuses("gh auth status"))?.msg).toContain("not logged into any GitHub hosts");
+  });
+
+  it("stops when SONAR_TOKEN is missing or SonarQube rejects it", async () => {
+    expect((await refuses("SonarQube", deps({ env: { GEMINI_API_KEY: "k-value" } })))?.msg).toContain("SONAR_TOKEN is not set");
+  });
+
+  it("stops when SonarQube rejects the token", async () => {
+    const rejecting: CrewSonar = { ...sonar, validateToken: async () => false } as CrewSonar;
+    expect((await refuses("SonarQube", deps({ sonar: rejecting })))?.msg).toContain("rejected SONAR_TOKEN");
+  });
+
+  it("stops when Tirion's doctor reports a problem", async () => {
+    world.overrides.unshift((cmd) => (cmd[1] === "doctor" ? { code: 1, stdout: '{"error":"no provider is configured"}' } : undefined));
+    expect((await refuses("Tirion"))?.msg).toContain("no provider is configured");
+  });
+
+  it("stops when the target tree is dirty", async () => {
+    world.changes.set(FILE, " M");
+    expect((await refuses("target"))?.msg).toContain("uncommitted changes");
+    expect(world.changes.get(FILE)).toBe(" M");
+  });
+
+  it("stops when main has diverged from origin/main", async () => {
+    world.overrides.unshift((cmd) => (cmd[1] === "pull" ? { code: 128, stderr: "fatal: Not possible to fast-forward, aborting." } : undefined));
+    expect((await refuses("target"))?.msg).toContain("can't fast-forward");
+  });
+
+  it("stops when main is ahead of origin/main", async () => {
+    world.local.set("main", 1);
+    expect((await refuses("target"))?.msg).toContain("differs from origin/main");
+  });
+
+  it("switches a clean target on another branch to main and goes on", async () => {
+    world.current = "nightcrew/NC-009";
+    expect(await runCrew(flags(), deps())).toBe(0);
+    expect(world.commands).toContain("git checkout main");
+    expect(events(RUN_ID).find((e) => e.event === "preflight_note")?.msg).toBe("The target was on nightcrew/NC-009; switched to main.");
+    expect(names(RUN_ID)).toContain("preflight_ok");
+  });
+
+  it("stops when the queue is shorter than minQueueToStart after the scan", async () => {
+    issues = [issue("AX1", "python:S3626", 10)];
+    const fail = await refuses("queue", deps({ config: config({ minQueueToStart: 2 }) }));
+    expect(fail?.msg).toContain("1 items queued after the scan, fewer than minQueueToStart 2");
+  });
+
+  it("stops when the scan fails", async () => {
+    const broken: CrewSonar = { ...sonar, searchIssues: async () => Promise.reject(new Error("sonar down")) };
+    expect((await refuses("queue", deps({ sonar: broken })))?.msg).toContain("the scan failed: sonar down");
+  });
+
+  it("runs only gh, SonarQube and the key on a resume, leaving the dirty work branch to the reconciler", async () => {
+    new CrewStateStore(paths().crew).save(crewState());
+    world.changes.set(FILE, " M");
+    world.current = "nightcrew/NC-002";
+    expect(await runCrew(flags(), deps({ config: config({ minQueueToStart: 50 }) }))).toBe(0);
+    const ok = events(OLD_RUN).find((e) => e.event === "preflight_ok");
+    expect(ok?.data).toEqual({ checks: ["gh", "sonar", "provider_key"], resume: true });
+    expect(world.commands).not.toContain("tirion doctor --json");
+    expect(names(OLD_RUN)).toContain("cleanup");
+  });
+
+  it("keeps a resumed run unfinished when its preflight fails", async () => {
+    new CrewStateStore(paths().crew).save(crewState());
+    expect(await runCrew(flags(), deps({ env: {} }))).toBe(1);
+    expect(names(OLD_RUN)).toEqual(["preflight_fail"]);
+    expect(new CrewStateStore(paths().crew).load()?.endedAt).toBeUndefined();
+  });
+});
+
+describe("guardrails (step 12)", () => {
+  it("paces items minMinutesPerItem apart, in sleeps of at most a minute", async () => {
+    issues = [issue("AX1", "python:S3626", 10), issue("AX2", "python:S1481", 20), issue("AX3", "python:S1192", 30)];
+    world.tirion.push(goodFix(), goodFix(), goodFix());
+    const slept: number[] = [];
+    const gh = new FakeGitHub();
+    const cfg = config({ minMinutesPerItem: 2 });
+    expect(await runCrew(flags({ dryRun: false, maxItems: 3 }), deps({ config: cfg, github: gh, sleep: async (ms) => void slept.push(ms) }))).toBe(0);
+    expect(gh.merges).toHaveLength(3);
+    // The clock stands still, so items 2 and 3 each wait the full 2 minutes.
+    expect(slept).toEqual([60_000, 60_000, 60_000, 60_000]);
+  });
+
+  it("masks every token in both log files over a whole fake run", async () => {
+    const gh = `ghp_${"A1b2C3d4".repeat(4)}`;
+    const sq = `sqp_${"0f".repeat(20)}`;
+    const sk = `sk-${"x9".repeat(15)}`;
+    const google = `AIza${"Q".repeat(35)}`;
+    const envSecret = "plain-secret-value-from-env";
+    vi.stubEnv("NC_TEST_SECRET_TOKEN", envSecret);
+    try {
+      issues = [issue("AX1", "python:S3626", 10)];
+      let scans = 0;
+      const leaky: CrewSonar = {
+        ...sonar,
+        searchIssues: async () => (scans++ === 0 ? issues : Promise.reject(new Error(`401 for token ${sq} and ${google}`))),
+      };
+      let fetches = 0;
+      world.overrides.unshift((cmd) =>
+        cmd[1] === "fetch" && fetches++ === 1 ? { code: 128, stderr: `fatal: error connecting to https://x:${gh}@github.com (${envSecret}, ${sk})` } : undefined,
+      );
+      world.tirion.push({ ...goodFix(), finalText: `Done. Used ${sk} and ${gh}.` });
+      expect(await runCrew(flags({ dryRun: false }), deps({ sonar: leaky, github: new FakeGitHub() }))).toBe(0);
+
+      const dir = join(root, "runs", RUN_ID);
+      const jsonl = readFileSync(join(dir, "run.log.jsonl"), "utf8");
+      const human = readFileSync(join(dir, "run.log"), "utf8");
+      expect(names(RUN_ID)).toEqual(expect.arrayContaining(["network_wait", "merged", "run_end"]));
+      expect(events(RUN_ID).some((e) => e.agent === "scout" && e.event === "error")).toBe(true);
+      for (const text of [jsonl, human]) {
+        for (const secret of [gh, sq, sk, google, envSecret]) expect(text).not.toContain(secret);
+        expect(text.split("\n").some(hasToken)).toBe(false);
+        expect(text).toContain("***");
+      }
+      expect(scanDir(join(root, "runs"))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

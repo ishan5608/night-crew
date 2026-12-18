@@ -404,4 +404,13 @@ export class SonarClient {
     const html = rule.htmlDesc ?? rule.descriptionSections?.map((s) => s.content).join("\n") ?? rule.mdDesc ?? "";
     return { key: rule.key, name: rule.name, description: stripHtml(html) };
   }
+
+  /** `api/authentication/validate`: whether SonarQube accepts the token (false when there is none). */
+  async validateToken(): Promise<boolean> {
+    if (!this.token) return false;
+    const { valid } = await this.get("/api/authentication/validate", {}, validateSchema);
+    return valid;
+  }
 }
+
+const validateSchema = z.object({ valid: z.boolean() });

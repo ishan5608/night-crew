@@ -32,7 +32,7 @@ import { RunLog } from "../src/lib/log.js";
 import type { SonarIssue } from "../src/lib/sonar.js";
 import { CrewStateStore, ItemStore, readJson, writeJsonAtomic } from "../src/lib/state.js";
 import type { CrewState, ItemState, LogEvent, WorkItem } from "../src/lib/types.js";
-import { FakeWorld } from "./fixtures/fake-exec.js";
+import { FakeWorld, PREFLIGHT_ENV } from "./fixtures/fake-exec.js";
 
 const baseConfig = JSON.parse(readFileSync(join(import.meta.dirname, "..", "config", "crew.config.json"), "utf8")) as Record<string, unknown>;
 
@@ -55,7 +55,7 @@ let creates: number;
 let merges: number[];
 
 function config(): CrewConfig {
-  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], tirion: { command: ["tirion"], timeoutSec: 30 } });
+  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], tirion: { command: ["tirion"], timeoutSec: 30 }, minQueueToStart: 0 });
 }
 
 function issue(key: string): SonarIssue {
@@ -83,6 +83,7 @@ function deps(patch: Partial<CrewDeps> = {}): CrewDeps {
     sleep: async () => undefined,
     kill: (pid) => killed.push(pid),
     providerFromModel: (model) => functionModel({ id: model, respond: () => new Error("429 rate limited") }),
+    env: PREFLIGHT_ENV,
     ...patch,
   };
 }

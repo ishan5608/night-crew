@@ -93,8 +93,14 @@ export async function preflight(cmdPrefix: string[], options: PreflightOptions =
     throw new VortexNotReadyError(lastLines(vortex.stderr || vortex.stdout, 5));
   }
 
-  const doctorRes = await runner([...cmdPrefix, "doctor", "--json"], { timeoutMs });
-  return { vortexReady, doctor: parseDoctor(doctorRes) };
+  return { vortexReady, doctor: await doctor(cmdPrefix, { timeoutMs, runner }) };
+}
+
+/** `tirion doctor --json` only (no Vortex call); throws `TirionDoctorError` when it reports a problem. */
+export async function doctor(cmdPrefix: string[], options: Omit<PreflightOptions, "requireVortex"> = {}): Promise<unknown> {
+  const runner = options.runner ?? run;
+  const res = await runner([...cmdPrefix, "doctor", "--json"], { timeoutMs: options.timeoutMs ?? PREFLIGHT_TIMEOUT_MS });
+  return parseDoctor(res);
 }
 
 // ---- runFix ----

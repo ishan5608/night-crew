@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
 import { CoverageChecker, type CoverageCheck } from "../lib/coverage.js";
 import { run } from "../lib/exec.js";
-import { changedLinesOutside, Git, type DiffStat } from "../lib/git.js";
+import { changedLinesInside, changedLinesOutside, Git, type DiffStat } from "../lib/git.js";
 import type { PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
 import { trimTrailingSlashes } from "../lib/sonar.js";
@@ -165,6 +165,16 @@ export function budgetLine(maxChangedLines: number): string {
  */
 export function countedLines(stat: DiffStat, kind: ItemKind, testDir: string): number {
   return kind === "coverage" ? stat.changedLines : changedLinesOutside(stat, testDir);
+}
+
+/**
+ * A separate cap for a non-coverage item's lines under `testDir` (they don't count against the fix's budget, but may
+ * not exceed `maxChangedLines` on their own). Null when within the cap or for a coverage item.
+ */
+export function testLinesProblem(stat: DiffStat, kind: ItemKind, testDir: string, maxChangedLines: number): string | null {
+  if (kind === "coverage") return null;
+  const inTests = changedLinesInside(stat, testDir);
+  return inTests > maxChangedLines ? `changed ${inTests} lines under ${testDir}, more than maxChangedLines ${maxChangedLines}` : null;
 }
 
 /** The template brief of SPEC 5.2 (the Planner replaces its wording with a model-written one, never the limits). */
@@ -626,10 +636,13 @@ export class Builder {
   private async ruleCheck(changed: string[], allowed: readonly string[], kind: ItemKind): Promise<string | null> {
     const outside = changed.filter((f) => !matchesAny(f, allowed));
     if (outside.length > 0) return `changed files outside allowedFiles (${allowed.join(", ")}): ${outside.join(", ")}`;
-    const counted = countedLines(await this.git.diffStat("HEAD"), kind, this.config.testDir);
+    const stat = await this.git.diffStat("HEAD");
+    const counted = countedLines(stat, kind, this.config.testDir);
     if (counted > this.config.maxChangedLines) {
       return `changed ${counted} lines, more than maxChangedLines ${this.config.maxChangedLines}`;
     }
+    const tests = testLinesProblem(stat, kind, this.config.testDir, this.config.maxChangedLines);
+    if (tests !== null) return tests;
     const deletedTests = (await this.git.deletedFiles("HEAD")).filter((f) => isTestFile(f, this.config.testDir));
     if (deletedTests.length > 0) return `deleted test files: ${deletedTests.join(", ")}`;
     const removed = await this.git.removedTestDefs("HEAD");

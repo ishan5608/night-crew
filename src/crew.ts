@@ -56,7 +56,8 @@ import { recordUsage, type ProviderFromModel } from "./lib/omega.js";
 import { SonarClient, type RuleDetails } from "./lib/sonar.js";
 import { CrewStateStore, ItemStore, readJson, writeJsonAtomic } from "./lib/state.js";
 import { hms, minutesBetween, nowIso } from "./lib/time.js";
-import { preflight, runFix, type RunFixOptions, type RunFixResult, type Runner } from "./lib/tirion.js";
+import { PreflightError, runPreflightChecks } from "./lib/preflight.js";
+import { runFix, type RunFixOptions, type RunFixResult, type Runner } from "./lib/tirion.js";
 import { FINAL_STATES, type CrewState, type ItemState, type WorkItem } from "./lib/types.js";
 
 export { heartbeat } from "./agents/reporter.js";
@@ -151,7 +152,7 @@ export interface CrewDeps {
   kill?: (pid: number) => void;
   /** Model providers for the Planner, Verifier and Reporter; tests pass a scripted model. */
   providerFromModel?: ProviderFromModel;
-  /** Environment the Reporter reads `DISCORD_WEBHOOK_URL` from (default `process.env`). */
+  /** Environment preflight reads `SONAR_TOKEN` and the provider key from, and the Reporter `DISCORD_WEBHOOK_URL` (default `process.env`). */
   env?: NodeJS.ProcessEnv;
   /** `fetch` for the Discord post. */
   fetch?: FetchLike;
@@ -897,19 +898,47 @@ export function killLeftover(
   ctx.crew.update({ childPid: undefined });
 }
 
-/** Preflight for now: Tirion (and Vortex only when `requireVortex`). The full list comes in step 12. */
-async function runPreflight(ctx: Ctx, runner: Runner): Promise<boolean> {
+/** The Scout's scan for preflight: errors propagate, and the loop's first scan is skipped since this one is fresh. */
+async function preflightScan(ctx: Ctx): Promise<number> {
+  await scan({ config: ctx.config, sonar: ctx.sonar, items: ctx.items, crew: ctx.crew, log: ctx.log, runDir: ctx.log.runDir, now: ctx.now });
+  ctx.loop.lastScanAt = ctx.now().getTime();
+  ctx.fanIn = fanInSafely(ctx.config.targetDir);
+  return ctx.items.list(isUnfinished).length;
+}
+
+/**
+ * Preflight (SPEC 10): gh, SonarQube and the provider key always; on a new run also Tirion, a clean target on `main`
+ * equal to `origin/main`, and `minQueueToStart` after a scan. Vortex is never checked. Logs `preflight_ok` or
+ * `preflight_fail`; on a failure prints the reason and returns false.
+ */
+async function runPreflight(ctx: Ctx, runner: Runner, env: NodeJS.ProcessEnv, resumed: boolean): Promise<boolean> {
+  const ports = {
+    config: ctx.config,
+    env,
+    runner,
+    sonar: ctx.sonar,
+    git: ctx.git,
+    scanQueue: () => preflightScan(ctx),
+    note: (msg: string) => ctx.log.event("crew", "preflight_note", msg),
+  };
   try {
-    const res = await preflight(ctx.config.tirion.command, { requireVortex: ctx.config.requireVortex, runner });
-    if (!res.vortexReady) ctx.log.event("crew", "vortex_unavailable", "Tirion Vortex is not ready; continuing without it.");
-    ctx.log.event("crew", "preflight_ok", "Preflight passed.");
+    const res = await runPreflightChecks(ports, resumed);
+    const queued = res.queued === undefined ? "" : ` ${res.queued} items queued.`;
+    ctx.log.event("crew", "preflight_ok", `Preflight passed (${res.checks.join(", ")}).${queued}`, { data: { ...res, resume: resumed } });
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    ctx.log.event("crew", "preflight_fail", `Preflight failed: ${msg}`);
-    ctx.out(`Preflight failed: ${msg}`);
+    const check = err instanceof PreflightError ? err.check : "unexpected error";
+    ctx.log.event("crew", "preflight_fail", `Preflight failed: ${msg}`, { data: { check, resume: resumed } });
+    ctx.out(`Preflight failed: ${msg}. Not starting.`);
     return false;
   }
+}
+
+/** A new run that failed preflight never started: end it, so the next start is a new run with every check again. */
+function endUnstartedRun(ctx: Ctx, store: CrewStateStore): void {
+  ctx.log.event("crew", "run_end", `Run ${ctx.log.runId} ended: preflight failed.`, { data: { reason: "preflight failed" } });
+  store.update({ endedAt: ts(ctx.config, ctx.now), currentItemId: undefined });
 }
 
 /**
@@ -1309,7 +1338,8 @@ async function readyToWork(ctx: Ctx, seen: Set<string>, item: WorkItem): Promise
 }
 
 async function loop(ctx: Ctx): Promise<string> {
-  await scanSafely(ctx);
+  // A new run's preflight has just scanned.
+  if (ctx.loop.lastScanAt === undefined) await scanSafely(ctx);
   const seen = new Set<string>();
   // Items actually worked on, for --max-items: an item held for SonarQube's analysis doesn't count until it runs.
   const processed = new Set<string>();
@@ -1477,7 +1507,10 @@ export async function runCrew(flags: CrewFlags, deps: CrewDeps): Promise<number>
     built.ctx = ctx;
     const cut = opened.resumed ? takeCutAttempt(ctx) : undefined;
     killLeftover(ctx, deps.kill ?? defaultKill, cut);
-    if (!(await runPreflight(ctx, deps.runner ?? run))) return 1;
+    if (!(await runPreflight(ctx, deps.runner ?? run, deps.env ?? process.env, opened.resumed))) {
+      if (!opened.resumed) endUnstartedRun(ctx, store);
+      return 1;
+    }
     const discarded = await reconcile(ctx);
     // A PR left open by an item the cut run's skip ended is closed, as after any skip.
     if (cut?.skipped === true) await ctx.gatekeeper.closeIfSkipped(cut.itemId);

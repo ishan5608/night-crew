@@ -20,6 +20,9 @@ export interface TirionScript {
   diffU0?: string;
 }
 
+/** The environment preflight needs (fake values; never real tokens). */
+export const PREFLIGHT_ENV: NodeJS.ProcessEnv = { SONAR_TOKEN: "fake-sonar-value", GEMINI_API_KEY: "fake-gemini-value" };
+
 export interface Call {
   cmd: string[];
   opts: RunOptions;
@@ -145,6 +148,7 @@ export class FakeWorld {
         return ok("");
       },
       push: () => ok(""),
+      pull: () => ok("Already up to date.\n"),
     };
   }
 
