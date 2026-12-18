@@ -4,7 +4,18 @@ import { join } from "node:path";
 import { scriptedModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { callStructured, contentText, defaultProviderFromModel, parseOutput, recordUsage, stripFence } from "../../src/lib/omega.js";
+import {
+  callStructured,
+  contentText,
+  defaultProviderFromModel,
+  MODEL_TIMEOUT_MS,
+  parseOutput,
+  recordUsage,
+  REPORTER_RETRIES,
+  REPORTER_TIMEOUT_MS,
+  reporterProviderFromModel,
+  stripFence,
+} from "../../src/lib/omega.js";
 import { CrewStateStore, ItemStore } from "../../src/lib/state.js";
 import type { WorkItem } from "../../src/lib/types.js";
 
@@ -66,6 +77,8 @@ describe("callStructured", () => {
 
   it("builds a real provider without calling it", () => {
     expect(defaultProviderFromModel("google:gemini-3.5-flash-lite").id).toBe("google:gemini-3.5-flash-lite");
+    expect(reporterProviderFromModel("google:gemini-3.5-flash").id).toBe("google:gemini-3.5-flash");
+    expect([REPORTER_TIMEOUT_MS, REPORTER_RETRIES, MODEL_TIMEOUT_MS]).toEqual([240_000, 2, 60_000]);
   });
 });
 
