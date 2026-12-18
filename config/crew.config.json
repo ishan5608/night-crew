@@ -24,7 +24,11 @@
   },
   "tirion": {
     "command": [
-      "tirion"
+      "tirion",
+      "--build-base-model",
+      "claude-sonnet-5-5",
+      "--reasoning-effort",
+      "medium"
     ],
     "timeoutSec": 900
   },

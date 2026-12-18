@@ -175,6 +175,18 @@ Never put a token or key in this table.
   changing CLAUDE.md's Vortex precondition. Meanwhile S1 (research and `docs/OMEGA_NOTES.md`, no Tirion) can go ahead. Step 01
   waits for this decision.
 
+### Dec 18: Claude plan budget and the new schedule
+
+- Tirion runs on the user's Claude **Pro** plan, shared with Claude Code. 19% of the weekly limit was left on Dec 18;
+  it resets **Mon Dec 21, 08:30 IST**.
+- Until the reset, Tirion uses **Sonnet 5.5 at medium effort** (`config/crew.config.json` → `tirion.command`) for the
+  rehearsal (R1) and the build steps 11 and 12. Claude Code works at medium effort, not max.
+- The **official run (OR) moves to the night of Dec 21–22**, after the reset, with **Opus 5.5** as the driver: set
+  `tirion.command` to `["tirion","--build-base-model","claude-opus-5-5","--reasoning-effort","medium"]` before it.
+  Dec 22–23 is for the README, video and submission (deadline Dec 23, 18:00 IST).
+- Google AI Plus can't power Tirion (no Google subscription sign-in), and Copilot is the Free tier (200 chat
+  requests, 0 premium), so neither is a backup.
+
 ## Vortex switch-back list (resolved Dec 17: Vortex not needed, nothing to switch back)
 
 Decided Dec 17 (user): build without Vortex rather than wait for the organizers. Nothing built in the meantime
