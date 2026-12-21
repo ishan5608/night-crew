@@ -39,7 +39,7 @@ let crew: CrewStateStore;
 let runLog: RunLog;
 
 function config(patch: Record<string, unknown> = {}): CrewConfig {
-  return parseConfig({ ...baseConfig, targetDir, ...patch });
+  return parseConfig({ ...baseConfig, targetDir, minMinutesPerItem: 0, ...patch });
 }
 
 function item(extra: Partial<WorkItem> = {}): WorkItem {

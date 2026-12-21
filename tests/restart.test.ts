@@ -55,7 +55,7 @@ let creates: number;
 let merges: number[];
 
 function config(): CrewConfig {
-  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], tirion: { command: ["tirion"], timeoutSec: 30 }, minQueueToStart: 0 });
+  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], tirion: { command: ["tirion"], timeoutSec: 30 }, minQueueToStart: 0, minMinutesPerItem: 0 });
 }
 
 function issue(key: string): SonarIssue {

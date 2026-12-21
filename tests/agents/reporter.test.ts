@@ -65,7 +65,7 @@ let runDir: string;
 let items: WorkItem[];
 
 function config(patch: Record<string, unknown> = {}): CrewConfig {
-  return parseConfig({ ...baseConfig, budgetUsd: 5, ...patch });
+  return parseConfig({ ...baseConfig, budgetUsd: 5, minMinutesPerItem: 0, ...patch });
 }
 
 function events(): LogEvent[] {

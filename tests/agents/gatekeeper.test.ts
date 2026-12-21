@@ -136,7 +136,7 @@ let clock: number;
 let sleeps: number[];
 
 function config(patch: Record<string, unknown> = {}): CrewConfig {
-  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], ...patch });
+  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], minMinutesPerItem: 0, ...patch });
 }
 
 function item(state: ItemState, extra: Partial<WorkItem> = {}): WorkItem {

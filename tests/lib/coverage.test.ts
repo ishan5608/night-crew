@@ -52,7 +52,7 @@ let measuredOn: string[];
 let runId: string | undefined;
 
 function config(patch: Record<string, unknown> = {}): CrewConfig {
-  return parseConfig({ ...baseConfig, targetDir, pythonCmd: ["python"], testCmd: ["pytest", "-q"], ...patch });
+  return parseConfig({ ...baseConfig, targetDir, pythonCmd: ["python"], testCmd: ["pytest", "-q"], minMinutesPerItem: 0, ...patch });
 }
 
 function checker(patch: Record<string, unknown> = {}): CoverageChecker {

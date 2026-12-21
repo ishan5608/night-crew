@@ -21,7 +21,7 @@ let stateDir: string;
 let items: ItemStore;
 let crew: CrewStateStore;
 
-const config = (): CrewConfig => parseConfig({ ...baseConfig, targetDir: dir });
+const config = (): CrewConfig => parseConfig({ ...baseConfig, targetDir: dir, minMinutesPerItem: 0 });
 
 const item: WorkItem = {
   id: "NC-014",

@@ -7,7 +7,10 @@ import { parseConfig } from "../src/lib/config.js";
 import type { SonarIssue } from "../src/lib/sonar.js";
 import type { WorkItem } from "../src/lib/types.js";
 
-const rawConfig = JSON.parse(readFileSync(join(import.meta.dirname, "..", "config", "crew.config.json"), "utf8")) as object;
+const rawConfig = {
+  ...(JSON.parse(readFileSync(join(import.meta.dirname, "..", "config", "crew.config.json"), "utf8")) as object),
+  minMinutesPerItem: 0,
+};
 
 function issue(n: number, rule = "python:S3626"): SonarIssue {
   return { key: `k${n}`, rule, severity: "MINOR", message: `m${n}`, component: `proj:boltons/f${n}.py`, type: "CODE_SMELL", line: n };

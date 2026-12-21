@@ -44,6 +44,7 @@ function config(patch: Record<string, unknown> = {}): CrewConfig {
     targetDir,
     testCmd: ["pytest", "-q"],
     tirion: { command: ["tirion"], timeoutSec: 30 },
+    minMinutesPerItem: 0,
     ...patch,
   });
 }
