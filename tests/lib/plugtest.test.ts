@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkRunLog,
+  countRunRestarts,
   crewCommand,
   killSchedule,
   lastStepEvent,
@@ -56,6 +57,13 @@ describe("plug-test helpers", () => {
       ev("run_end"),
     ];
     expect(checkRunLog(good, 1)).toEqual({ pass: true, reasons: [] });
+    // A fresh start over an older crew's stale lock logged restart_detected right after run_start: not a kill.
+    const staleStart = [good[0] as LogEvent, ev("restart_detected", { data: { oldPid: 9138 } }), ...good.slice(1)];
+    expect(countRunRestarts(staleStart)).toBe(1);
+    expect(checkRunLog(staleStart, 1)).toEqual({ pass: true, reasons: [] });
+    expect(checkRunLog([...staleStart, ev("restart_detected")], 1).reasons).toEqual(["expected 1 restart_detected (one per kill), found 2"]);
+    // Events before this run's run_start don't count.
+    expect(countRunRestarts([ev("restart_detected"), ev("run_start"), ev("preflight_ok")])).toBe(0);
     const bad = [
       ev("run_start"),
       ev("tirion_start", { item: "NC-1", attempt: 1 }),

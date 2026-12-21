@@ -167,11 +167,25 @@ function cutAttemptsReused(events: readonly LogEvent[]): string[] {
   return reasons;
 }
 
+/**
+ * This run's restarts: `restart_detected` events after `run_start`. One logged right after `run_start` came from the
+ * fresh start itself (an older crew's stale lock, before `stale_lock_cleared` existed), not from a kill.
+ */
+export function countRunRestarts(events: readonly LogEvent[]): number {
+  const start = events.findIndex((e) => e.event === "run_start");
+  let n = 0;
+  for (let i = start + 1; i < events.length; i++) {
+    const fromStart = start !== -1 && i === start + 1;
+    if (events[i]?.event === "restart_detected" && !fromStart) n++;
+  }
+  return n;
+}
+
 /** Check a drilled run's log against the number of kills (see step 11). */
 export function checkRunLog(events: readonly LogEvent[], kills: number): Verdict {
   const reasons: string[] = [];
   expectCount(reasons, "run_start", count(events, (e) => e.event === "run_start"), 1);
-  expectCount(reasons, "restart_detected (one per kill)", count(events, (e) => e.event === "restart_detected"), kills);
+  expectCount(reasons, "restart_detected (one per kill)", countRunRestarts(events), kills);
   expectCount(reasons, "restart resume (one per kill)", count(events, isRestartResume), kills);
   if (count(events, (e) => e.event === "run_end") === 0) reasons.push("no run_end in the log");
   reasons.push(...doubleMerges(events), ...repeatedSteps(events), ...cutAttemptsReused(events));

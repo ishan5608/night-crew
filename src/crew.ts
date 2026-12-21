@@ -810,9 +810,13 @@ function openRun(deps: CrewDeps, flags: CrewFlags, store: CrewStateStore, runId:
     opened = { state, log: logFor(runId), resumed: false };
     opened.log.event("crew", "run_start", `Run ${runId} started${flags.dryRun ? " (dry run)" : ""}.`, { data: { ...flags } });
   }
-  if (restart.stale) {
-    const msg = restartMessage(opened.state.lastHeartbeat, opened.resumed ? restart.lastSeen : undefined);
+  if (restart.stale && opened.resumed) {
+    const msg = restartMessage(opened.state.lastHeartbeat, restart.lastSeen);
     opened.log.event("crew", "restart_detected", msg, { data: { oldPid: restart.stale.pid } });
+  } else if (restart.stale) {
+    // A new run (`--new-run`, or nothing to resume) is not a restart of anything: the dead crew's lock is just cleared.
+    const msg = `Cleared a stale lock left by dead process ${restart.stale.pid}.`;
+    opened.log.event("crew", "stale_lock_cleared", msg, { data: { oldPid: restart.stale.pid } });
   }
   return opened;
 }

@@ -425,6 +425,28 @@ describe("restart details", () => {
     expect(merges).toEqual([]);
   });
 
+  it("a --new-run start over a stale lock logs stale_lock_cleared, not restart_detected", async () => {
+    items().upsert(item("NC-002", "FIXED", { branch: BR2 }));
+    world.local.set(BR2, 1);
+    expect(await runCrew({ dryRun: true, newRun: true, maxItems: 1 }, deps())).toBe(0);
+    const runId = new CrewStateStore(paths().crew).load()?.runId ?? "";
+    expect(runId).not.toBe(OLD_RUN);
+    const ev = readFileSync(join(root, "runs", runId, "run.log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as LogEvent);
+    expect(ev.map((e) => e.event).slice(0, 2)).toEqual(["run_start", "stale_lock_cleared"]);
+    expect(ev[1]?.data).toEqual({ oldPid: DEAD_PID });
+    expect(ev.map((e) => e.event)).not.toContain("restart_detected");
+    expect(ev.some((e) => e.event === "resume" && e.data?.restart === true)).toBe(false);
+  });
+
+  it("a start with no unfinished run over a stale lock logs stale_lock_cleared", async () => {
+    new CrewStateStore(paths().crew).save(crewState({ endedAt: "2026-12-20T21:59:00+05:30" }));
+    expect(await runCrew({ dryRun: true, newRun: false, maxItems: 0 }, deps())).toBe(0);
+    const runId = new CrewStateStore(paths().crew).load()?.runId ?? "";
+    const names = readFileSync(join(root, "runs", runId, "run.log.jsonl"), "utf8").trim().split("\n").map((l) => (JSON.parse(l) as LogEvent).event);
+    expect(names).toContain("stale_lock_cleared");
+    expect(names).not.toContain("restart_detected");
+  });
+
   it("logs nothing for a leftover child that is already dead", async () => {
     items().upsert(item("NC-002", "FIXED", { branch: BR2 }));
     world.local.set(BR2, 1);
