@@ -1,0 +1,915 @@
+---- 2026-12-21 ----
+22:01:26  crew        ------  Run 2026-12-21-2201 started.
+22:01:26  crew        ------  Cleared a stale lock left by dead process 76185.
+22:01:34  crew        ------  The target was on nightcrew/NC-040; switched to main.
+22:01:36  scout       ------  Scan found 260 open issues, 0 hotspots; added 0 items, verified 0.
+22:01:36  scout       ------  260 open issues, 0 hotspots, coverage 88.8%, gate OK.
+22:01:37  crew        ------  Preflight passed (gh, sonar, provider_key, tirion, target, queue). 58 items queued.
+22:01:44  gatekeeper  NC-036  Pushed nightcrew/NC-036 at a04fc137.
+22:01:47  gatekeeper  NC-036  Opened PR #94: https://github.com/ishan5608/boltons-nightcrew/pull/94
+22:02:40  reporter    NC-036  Working on NC-036 at PR_OPEN.
+22:02:54  gatekeeper  NC-036  Non-required checks failed on PR #94 (not blocking): Linux, 3.9, 3.8, 3.13, Windows
+22:02:55  gatekeeper  NC-036  Verifier rejected the change: The diff implements complex conditional logic instead of simply replacing 'not self >= other' with '>' and 'not self <= other' with '<'.
+22:02:56  gatekeeper  NC-036  Gate failed: The diff implements complex conditional logic instead of simply replacing 'not self >= other' with '>' and 'not self <= other' with '<'.
+22:03:01  gatekeeper  NC-036  Skipped after 2 attempt(s): The diff implements complex conditional logic instead of simply replacing 'not self >= other' with '>' and 'not self <= other' with '<'.
+22:08:44  gatekeeper  NC-038  Pushed nightcrew/NC-038 at 3bec3f65.
+22:08:47  gatekeeper  NC-038  Opened PR #95: https://github.com/ishan5608/boltons-nightcrew/pull/95
+22:09:56  gatekeeper  NC-038  Non-required checks failed on PR #95 (not blocking): Linux, 3.13, 3.9, 3.8, Windows
+22:09:59  gatekeeper  NC-038  Verifier accepted the change.
+22:09:59  gatekeeper  NC-038  Required checks and the SonarQube gate passed on PR #95.
+22:10:07  gatekeeper  NC-038  Merged PR #95: https://github.com/ishan5608/boltons-nightcrew/pull/95
+22:10:07  scout       ------  Scan found 260 open issues, 0 hotspots; added 0 items, verified 0.
+22:10:08  scout       ------  260 open issues, 0 hotspots, coverage 88.8%, gate OK.
+22:15:40  crew        NC-040  Resuming NC-040's Omega run workflow_run_1f8ef317-3769-4dba-8fa9-c2a2713623ac at fix.
+22:15:40  builder     NC-040  Tirion started fixing python:S3626 (attempt 1).
+22:16:14  builder     NC-040  Tirion ended: done (completed).
+22:16:14  builder     NC-040  Committed 1 file(s) as 97d570fe.
+22:16:16  builder     NC-040  Tests passed in 2 s.
+22:16:21  gatekeeper  NC-040  Pushed nightcrew/NC-040 at 97d570fe.
+22:16:23  gatekeeper  NC-040  Opened PR #96: https://github.com/ishan5608/boltons-nightcrew/pull/96
+22:17:30  gatekeeper  NC-040  Non-required checks failed on PR #96 (not blocking): 3.9, 3.13, 3.8, Linux, Windows
+22:17:31  gatekeeper  NC-040  Verifier accepted the change.
+22:17:31  gatekeeper  NC-040  Required checks and the SonarQube gate passed on PR #96.
+22:17:38  gatekeeper  NC-040  Merged PR #96: https://github.com/ishan5608/boltons-nightcrew/pull/96
+22:17:39  scout       NC-038  NC-038 verified: SonarQube no longer reports it.
+22:17:39  scout       ------  Scan found 259 open issues, 0 hotspots; added 0 items, verified 1.
+22:17:39  scout       ------  259 open issues, 0 hotspots, coverage 88.8%, gate OK.
+22:17:40  scout       NC-042  NC-042 waits for SonarQube to analyse the merge to boltons/funcutils.py at 22:17:35; working on other items meanwhile.
+22:17:40  scout       NC-043  NC-043 waits for SonarQube to analyse the merge to boltons/funcutils.py at 22:17:35; working on other items meanwhile.
+22:17:40  reporter    NC-040  Working on NC-040 at MERGED.
+22:17:40  scout       NC-013  NC-013 moved after a merge: SonarQube now reports it at boltons/dictutils.py:287-322.
+22:22:43  planner     NC-013  Brief written for NC-013 (model).
+22:22:45  builder     NC-013  No remote work found; created nightcrew/NC-013 from origin/main.
+22:22:45  builder     NC-013  Tirion started fixing python:S117 (attempt 1).
+22:23:35  builder     NC-013  Tirion ended: done (completed).
+22:23:35  builder     NC-013  Committed 1 file(s) as 12a0eea7.
+22:23:37  builder     NC-013  Tests passed in 2 s.
+22:23:42  gatekeeper  NC-013  Pushed nightcrew/NC-013 at 12a0eea7.
+22:23:45  gatekeeper  NC-013  Opened PR #97: https://github.com/ishan5608/boltons-nightcrew/pull/97
+22:25:25  gatekeeper  NC-013  Non-required checks failed on PR #97 (not blocking): 3.13, 3.9, Linux, 3.8, Windows
+22:25:27  gatekeeper  NC-013  Verifier accepted the change.
+22:25:27  gatekeeper  NC-013  Required checks and the SonarQube gate passed on PR #97.
+22:25:33  gatekeeper  NC-013  Merged PR #97: https://github.com/ishan5608/boltons-nightcrew/pull/97
+22:25:34  scout       NC-040  NC-040 verified: SonarQube no longer reports it.
+22:25:34  scout       ------  Scan found 257 open issues, 0 hotspots; added 0 items, verified 1.
+22:25:34  scout       ------  257 open issues, 0 hotspots, coverage 88.8%, gate OK.
+22:25:36  scout       NC-042  NC-042 moved after a merge: SonarQube now reports it at boltons/funcutils.py:967-1016.
+22:29:44  planner     NC-042  Brief written for NC-042 (model).
+22:29:46  builder     NC-042  No remote work found; created nightcrew/NC-042 from origin/main.
+22:29:46  builder     NC-042  Tirion started fixing python:S7496 (attempt 1).
+22:30:22  builder     NC-042  Tirion ended: done (completed).
+22:30:22  builder     NC-042  Committed 1 file(s) as b683cdc9.
+22:30:24  builder     NC-042  Tests passed in 2 s.
+22:30:28  gatekeeper  NC-042  Pushed nightcrew/NC-042 at b683cdc9.
+22:30:31  gatekeeper  NC-042  Opened PR #98: https://github.com/ishan5608/boltons-nightcrew/pull/98
+22:32:10  gatekeeper  NC-042  Non-required checks failed on PR #98 (not blocking): 3.9, 3.13, 3.8, Linux, Windows
+22:32:15  gatekeeper  NC-042  Verifier accepted the change.
+22:32:15  gatekeeper  NC-042  Required checks and the SonarQube gate passed on PR #98.
+22:32:22  gatekeeper  NC-042  Merged PR #98: https://github.com/ishan5608/boltons-nightcrew/pull/98
+22:32:22  scout       ------  Scan found 254 open issues, 0 hotspots; added 0 items, verified 0.
+22:32:23  scout       ------  254 open issues, 0 hotspots, coverage 88.8%, gate OK.
+22:32:24  scout       NC-014  NC-014 moved after a merge: SonarQube now reports it at boltons/dictutils.py:304-984.
+22:32:40  reporter    NC-042  Working on NC-042 at MERGED.
+22:36:44  planner     NC-014  Brief written for NC-014 (model).
+22:36:46  builder     NC-014  No remote work found; created nightcrew/NC-014 from origin/main.
+22:36:46  builder     NC-014  Tirion started fixing python:S3626 (attempt 1).
+22:37:19  builder     NC-014  Tirion ended: done (completed).
+22:37:19  builder     NC-014  Committed 1 file(s) as dac4b75c.
+22:37:22  builder     NC-014  Tests passed in 2 s.
+22:37:26  gatekeeper  NC-014  Pushed nightcrew/NC-014 at dac4b75c.
+22:37:28  gatekeeper  NC-014  Opened PR #99: https://github.com/ishan5608/boltons-nightcrew/pull/99
+22:39:07  gatekeeper  NC-014  Non-required checks failed on PR #99 (not blocking): 3.8, 3.13, 3.9, Linux, Windows
+22:39:10  gatekeeper  NC-014  Verifier accepted the change.
+22:39:10  gatekeeper  NC-014  Required checks and the SonarQube gate passed on PR #99.
+22:39:18  gatekeeper  NC-014  Merged PR #99: https://github.com/ishan5608/boltons-nightcrew/pull/99
+22:39:18  scout       NC-042  NC-042 verified: SonarQube no longer reports it.
+22:39:18  scout       ------  Scan found 252 open issues, 0 hotspots; added 0 items, verified 1.
+22:39:18  scout       ------  252 open issues, 0 hotspots, coverage 88.8%, gate OK.
+22:39:19  scout       NC-043  NC-043 moved after a merge: SonarQube now reports it at boltons/funcutils.py:1028-1028.
+22:43:45  planner     NC-043  Brief written for NC-043 (model).
+22:43:47  builder     NC-043  No remote work found; created nightcrew/NC-043 from origin/main.
+22:43:48  builder     NC-043  Tirion started fixing python:S2737 (attempt 1).
+22:44:39  builder     NC-043  Tirion ended: done (completed).
+22:44:39  builder     NC-043  Committed 1 file(s) as 2451bb40.
+22:44:42  builder     NC-043  Tests passed in 2 s.
+22:44:46  gatekeeper  NC-043  Pushed nightcrew/NC-043 at 2451bb40.
+22:44:49  gatekeeper  NC-043  Opened PR #100: https://github.com/ishan5608/boltons-nightcrew/pull/100
+22:45:56  gatekeeper  NC-043  Non-required checks failed on PR #100 (not blocking): 3.13, Linux, 3.8, 3.9, Windows
+22:45:58  gatekeeper  NC-043  Verifier accepted the change.
+22:45:58  gatekeeper  NC-043  Required checks and the SonarQube gate passed on PR #100.
+22:46:04  gatekeeper  NC-043  Merged PR #100: https://github.com/ishan5608/boltons-nightcrew/pull/100
+22:46:05  scout       ------  Scan found 251 open issues, 0 hotspots; added 0 items, verified 0.
+22:46:05  scout       ------  251 open issues, 0 hotspots, coverage 88.8%, gate OK.
+22:46:06  scout       NC-016  NC-016 moved after a merge: SonarQube now reports it at boltons/dictutils.py:321-321.
+22:47:40  reporter    NC-043  Working on NC-043 at MERGED.
+22:50:43  planner     NC-016  Brief written for NC-016 (model).
+22:50:45  builder     NC-016  No remote work found; created nightcrew/NC-016 from origin/main.
+22:50:45  builder     NC-016  Tirion started fixing python:S117 (attempt 1).
+22:51:22  builder     NC-016  Tirion ended: done (completed).
+22:51:22  builder     NC-016  Committed 1 file(s) as e2743b12.
+22:51:24  builder     NC-016  Tests passed in 2 s.
+22:51:28  gatekeeper  NC-016  Pushed nightcrew/NC-016 at e2743b12.
+22:51:30  gatekeeper  NC-016  Opened PR #101: https://github.com/ishan5608/boltons-nightcrew/pull/101
+22:53:08  gatekeeper  NC-016  Non-required checks failed on PR #101 (not blocking): 3.8, 3.9, Linux, 3.13, Windows
+22:53:09  gatekeeper  NC-016  Gate failed: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 3 > 1; SonarQube issues: python:S1172 at boltons/dictutils.py:321: Remove the unused function parameter "f".
+22:53:09  gatekeeper  NC-016  Sending NC-016 back to the Builder (attempt 2): failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 3 > 1; SonarQube issues: python:S1172 at boltons/dictutils.py:321: Remove the unused function parameter "f".
+22:53:09  builder     NC-016  Reworking nightcrew/NC-016 on top of e2743b12: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 3 > 1; SonarQube issues: python:S1172 at boltons/dictutils.py:321: Remove the unused function parameter "f".
+22:53:09  builder     NC-016  Tirion started fixing python:S117 (attempt 2).
+22:53:53  builder     NC-016  Tirion ended: done (completed).
+22:53:53  builder     NC-016  Committed 1 file(s) as eab29553.
+22:53:55  builder     NC-016  Tests passed in 2 s.
+22:54:00  gatekeeper  NC-016  Pushed nightcrew/NC-016 at eab29553.
+22:54:00  gatekeeper  NC-016  PR #101 for nightcrew/NC-016 is already open.
+22:55:42  gatekeeper  NC-016  Non-required checks failed on PR #101 (not blocking): 3.9, Linux, 3.8, 3.13, Windows
+22:55:44  gatekeeper  NC-016  Verifier rejected the change: The diff introduces code that uses the renamed variable f, but previously the parameter F was unused. However, adding loop usage of f changes the behavior of update_extend by processing keyword arguments, which may not have been part of the original brief requirements or could introduce regressions.
+22:55:44  gatekeeper  NC-016  Gate failed: The diff introduces code that uses the renamed variable f, but previously the parameter F was unused. However, adding loop usage of f changes the behavior of update_extend by processing keyword arguments, which may not have been part of the original brief requirements or could introduce regressions.
+22:55:48  gatekeeper  NC-016  Skipped after 2 attempt(s): The diff introduces code that uses the renamed variable f, but previously the parameter F was unused. However, adding loop usage of f changes the behavior of update_extend by processing keyword arguments, which may not have been part of the original brief requirements or could introduce regressions.
+22:55:50  scout       NC-018  NC-018 moved after a merge: SonarQube now reports it at boltons/dictutils.py:387-387.
+22:57:43  planner     NC-018  Brief written for NC-018 (model).
+22:57:44  builder     NC-018  No remote work found; created nightcrew/NC-018 from origin/main.
+22:57:44  builder     NC-018  Tirion started fixing python:S1940 (attempt 1).
+22:58:23  builder     NC-018  Tirion ended: done (completed).
+22:58:23  builder     NC-018  Committed 1 file(s) as d12f16ef.
+22:58:25  builder     NC-018  Tests passed in 2 s.
+22:58:29  gatekeeper  NC-018  Pushed nightcrew/NC-018 at d12f16ef.
+22:58:31  gatekeeper  NC-018  Opened PR #102: https://github.com/ishan5608/boltons-nightcrew/pull/102
+23:00:11  gatekeeper  NC-018  Non-required checks failed on PR #102 (not blocking): Linux, 3.9, 3.13, 3.8, Windows
+23:00:12  gatekeeper  NC-018  Verifier rejected the change: The agent failed to modify __ne__ to use 'self != other' as requested, and instead introduced a local variable with 'not is_equal' which still inverts the equality check.
+23:00:13  gatekeeper  NC-018  Gate failed: The agent failed to modify __ne__ to use 'self != other' as requested, and instead introduced a local variable with 'not is_equal' which still inverts the equality check.
+23:00:13  gatekeeper  NC-018  Sending NC-018 back to the Builder (attempt 2): The agent failed to modify __ne__ to use 'self != other' as requested, and instead introduced a local variable with 'not is_equal' which still inverts the equality check.
+23:00:13  builder     NC-018  Reworking nightcrew/NC-018 on top of d12f16ef: The agent failed to modify __ne__ to use 'self != other' as requested, and instead introduced a local variable with 'not is_equal' which still inverts the equality check.
+23:00:13  builder     NC-018  Tirion started fixing python:S1940 (attempt 2).
+23:00:59  builder     NC-018  Tirion ended: done (completed).
+23:00:59  builder     NC-018  Committed 1 file(s) as 66ffcceb.
+23:01:01  builder     NC-018  Tests passed in 2 s.
+23:01:05  gatekeeper  NC-018  Pushed nightcrew/NC-018 at 66ffcceb.
+23:01:05  gatekeeper  NC-018  PR #102 for nightcrew/NC-018 is already open.
+23:02:11  gatekeeper  NC-018  Non-required checks failed on PR #102 (not blocking): 3.8, 3.13, Linux, 3.9, Windows
+23:02:13  gatekeeper  NC-018  Verifier rejected the change: The agent failed to replace 'not (self == other)' with 'self != other' in the __ne__ method as explicitly requested in the brief, using '(self == other) is False' instead.
+23:02:14  gatekeeper  NC-018  Gate failed: The agent failed to replace 'not (self == other)' with 'self != other' in the __ne__ method as explicitly requested in the brief, using '(self == other) is False' instead.
+23:02:18  gatekeeper  NC-018  Skipped after 2 attempt(s): The agent failed to replace 'not (self == other)' with 'self != other' in the __ne__ method as explicitly requested in the brief, using '(self == other) is False' instead.
+23:02:20  scout       NC-155  NC-155 skipped: already fixed on main (SonarQube closed it after the merge to boltons/dictutils.py at 22:39:15).
+23:02:21  scout       NC-008  NC-008 moved after a merge: SonarQube now reports it at boltons/debugutils.py:75-271.
+23:02:41  reporter    NC-018  Working on NC-018 at SKIPPED.
+23:04:43  planner     NC-008  Brief written for NC-008 (model).
+23:04:44  builder     NC-008  No remote work found; created nightcrew/NC-008 from origin/main.
+23:04:44  builder     NC-008  Tirion started fixing python:S3626 (attempt 1).
+23:05:15  builder     NC-008  Tirion ended: done (completed).
+23:05:15  builder     NC-008  Committed 1 file(s) as 6479575b.
+23:05:17  builder     NC-008  Tests passed in 2 s.
+23:05:21  gatekeeper  NC-008  Pushed nightcrew/NC-008 at 6479575b.
+23:05:24  gatekeeper  NC-008  Opened PR #103: https://github.com/ishan5608/boltons-nightcrew/pull/103
+23:07:03  gatekeeper  NC-008  Non-required checks failed on PR #103 (not blocking): Linux, 3.8, Windows, 3.9, 3.13
+23:07:05  gatekeeper  NC-008  Verifier accepted the change.
+23:07:05  gatekeeper  NC-008  Required checks and the SonarQube gate passed on PR #103.
+23:07:11  gatekeeper  NC-008  Merged PR #103: https://github.com/ishan5608/boltons-nightcrew/pull/103
+23:07:12  scout       NC-043  NC-043 verified: SonarQube no longer reports it.
+23:07:12  scout       ------  Scan found 250 open issues, 0 hotspots; added 0 items, verified 1.
+23:07:12  scout       ------  250 open issues, 0 hotspots, coverage 88.7%, gate OK.
+23:07:13  scout       NC-010  NC-010 waits for SonarQube to analyse the merge to boltons/debugutils.py at 23:07:09; working on other items meanwhile.
+23:07:13  scout       NC-072  NC-072 moved after a merge: SonarQube now reports it at boltons/listutils.py:150-311.
+23:11:48  planner     NC-072  Brief written for NC-072 (model).
+23:11:50  builder     NC-072  No remote work found; created nightcrew/NC-072 from origin/main.
+23:11:50  builder     NC-072  Tirion started fixing python:S3626 (attempt 1).
+23:12:31  builder     NC-072  Tirion ended: done (completed).
+23:12:31  builder     NC-072  Committed 1 file(s) as 7a2316f9.
+23:12:33  builder     NC-072  Tests passed in 2 s.
+23:12:38  gatekeeper  NC-072  Pushed nightcrew/NC-072 at 7a2316f9.
+23:12:41  gatekeeper  NC-072  Opened PR #104: https://github.com/ishan5608/boltons-nightcrew/pull/104
+23:14:21  gatekeeper  NC-072  Non-required checks failed on PR #104 (not blocking): Linux, 3.13, 3.9, 3.8, Windows
+23:14:23  gatekeeper  NC-072  Verifier rejected the change: The diff failed to remove redundant return statements in all requested methods (del_slice, __delitem__, __setitem__, and __setslice__ were missed).
+23:14:24  gatekeeper  NC-072  Gate failed: The diff failed to remove redundant return statements in all requested methods (del_slice, __delitem__, __setitem__, and __setslice__ were missed).
+23:14:24  gatekeeper  NC-072  Sending NC-072 back to the Builder (attempt 2): The diff failed to remove redundant return statements in all requested methods (del_slice, __delitem__, __setitem__, and __setslice__ were missed).
+23:14:24  builder     NC-072  Reworking nightcrew/NC-072 on top of 7a2316f9: The diff failed to remove redundant return statements in all requested methods (del_slice, __delitem__, __setitem__, and __setslice__ were missed).
+23:14:24  builder     NC-072  Tirion started fixing python:S3626 (attempt 2).
+23:15:46  builder     NC-072  Tirion ended: done (completed).
+23:15:46  builder     NC-072  Committed 1 file(s) as d16dd906.
+23:15:48  builder     NC-072  Tests passed in 2 s.
+23:15:52  gatekeeper  NC-072  Pushed nightcrew/NC-072 at d16dd906.
+23:15:52  gatekeeper  NC-072  PR #104 for nightcrew/NC-072 is already open.
+23:16:59  gatekeeper  NC-072  Non-required checks failed on PR #104 (not blocking): 3.13, 3.8, Linux, 3.9, Windows
+23:17:00  gatekeeper  NC-072  Gate failed: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_coverage 73.3 < 80
+23:17:04  gatekeeper  NC-072  Skipped after 2 attempt(s): failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_coverage 73.3 < 80
+23:17:06  scout       NC-010  NC-010 skipped: already fixed on main (SonarQube closed it after the merge to boltons/debugutils.py at 23:07:09).
+23:17:06  scout       NC-074  NC-074 moved after a merge: SonarQube now reports it at boltons/listutils.py:282-282.
+23:17:41  reporter    NC-072  Working on NC-072 at SKIPPED.
+23:18:43  planner     NC-074  Brief written for NC-074 (model).
+23:18:45  builder     NC-074  No remote work found; created nightcrew/NC-074 from origin/main.
+23:18:45  builder     NC-074  Tirion started fixing python:S1481 (attempt 1).
+23:19:21  builder     NC-074  Tirion ended: done (completed).
+23:19:21  builder     NC-074  Committed 1 file(s) as e0370436.
+23:19:23  builder     NC-074  Tests passed in 2 s.
+23:19:27  gatekeeper  NC-074  Pushed nightcrew/NC-074 at e0370436.
+23:19:29  gatekeeper  NC-074  Opened PR #105: https://github.com/ishan5608/boltons-nightcrew/pull/105
+23:21:07  gatekeeper  NC-074  Non-required checks failed on PR #105 (not blocking): 3.9, 3.8, Linux, 3.13, Windows
+23:21:09  gatekeeper  NC-074  Verifier accepted the change.
+23:21:09  gatekeeper  NC-074  Required checks and the SonarQube gate passed on PR #105.
+23:21:16  gatekeeper  NC-074  Merged PR #105: https://github.com/ishan5608/boltons-nightcrew/pull/105
+23:21:16  scout       NC-008  NC-008 verified: SonarQube no longer reports it.
+23:21:16  scout       ------  Scan found 245 open issues, 0 hotspots; added 0 items, verified 1.
+23:21:16  scout       ------  245 open issues, 0 hotspots, coverage 88.7%, gate OK.
+23:21:18  scout       NC-079  NC-079 moved after a merge: SonarQube now reports it at boltons/namedutils.py:219-358.
+23:25:44  planner     NC-079  Brief written for NC-079 (model).
+23:25:46  builder     NC-079  No remote work found; created nightcrew/NC-079 from origin/main.
+23:25:46  builder     NC-079  Tirion started fixing python:S7498 (attempt 1).
+23:26:18  builder     NC-079  Tirion ended: done (completed).
+23:26:18  builder     NC-079  Committed 1 file(s) as dc502767.
+23:26:20  builder     NC-079  Tests passed in 2 s.
+23:26:23  gatekeeper  NC-079  Pushed nightcrew/NC-079 at dc502767.
+23:26:26  gatekeeper  NC-079  Opened PR #106: https://github.com/ishan5608/boltons-nightcrew/pull/106
+23:28:04  gatekeeper  NC-079  Non-required checks failed on PR #106 (not blocking): 3.8, 3.13, 3.9, Linux, Windows
+23:28:11  gatekeeper  NC-079  Verifier accepted the change.
+23:28:11  gatekeeper  NC-079  Required checks and the SonarQube gate passed on PR #106.
+23:28:18  gatekeeper  NC-079  Merged PR #106: https://github.com/ishan5608/boltons-nightcrew/pull/106
+23:28:19  scout       ------  Scan found 244 open issues, 0 hotspots; added 0 items, verified 0.
+23:28:19  scout       ------  244 open issues, 0 hotspots, coverage 88.7%, gate OK.
+23:32:41  reporter    NC-095  Working on NC-095 at QUEUED.
+23:32:50  planner     NC-095  Brief written for NC-095 (model).
+23:32:51  builder     NC-095  No remote work found; created nightcrew/NC-095 from origin/main.
+23:32:52  builder     NC-095  Tirion started fixing python:S3626 (attempt 1).
+23:33:28  builder     NC-095  Tirion ended: done (completed).
+23:33:28  builder     NC-095  Committed 1 file(s) as 09034a49.
+23:33:30  builder     NC-095  Tests passed in 3 s.
+23:33:34  gatekeeper  NC-095  Pushed nightcrew/NC-095 at 09034a49.
+23:33:37  gatekeeper  NC-095  Opened PR #107: https://github.com/ishan5608/boltons-nightcrew/pull/107
+23:35:16  gatekeeper  NC-095  Non-required checks failed on PR #107 (not blocking): 3.8, 3.13, 3.9, Linux, Windows
+23:35:18  gatekeeper  NC-095  Verifier accepted the change.
+23:35:18  gatekeeper  NC-095  Required checks and the SonarQube gate passed on PR #107.
+23:35:24  gatekeeper  NC-095  Merged PR #107: https://github.com/ishan5608/boltons-nightcrew/pull/107
+23:35:25  scout       NC-079  NC-079 verified: SonarQube no longer reports it.
+23:35:25  scout       ------  Scan found 242 open issues, 0 hotspots; added 0 items, verified 1.
+23:35:25  scout       ------  242 open issues, 0 hotspots, coverage 88.7%, gate OK.
+23:35:26  scout       NC-098  NC-098 waits for SonarQube to analyse the merge to boltons/statsutils.py at 23:35:22; working on other items meanwhile.
+23:35:26  scout       NC-100  NC-100 moved after a merge: SonarQube now reports it at boltons/strutils.py:700-700.
+23:39:43  planner     NC-100  Brief written for NC-100 (model).
+23:39:45  builder     NC-100  No remote work found; created nightcrew/NC-100 from origin/main.
+23:39:45  builder     NC-100  Tirion started fixing python:S3626 (attempt 1).
+23:40:17  builder     NC-100  Tirion ended: done (completed).
+23:40:17  builder     NC-100  Committed 1 file(s) as 03c3cb33.
+23:40:20  builder     NC-100  Tests passed in 2 s.
+23:40:24  gatekeeper  NC-100  Pushed nightcrew/NC-100 at 03c3cb33.
+23:40:26  gatekeeper  NC-100  Opened PR #108: https://github.com/ishan5608/boltons-nightcrew/pull/108
+23:42:05  gatekeeper  NC-100  Non-required checks failed on PR #108 (not blocking): 3.9, Linux, 3.8, 3.13, Windows
+23:42:06  gatekeeper  NC-100  Verifier accepted the change.
+23:42:06  gatekeeper  NC-100  Required checks and the SonarQube gate passed on PR #108.
+23:42:13  gatekeeper  NC-100  Merged PR #108: https://github.com/ishan5608/boltons-nightcrew/pull/108
+23:42:14  scout       NC-095  NC-095 verified: SonarQube no longer reports it.
+23:42:14  scout       ------  Scan found 241 open issues, 0 hotspots; added 0 items, verified 1.
+23:42:14  scout       ------  241 open issues, 0 hotspots, coverage 88.7%, gate OK.
+23:42:15  scout       NC-098  NC-098 moved after a merge: SonarQube now reports it at boltons/statsutils.py:806-806.
+23:46:46  planner     NC-098  Brief written for NC-098 (model).
+23:46:48  builder     NC-098  No remote work found; created nightcrew/NC-098 from origin/main.
+23:46:48  builder     NC-098  Tirion started fixing python:S7504 (attempt 1).
+23:47:42  reporter    NC-098  Working on NC-098 at BRANCHED.
+23:47:52  builder     NC-098  Tirion ended: done (completed).
+23:47:52  builder     NC-098  Committed 1 file(s) as a20eed76.
+23:47:54  builder     NC-098  Tests passed in 2 s.
+23:47:59  gatekeeper  NC-098  Pushed nightcrew/NC-098 at a20eed76.
+23:48:03  gatekeeper  NC-098  Opened PR #109: https://github.com/ishan5608/boltons-nightcrew/pull/109
+23:49:10  gatekeeper  NC-098  Non-required checks failed on PR #109 (not blocking): Linux, 3.8, 3.13, 3.9, Windows
+23:49:14  gatekeeper  NC-098  Verifier rejected the change: The brief explicitly asked to remove the unnecessary list() call around Stats.__dict__.items() so that it iterates directly over Stats.__dict__.items(). Instead, the agent introduced a list comprehension _stats_props to pre-collect items, which was not requested and changes the behavior/implementation approach.
+23:49:15  gatekeeper  NC-098  Gate failed: The brief explicitly asked to remove the unnecessary list() call around Stats.__dict__.items() so that it iterates directly over Stats.__dict__.items(). Instead, the agent introduced a list comprehension _stats_props to pre-collect items, which was not requested and changes the behavior/implementation approach.
+23:49:15  gatekeeper  NC-098  Sending NC-098 back to the Builder (attempt 2): The brief explicitly asked to remove the unnecessary list() call around Stats.__dict__.items() so that it iterates directly over Stats.__dict__.items(). Instead, the agent introduced a list comprehension _stats_props to pre-collect items, which was not requested and changes the behavior/implementation approach.
+23:49:15  builder     NC-098  Reworking nightcrew/NC-098 on top of a20eed76: The brief explicitly asked to remove the unnecessary list() call around Stats.__dict__.items() so that it iterates directly over Stats.__dict__.items(). Instead, the agent introduced a list comprehension _stats_props to pre-collect items, which was not requested and changes the behavior/implementation approach.
+23:49:15  builder     NC-098  Tirion started fixing python:S7504 (attempt 2).
+23:50:19  builder     NC-098  Tirion ended: done (completed).
+23:50:19  builder     NC-098  Committed 1 file(s) as 4af7172c.
+23:50:21  builder     NC-098  Tests passed in 2 s.
+23:50:25  gatekeeper  NC-098  Pushed nightcrew/NC-098 at 4af7172c.
+23:50:25  gatekeeper  NC-098  PR #109 for nightcrew/NC-098 is already open.
+23:52:04  gatekeeper  NC-098  Non-required checks failed on PR #109 (not blocking): 3.8, Linux, 3.9, 3.13, Windows
+23:52:07  gatekeeper  NC-098  Verifier rejected the change: The brief asked to remove the unnecessary list() call around Stats.__dict__.items() in the for loop. The agent also modified the loop body and introduced separate logic for deferred deletions (_calc_names), which was not requested and changes the behavior.
+23:52:08  gatekeeper  NC-098  Gate failed: The brief asked to remove the unnecessary list() call around Stats.__dict__.items() in the for loop. The agent also modified the loop body and introduced separate logic for deferred deletions (_calc_names), which was not requested and changes the behavior.
+23:52:12  gatekeeper  NC-098  Skipped after 2 attempt(s): The brief asked to remove the unnecessary list() call around Stats.__dict__.items() in the for loop. The agent also modified the loop body and introduced separate logic for deferred deletions (_calc_names), which was not requested and changes the behavior.
+23:52:14  scout       NC-108  NC-108 moved after a merge: SonarQube now reports it at boltons/tableutils.py:304-304.
+23:53:44  planner     NC-108  Brief written for NC-108 (model).
+23:53:46  builder     NC-108  No remote work found; created nightcrew/NC-108 from origin/main.
+23:53:46  builder     NC-108  Tirion started fixing python:S3626 (attempt 1).
+23:54:19  builder     NC-108  Tirion ended: done (completed).
+23:54:19  builder     NC-108  Committed 1 file(s) as 4b9b3489.
+23:54:21  builder     NC-108  Tests passed in 2 s.
+23:54:25  gatekeeper  NC-108  Pushed nightcrew/NC-108 at 4b9b3489.
+23:54:27  gatekeeper  NC-108  Opened PR #110: https://github.com/ishan5608/boltons-nightcrew/pull/110
+23:56:05  gatekeeper  NC-108  Non-required checks failed on PR #110 (not blocking): Linux, 3.9, 3.8, 3.13, Windows
+23:56:08  gatekeeper  NC-108  Verifier accepted the change.
+23:56:08  gatekeeper  NC-108  Required checks and the SonarQube gate passed on PR #110.
+23:56:15  gatekeeper  NC-108  Merged PR #110: https://github.com/ishan5608/boltons-nightcrew/pull/110
+23:56:16  scout       NC-100  NC-100 verified: SonarQube no longer reports it.
+23:56:16  scout       ------  Scan found 240 open issues, 0 hotspots; added 0 items, verified 1.
+23:56:16  scout       ------  240 open issues, 0 hotspots, coverage 88.7%, gate OK.
+---- 2026-12-22 ----
+00:01:00  planner     NC-113  Brief written for NC-113 (model).
+00:01:04  builder     NC-113  No remote work found; created nightcrew/NC-113 from origin/main.
+00:01:04  builder     NC-113  Tirion started fixing python:S1940 (attempt 1).
+00:02:03  builder     NC-113  Tirion ended: done (completed).
+00:02:03  builder     NC-113  Committed 1 file(s) as 9d12aafe.
+00:02:05  builder     NC-113  Tests passed in 2 s.
+00:02:10  gatekeeper  NC-113  Pushed nightcrew/NC-113 at 9d12aafe.
+00:02:12  gatekeeper  NC-113  Opened PR #111: https://github.com/ishan5608/boltons-nightcrew/pull/111
+00:02:42  reporter    NC-113  Working on NC-113 at PR_OPEN.
+00:03:51  gatekeeper  NC-113  Non-required checks failed on PR #111 (not blocking): 3.9, 3.8, 3.13, Linux, Windows
+00:03:58  gatekeeper  NC-113  Verifier accepted the change.
+00:03:58  gatekeeper  NC-113  Required checks and the SonarQube gate passed on PR #111.
+00:04:04  gatekeeper  NC-113  Merged PR #111: https://github.com/ishan5608/boltons-nightcrew/pull/111
+00:04:05  scout       NC-108  NC-108 verified: SonarQube no longer reports it.
+00:04:05  scout       ------  Scan found 239 open issues, 0 hotspots; added 0 items, verified 1.
+00:04:05  scout       ------  239 open issues, 0 hotspots, coverage 88.7%, gate OK.
+00:04:05  scout       NC-114  NC-114 waits for SonarQube to analyse the merge to boltons/tbutils.py at 00:04:02; working on other items meanwhile.
+00:04:06  scout       NC-122  NC-122 moved after a merge: SonarQube now reports it at boltons/urlutils.py:1218-1253.
+00:07:44  planner     NC-122  Brief written for NC-122 (model).
+00:07:46  builder     NC-122  No remote work found; created nightcrew/NC-122 from origin/main.
+00:07:46  builder     NC-122  Tirion started fixing python:S117 (attempt 1).
+00:08:25  builder     NC-122  Tirion ended: done (completed).
+00:08:25  builder     NC-122  Committed 1 file(s) as 2fb70b06.
+00:08:27  builder     NC-122  Tests passed in 2 s.
+00:08:32  gatekeeper  NC-122  Pushed nightcrew/NC-122 at 2fb70b06.
+00:08:35  gatekeeper  NC-122  Opened PR #112: https://github.com/ishan5608/boltons-nightcrew/pull/112
+00:10:18  gatekeeper  NC-122  Non-required checks failed on PR #112 (not blocking): 3.9, 3.8, Linux, 3.13, Windows
+00:10:20  gatekeeper  NC-122  Gate failed: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_coverage 15.8 < 80, new_duplicated_lines_density 45.0 > 3
+00:10:20  gatekeeper  NC-122  Coverage failed on the PR: the rework may add tests to tests/test_urlutils.py.
+00:10:20  gatekeeper  NC-122  Sending NC-122 back to the Builder (attempt 2): failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_coverage 15.8 < 80, new_duplicated_lines_density 45.0 > 3
+00:10:20  builder     NC-122  Reworking nightcrew/NC-122 on top of 2fb70b06: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_coverage 15.8 < 80, new_duplicated_lines_density 45.0 > 3
+00:10:20  builder     NC-122  Tirion started fixing python:S117 (attempt 2).
+00:11:49  builder     NC-122  Tirion ended: done (completed).
+00:11:49  builder     NC-122  Committed 2 file(s) as c065e81f.
+00:11:52  builder     NC-122  Tests passed in 2 s.
+00:11:55  gatekeeper  NC-122  Pushed nightcrew/NC-122 at c065e81f.
+00:11:55  gatekeeper  NC-122  PR #112 for nightcrew/NC-122 is already open.
+00:13:34  gatekeeper  NC-122  Non-required checks failed on PR #112 (not blocking): 3.13, 3.8, Linux, 3.9, Windows
+00:13:35  gatekeeper  NC-122  Gate failed: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_duplicated_lines_density 6.5 > 3; SonarQube issues: python:S117 at boltons/urlutils.py:1229: Rename this parameter "F" to match the regular expression ^[_a-z][a-z0-9_]*$. | python:S1172 at boltons/urlutils.py:1261: Remove the unused function parameter "F". | python:S117 at boltons/urlutils.py:1261: Rename this parameter "F" to match the regular expression ^[_a-z][a-z0-9_]*$.
+00:13:39  gatekeeper  NC-122  Skipped after 2 attempt(s): failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_duplicated_lines_density 6.5 > 3; SonarQube issues: python:S117 at boltons/urlutils.py:1229: Rename this parameter "F" to match the regular expression ^[_a-z][a-z0-9_]*$. | python:S1172 at boltons/urlutils.py:1261: Remove the unused function parameter "F". | python:S117 at boltons/urlutils.py:1261: Rename this parameter "F" to match the regular expression ^[_a-z][a-z0-9_]*$.
+00:14:44  planner     NC-114  Brief written for NC-114 (model).
+00:14:45  builder     NC-114  No remote work found; created nightcrew/NC-114 from origin/main.
+00:14:45  builder     NC-114  Tirion started fixing python:S3626 (attempt 1).
+00:15:16  builder     NC-114  Tirion ended: done (completed).
+00:15:16  builder     NC-114  Committed 1 file(s) as 35a1cba0.
+00:15:18  builder     NC-114  Tests passed in 2 s.
+00:15:23  gatekeeper  NC-114  Pushed nightcrew/NC-114 at 35a1cba0.
+00:15:26  gatekeeper  NC-114  Opened PR #113: https://github.com/ishan5608/boltons-nightcrew/pull/113
+00:17:04  gatekeeper  NC-114  Non-required checks failed on PR #113 (not blocking): Linux, 3.8, 3.9, 3.13, Windows
+00:17:13  gatekeeper  NC-114  Verifier accepted the change.
+00:17:13  gatekeeper  NC-114  Required checks and the SonarQube gate passed on PR #113.
+00:17:19  gatekeeper  NC-114  Merged PR #113: https://github.com/ishan5608/boltons-nightcrew/pull/113
+00:17:20  scout       NC-113  NC-113 verified: SonarQube no longer reports it.
+00:17:20  scout       ------  Scan found 238 open issues, 0 hotspots; added 0 items, verified 1.
+00:17:20  scout       ------  238 open issues, 0 hotspots, coverage 88.7%, gate OK.
+00:17:22  scout       NC-123  NC-123 moved after a merge: SonarQube now reports it at boltons/urlutils.py:384-1235.
+00:17:44  reporter    NC-114  Working on NC-114 at MERGED.
+00:21:54  planner     NC-123  Brief written for NC-123 (model).
+00:21:56  builder     NC-123  No remote work found; created nightcrew/NC-123 from origin/main.
+00:21:56  builder     NC-123  Tirion started fixing python:S3626 (attempt 1).
+00:22:28  builder     NC-123  Tirion ended: done (completed).
+00:22:28  builder     NC-123  Committed 1 file(s) as 11fb8ced.
+00:22:30  builder     NC-123  Tests passed in 2 s.
+00:22:34  gatekeeper  NC-123  Pushed nightcrew/NC-123 at 11fb8ced.
+00:22:37  gatekeeper  NC-123  Opened PR #114: https://github.com/ishan5608/boltons-nightcrew/pull/114
+00:24:16  gatekeeper  NC-123  Non-required checks failed on PR #114 (not blocking): 3.9, 3.8, 3.13, Linux, Windows
+00:24:29  gatekeeper  NC-123  Verifier accepted the change.
+00:24:29  gatekeeper  NC-123  Required checks and the SonarQube gate passed on PR #114.
+00:24:38  gatekeeper  NC-123  Merged PR #114: https://github.com/ishan5608/boltons-nightcrew/pull/114
+00:24:39  scout       NC-114  NC-114 verified: SonarQube no longer reports it.
+00:24:39  scout       ------  Scan found 236 open issues, 0 hotspots; added 0 items, verified 1.
+00:24:40  scout       ------  236 open issues, 0 hotspots, coverage 88.7%, gate OK.
+00:24:40  scout       NC-128  NC-128 waits for SonarQube to analyse the merge to boltons/urlutils.py at 00:24:35; working on other items meanwhile.
+00:24:41  scout       NC-131  NC-131 waits for SonarQube to analyse the merge to boltons/urlutils.py at 00:24:35; working on other items meanwhile.
+00:24:41  scout       NC-133  NC-133 waits for SonarQube to analyse the merge to boltons/urlutils.py at 00:24:35; working on other items meanwhile.
+00:24:41  scout       NC-134  NC-134 waits for SonarQube to analyse the merge to boltons/urlutils.py at 00:24:35; working on other items meanwhile.
+00:24:42  scout       NC-136  NC-136 waits for SonarQube to analyse the merge to boltons/urlutils.py at 00:24:35; working on other items meanwhile.
+00:24:42  scout       NC-153  NC-153 waits for SonarQube to analyse the merge to boltons/urlutils.py at 00:24:35; working on other items meanwhile.
+00:24:43  scout       NC-003  NC-003 moved after a merge: SonarQube now reports it at boltons/cacheutils.py:159-316.
+00:28:50  planner     NC-003  Brief written for NC-003 (model).
+00:28:51  builder     NC-003  No remote work found; created nightcrew/NC-003 from origin/main.
+00:28:51  builder     NC-003  Tirion started fixing python:S3626 (attempt 1).
+00:29:28  builder     NC-003  Tirion ended: done (completed).
+00:29:28  builder     NC-003  Committed 1 file(s) as 6d4b9e1b.
+00:29:31  builder     NC-003  Tests passed in 2 s.
+00:29:35  gatekeeper  NC-003  Pushed nightcrew/NC-003 at 6d4b9e1b.
+00:29:37  gatekeeper  NC-003  Opened PR #115: https://github.com/ishan5608/boltons-nightcrew/pull/115
+00:31:17  gatekeeper  NC-003  Non-required checks failed on PR #115 (not blocking): 3.8, 3.13, 3.9, Linux, Windows
+00:31:27  gatekeeper  NC-003  Verifier accepted the change.
+00:31:27  gatekeeper  NC-003  Required checks and the SonarQube gate passed on PR #115.
+00:31:34  gatekeeper  NC-003  Merged PR #115: https://github.com/ishan5608/boltons-nightcrew/pull/115
+00:31:35  scout       ------  Scan found 235 open issues, 0 hotspots; added 0 items, verified 0.
+00:31:35  scout       ------  235 open issues, 0 hotspots, coverage 88.7%, gate OK.
+00:31:36  scout       NC-128  NC-128 moved after a merge: SonarQube now reports it at boltons/urlutils.py:1251-1251.
+00:32:45  reporter    NC-003  Working on NC-003 at MERGED.
+00:35:44  planner     NC-128  Brief written for NC-128 (model).
+00:35:46  builder     NC-128  No remote work found; created nightcrew/NC-128 from origin/main.
+00:35:46  builder     NC-128  Tirion started fixing python:S117 (attempt 1).
+00:36:26  builder     NC-128  Tirion ended: done (completed).
+00:36:26  builder     NC-128  Committed 1 file(s) as 4745cdc1.
+00:36:29  builder     NC-128  Tests passed in 2 s.
+00:36:33  gatekeeper  NC-128  Pushed nightcrew/NC-128 at 4745cdc1.
+00:36:36  gatekeeper  NC-128  Opened PR #116: https://github.com/ishan5608/boltons-nightcrew/pull/116
+00:37:43  gatekeeper  NC-128  Non-required checks failed on PR #116 (not blocking): Linux, 3.13, 3.8, 3.9, Windows
+00:37:43  gatekeeper  NC-128  Gate failed: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 3 > 1; SonarQube issues: python:S1172 at boltons/urlutils.py:1251: Remove the unused function parameter "f".
+00:37:44  gatekeeper  NC-128  Sending NC-128 back to the Builder (attempt 2): failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 3 > 1; SonarQube issues: python:S1172 at boltons/urlutils.py:1251: Remove the unused function parameter "f".
+00:37:44  builder     NC-128  Reworking nightcrew/NC-128 on top of 4745cdc1: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 3 > 1; SonarQube issues: python:S1172 at boltons/urlutils.py:1251: Remove the unused function parameter "f".
+00:37:44  builder     NC-128  Tirion started fixing python:S117 (attempt 2).
+00:39:32  builder     NC-128  Tirion ended: done (completed).
+00:39:32  builder     NC-128  Committed 1 file(s) as f6bc5be1.
+00:39:35  builder     NC-128  Tests passed in 2 s.
+00:39:39  gatekeeper  NC-128  Pushed nightcrew/NC-128 at f6bc5be1.
+00:39:39  gatekeeper  NC-128  PR #116 for nightcrew/NC-128 is already open.
+00:41:18  gatekeeper  NC-128  Non-required checks failed on PR #116 (not blocking): Linux, 3.8, 3.13, 3.9, Windows
+00:41:20  gatekeeper  NC-128  Verifier rejected the change: The previous attempt failed because the parameter 'F' was flagged as unused when renamed to 'f' without being used, but the diff now loops over 'f' and adds items, making it used. However, 'update_extend' is part of the public API of OrderedMultiDict, and renaming/changing its parameter F (which is part of **kwargs) violates the constraint 'Public API is off-limits: don't rename, remove or reorder public functions, methods, classes or parameters.' (or changes how keyword arguments are named/handled in the public method signature).
+00:41:21  gatekeeper  NC-128  Gate failed: The previous attempt failed because the parameter 'F' was flagged as unused when renamed to 'f' without being used, but the diff now loops over 'f' and adds items, making it used. However, 'update_extend' is part of the public API of OrderedMultiDict, and renaming/changing its parameter F (which is part of **kwargs) violates the constraint 'Public API is off-limits: don't rename, remove or reorder public functions, methods, classes or parameters.' (or changes how keyword arguments are named/handled in the public method signature).
+00:41:25  gatekeeper  NC-128  Skipped after 2 attempt(s): The previous attempt failed because the parameter 'F' was flagged as unused when renamed to 'f' without being used, but the diff now loops over 'f' and adds items, making it used. However, 'update_extend' is part of the public API of OrderedMultiDict, and renaming/changing its parameter F (which is part of **kwargs) violates the constraint 'Public API is off-limits: don't rename, remove or reorder public functions, methods, classes or parameters.' (or changes how keyword arguments are named/handled in the public method signature).
+00:41:27  scout       NC-131  NC-131 moved after a merge: SonarQube now reports it at boltons/urlutils.py:829-1319.
+00:42:45  planner     NC-131  Brief written for NC-131 (model).
+00:42:47  builder     NC-131  No remote work found; created nightcrew/NC-131 from origin/main.
+00:42:47  builder     NC-131  Tirion started fixing python:S1940 (attempt 1).
+00:43:16  builder     NC-131  Tirion ended: done (completed).
+00:43:17  builder     NC-131  Committed 1 file(s) as 0eac263a.
+00:43:19  builder     NC-131  Tests passed in 2 s.
+00:43:22  gatekeeper  NC-131  Pushed nightcrew/NC-131 at 0eac263a.
+00:43:25  gatekeeper  NC-131  Opened PR #117: https://github.com/ishan5608/boltons-nightcrew/pull/117
+00:45:03  gatekeeper  NC-131  Non-required checks failed on PR #117 (not blocking): 3.9, 3.13, Linux, 3.8, Windows
+00:45:13  gatekeeper  NC-131  Verifier accepted the change.
+00:45:13  gatekeeper  NC-131  Required checks and the SonarQube gate passed on PR #117.
+00:45:20  gatekeeper  NC-131  Merged PR #117: https://github.com/ishan5608/boltons-nightcrew/pull/117
+00:45:21  scout       NC-003  NC-003 verified: SonarQube no longer reports it.
+00:45:21  scout       ------  Scan found 232 open issues, 0 hotspots; added 0 items, verified 1.
+00:45:21  scout       ------  232 open issues, 0 hotspots, coverage 88.7%, gate OK.
+00:45:22  scout       NC-133  SonarQube still hasn't analysed the merge to boltons/urlutils.py after 20 min; re-reading NC-133 anyway.
+00:45:22  scout       NC-133  NC-133 moved after a merge: SonarQube now reports it at boltons/urlutils.py:506-602.
+00:47:45  reporter    NC-131  Working on NC-131 at MERGED.
+00:49:45  planner     NC-133  Brief written for NC-133 (model).
+00:49:47  builder     NC-133  No remote work found; created nightcrew/NC-133 from origin/main.
+00:49:47  builder     NC-133  Tirion started fixing python:S7496 (attempt 1).
+00:50:26  builder     NC-133  Tirion ended: done (completed).
+00:50:26  builder     NC-133  Committed 1 file(s) as 358b56bf.
+00:50:28  builder     NC-133  Tests passed in 2 s.
+00:50:32  gatekeeper  NC-133  Pushed nightcrew/NC-133 at 358b56bf.
+00:50:35  gatekeeper  NC-133  Opened PR #118: https://github.com/ishan5608/boltons-nightcrew/pull/118
+00:51:43  gatekeeper  NC-133  Non-required checks failed on PR #118 (not blocking): Linux, 3.8, 3.9, 3.13, Windows
+00:51:52  gatekeeper  NC-133  Verifier accepted the change.
+00:51:52  gatekeeper  NC-133  Required checks and the SonarQube gate passed on PR #118.
+00:51:59  gatekeeper  NC-133  Merged PR #118: https://github.com/ishan5608/boltons-nightcrew/pull/118
+00:52:00  scout       ------  Scan found 231 open issues, 0 hotspots; added 0 items, verified 0.
+00:52:01  scout       ------  231 open issues, 0 hotspots, coverage 88.7%, gate OK.
+00:52:01  scout       NC-134  SonarQube still hasn't analysed the merge to boltons/urlutils.py after 20 min; re-reading NC-134 anyway.
+00:52:01  scout       NC-134  NC-134 moved after a merge: SonarQube now reports it at boltons/urlutils.py:603-669.
+00:56:45  planner     NC-134  Brief written for NC-134 (model).
+00:56:47  builder     NC-134  No remote work found; created nightcrew/NC-134 from origin/main.
+00:56:47  builder     NC-134  Tirion started fixing python:S3626 (attempt 1).
+00:57:15  builder     NC-134  Tirion ended: done (completed).
+00:57:15  builder     NC-134  Committed 1 file(s) as 63bbbe04.
+00:57:17  builder     NC-134  Tests passed in 2 s.
+00:57:21  gatekeeper  NC-134  Pushed nightcrew/NC-134 at 63bbbe04.
+00:57:24  gatekeeper  NC-134  Opened PR #119: https://github.com/ishan5608/boltons-nightcrew/pull/119
+00:59:02  gatekeeper  NC-134  Non-required checks failed on PR #119 (not blocking): Linux, 3.13, 3.8, 3.9, Windows
+00:59:05  gatekeeper  NC-134  Verifier accepted the change.
+00:59:05  gatekeeper  NC-134  Required checks and the SonarQube gate passed on PR #119.
+00:59:11  gatekeeper  NC-134  Merged PR #119: https://github.com/ishan5608/boltons-nightcrew/pull/119
+00:59:12  scout       NC-133  NC-133 verified: SonarQube no longer reports it.
+00:59:12  scout       ------  Scan found 229 open issues, 0 hotspots; added 0 items, verified 1.
+00:59:13  scout       ------  229 open issues, 0 hotspots, coverage 88.7%, gate OK.
+00:59:13  scout       NC-136  SonarQube still hasn't analysed the merge to boltons/urlutils.py after 20 min; re-reading NC-136 anyway.
+00:59:14  scout       NC-136  NC-136 moved after a merge: SonarQube now reports it at boltons/urlutils.py:801-804.
+01:02:45  reporter    NC-134  Working on NC-134 at MERGED.
+01:03:46  planner     NC-136  Brief written for NC-136 (model).
+01:03:49  builder     NC-136  No remote work found; created nightcrew/NC-136 from origin/main.
+01:03:49  builder     NC-136  Tirion started fixing python:S6659 (attempt 1).
+01:04:36  builder     NC-136  Tirion ended: done (completed).
+01:04:36  builder     NC-136  Committed 1 file(s) as fcf07a13.
+01:04:39  builder     NC-136  Tests passed in 2 s.
+01:04:42  gatekeeper  NC-136  Pushed nightcrew/NC-136 at fcf07a13.
+01:04:45  gatekeeper  NC-136  Opened PR #120: https://github.com/ishan5608/boltons-nightcrew/pull/120
+01:05:52  gatekeeper  NC-136  Non-required checks failed on PR #120 (not blocking): 3.13, 3.9, 3.8, Linux, Windows
+01:06:04  gatekeeper  NC-136  Verifier accepted the change.
+01:06:04  gatekeeper  NC-136  Required checks and the SonarQube gate passed on PR #120.
+01:06:11  gatekeeper  NC-136  Merged PR #120: https://github.com/ishan5608/boltons-nightcrew/pull/120
+01:06:12  scout       NC-134  NC-134 verified: SonarQube no longer reports it.
+01:06:12  scout       ------  Scan found 227 open issues, 0 hotspots; added 0 items, verified 1.
+01:06:12  scout       ------  227 open issues, 0 hotspots, coverage 88.7%, gate OK.
+01:06:13  scout       NC-153  SonarQube still hasn't analysed the merge to boltons/urlutils.py after 20 min; re-reading NC-153 anyway.
+01:06:13  scout       NC-153  NC-153 moved after a merge: SonarQube now reports it at boltons/urlutils.py:1233-1233.
+01:10:48  planner     NC-153  Brief written for NC-153 (model).
+01:10:50  builder     NC-153  No remote work found; created nightcrew/NC-153 from origin/main.
+01:10:50  builder     NC-153  Tirion started fixing python:S117 (attempt 1).
+01:11:23  builder     NC-153  Tirion ended: done (completed).
+01:11:23  builder     NC-153  Committed 1 file(s) as 865f909e.
+01:11:25  builder     NC-153  Tests passed in 2 s.
+01:11:29  gatekeeper  NC-153  Pushed nightcrew/NC-153 at 865f909e.
+01:11:31  gatekeeper  NC-153  Opened PR #121: https://github.com/ishan5608/boltons-nightcrew/pull/121
+01:13:10  gatekeeper  NC-153  Non-required checks failed on PR #121 (not blocking): 3.13, Linux, 3.8, 3.9, Windows
+01:13:13  gatekeeper  NC-153  Verifier accepted the change.
+01:13:13  gatekeeper  NC-153  Required checks and the SonarQube gate passed on PR #121.
+01:13:21  gatekeeper  NC-153  Merged PR #121: https://github.com/ishan5608/boltons-nightcrew/pull/121
+01:13:22  scout       NC-136  NC-136 verified: SonarQube no longer reports it.
+01:13:22  scout       ------  Scan found 225 open issues, 0 hotspots; added 0 items, verified 1.
+01:13:22  scout       ------  225 open issues, 0 hotspots, coverage 88.7%, gate OK.
+01:13:23  scout       NC-004  NC-004 moved after a merge: SonarQube now reports it at boltons/cacheutils.py:301-301.
+01:17:46  reporter    NC-004  Working on NC-004 at QUEUED.
+01:17:51  planner     NC-004  Brief written for NC-004 (model).
+01:17:53  builder     NC-004  No remote work found; created nightcrew/NC-004 from origin/main.
+01:17:53  builder     NC-004  Tirion started fixing python:S117 (attempt 1).
+01:18:28  builder     NC-004  Tirion ended: done (completed).
+01:18:28  builder     NC-004  Committed 1 file(s) as cc6bfc1c.
+01:18:30  builder     NC-004  Tests passed in 2 s.
+01:18:34  gatekeeper  NC-004  Pushed nightcrew/NC-004 at cc6bfc1c.
+01:18:38  gatekeeper  NC-004  Opened PR #122: https://github.com/ishan5608/boltons-nightcrew/pull/122
+01:19:45  gatekeeper  NC-004  Non-required checks failed on PR #122 (not blocking): 3.9, 3.8, Linux, 3.13, Windows
+01:19:50  gatekeeper  NC-004  Verifier accepted the change.
+01:19:50  gatekeeper  NC-004  Required checks and the SonarQube gate passed on PR #122.
+01:19:56  gatekeeper  NC-004  Merged PR #122: https://github.com/ishan5608/boltons-nightcrew/pull/122
+01:19:56  scout       NC-153  NC-153 verified: SonarQube no longer reports it.
+01:19:56  scout       ------  Scan found 224 open issues, 0 hotspots; added 0 items, verified 1.
+01:19:56  scout       ------  224 open issues, 0 hotspots, coverage 88.7%, gate OK.
+01:19:57  scout       NC-006  NC-006 waits for SonarQube to analyse the merge to boltons/cacheutils.py at 01:19:53; working on other items meanwhile.
+01:19:57  scout       NC-007  NC-007 waits for SonarQube to analyse the merge to boltons/cacheutils.py at 01:19:53; working on other items meanwhile.
+01:24:45  planner     NC-012  Brief written for NC-012 (model).
+01:24:48  builder     NC-012  No remote work found; created nightcrew/NC-012 from origin/main.
+01:24:48  builder     NC-012  Tirion started fixing python:S3626 (attempt 1).
+01:25:55  builder     NC-012  Tirion ended: done (completed).
+01:25:55  builder     NC-012  Committed 1 file(s) as 40f1834e.
+01:25:58  builder     NC-012  Tests passed in 2 s.
+01:26:02  gatekeeper  NC-012  Pushed nightcrew/NC-012 at 40f1834e.
+01:26:05  gatekeeper  NC-012  Opened PR #123: https://github.com/ishan5608/boltons-nightcrew/pull/123
+01:27:13  gatekeeper  NC-012  Non-required checks failed on PR #123 (not blocking): 3.9, 3.8, 3.13, Linux, Windows
+01:27:15  gatekeeper  NC-012  Verifier accepted the change.
+01:27:15  gatekeeper  NC-012  Required checks and the SonarQube gate passed on PR #123.
+01:27:24  gatekeeper  NC-012  Merged PR #123: https://github.com/ishan5608/boltons-nightcrew/pull/123
+01:27:25  scout       ------  Scan found 223 open issues, 0 hotspots; added 0 items, verified 0.
+01:27:25  scout       ------  223 open issues, 0 hotspots, coverage 88.7%, gate OK.
+01:27:26  scout       NC-006  NC-006 moved after a merge: SonarQube now reports it at boltons/cacheutils.py:714-714.
+01:31:47  planner     NC-006  Brief written for NC-006 (model).
+01:31:49  builder     NC-006  No remote work found; created nightcrew/NC-006 from origin/main.
+01:31:49  builder     NC-006  Tirion started fixing python:S3626 (attempt 1).
+01:32:29  builder     NC-006  Tirion ended: done (completed).
+01:32:29  builder     NC-006  Committed 1 file(s) as e8ed0c25.
+01:32:31  builder     NC-006  Tests passed in 2 s.
+01:32:35  gatekeeper  NC-006  Pushed nightcrew/NC-006 at e8ed0c25.
+01:32:38  gatekeeper  NC-006  Opened PR #124: https://github.com/ishan5608/boltons-nightcrew/pull/124
+01:32:46  reporter    NC-006  Working on NC-006 at PR_OPEN.
+01:34:16  gatekeeper  NC-006  Non-required checks failed on PR #124 (not blocking): 3.8, Linux, 3.9, 3.13, Windows
+01:34:19  gatekeeper  NC-006  Verifier accepted the change.
+01:34:19  gatekeeper  NC-006  Required checks and the SonarQube gate passed on PR #124.
+01:34:25  gatekeeper  NC-006  Merged PR #124: https://github.com/ishan5608/boltons-nightcrew/pull/124
+01:34:26  scout       NC-012  NC-012 verified: SonarQube no longer reports it.
+01:34:26  scout       ------  Scan found 222 open issues, 0 hotspots; added 0 items, verified 1.
+01:34:26  scout       ------  222 open issues, 0 hotspots, coverage 88.7%, gate OK.
+01:34:27  scout       NC-025  NC-025 skipped: already fixed on main (SonarQube closed it after the merge to boltons/fileutils.py at 18:31:54).
+01:34:28  scout       NC-028  NC-028 moved after a merge: SonarQube now reports it at boltons/fileutils.py:69-301.
+01:38:48  planner     NC-028  Brief written for NC-028 (model).
+01:38:51  builder     NC-028  No remote work found; created nightcrew/NC-028 from origin/main.
+01:38:51  builder     NC-028  Tirion started fixing python:S3626 (attempt 1).
+01:39:27  builder     NC-028  Tirion ended: done (completed).
+01:39:28  builder     NC-028  Committed 1 file(s) as d15f139e.
+01:39:30  builder     NC-028  Tests passed in 2 s.
+01:39:34  gatekeeper  NC-028  Pushed nightcrew/NC-028 at d15f139e.
+01:39:37  gatekeeper  NC-028  Opened PR #125: https://github.com/ishan5608/boltons-nightcrew/pull/125
+01:41:16  gatekeeper  NC-028  Non-required checks failed on PR #125 (not blocking): 3.8, Linux, 3.9, 3.13, Windows
+01:41:21  gatekeeper  NC-028  Verifier accepted the change.
+01:41:21  gatekeeper  NC-028  Required checks and the SonarQube gate passed on PR #125.
+01:41:27  gatekeeper  NC-028  Merged PR #125: https://github.com/ishan5608/boltons-nightcrew/pull/125
+01:41:28  scout       NC-006  NC-006 verified: SonarQube no longer reports it.
+01:41:28  scout       ------  Scan found 221 open issues, 0 hotspots; added 0 items, verified 1.
+01:41:28  scout       ------  221 open issues, 0 hotspots, coverage 88.7%, gate OK.
+01:41:29  scout       NC-007  NC-007 moved after a merge: SonarQube now reports it at boltons/cacheutils.py:804-804.
+01:45:47  planner     NC-007  Brief written for NC-007 (model).
+01:45:49  builder     NC-007  No remote work found; created nightcrew/NC-007 from origin/main.
+01:45:49  builder     NC-007  Tirion started fixing python:S1481 (attempt 1).
+01:46:28  builder     NC-007  Tirion ended: done (completed).
+01:46:28  builder     NC-007  Committed 1 file(s) as 84693b6d.
+01:46:30  builder     NC-007  Tests passed in 2 s.
+01:46:34  gatekeeper  NC-007  Pushed nightcrew/NC-007 at 84693b6d.
+01:46:36  gatekeeper  NC-007  Opened PR #126: https://github.com/ishan5608/boltons-nightcrew/pull/126
+01:47:46  reporter    NC-007  Working on NC-007 at PR_OPEN.
+01:48:23  gatekeeper  NC-007  Non-required checks failed on PR #126 (not blocking): 3.9, Linux, 3.8, 3.13, Windows
+01:48:33  gatekeeper  NC-007  Verifier accepted the change.
+01:48:33  gatekeeper  NC-007  Required checks and the SonarQube gate passed on PR #126.
+01:48:44  gatekeeper  NC-007  Merged PR #126: https://github.com/ishan5608/boltons-nightcrew/pull/126
+01:48:46  scout       NC-028  NC-028 verified: SonarQube no longer reports it.
+01:48:46  scout       ------  Scan found 217 open issues, 0 hotspots; added 0 items, verified 1.
+01:48:46  scout       ------  217 open issues, 0 hotspots, coverage 88.8%, gate OK.
+01:48:47  scout       NC-029  NC-029 skipped: already fixed on main (SonarQube closed it after the merge to boltons/fileutils.py at 01:41:25).
+01:48:48  scout       NC-030  NC-030 moved after a merge: SonarQube now reports it at boltons/fileutils.py:433-723.
+01:52:52  planner     NC-030  Brief written for NC-030 (model).
+01:52:58  builder     NC-030  No remote work found; created nightcrew/NC-030 from origin/main.
+01:52:58  builder     NC-030  Tirion started fixing python:S3626 (attempt 1).
+01:53:58  builder     NC-030  Tirion ended: done (completed).
+01:53:58  builder     NC-030  Committed 1 file(s) as dbdeaac2.
+01:54:01  builder     NC-030  Tests passed in 3 s.
+01:54:07  gatekeeper  NC-030  Pushed nightcrew/NC-030 at dbdeaac2.
+01:54:10  gatekeeper  NC-030  Opened PR #127: https://github.com/ishan5608/boltons-nightcrew/pull/127
+01:55:55  gatekeeper  NC-030  Non-required checks failed on PR #127 (not blocking): 3.9, 3.8, 3.13, Linux, Windows
+01:55:59  gatekeeper  NC-030  Verifier accepted the change.
+01:55:59  gatekeeper  NC-030  Required checks and the SonarQube gate passed on PR #127.
+01:56:06  gatekeeper  NC-030  Merged PR #127: https://github.com/ishan5608/boltons-nightcrew/pull/127
+01:56:10  scout       NC-007  NC-007 verified: SonarQube no longer reports it.
+01:56:10  scout       ------  Scan found 216 open issues, 0 hotspots; added 0 items, verified 1.
+01:56:10  scout       ------  216 open issues, 0 hotspots, coverage 88.8%, gate OK.
+01:56:10  scout       NC-031  NC-031 waits for SonarQube to analyse the merge to boltons/fileutils.py at 01:56:03; working on other items meanwhile.
+01:59:47  planner     NC-045  Brief written for NC-045 (model).
+01:59:50  builder     NC-045  No remote work found; created nightcrew/NC-045 from origin/main.
+01:59:50  builder     NC-045  Tirion started fixing python:S7492 (attempt 1).
+02:00:27  builder     NC-045  Tirion ended: done (completed).
+02:00:27  builder     NC-045  Committed 1 file(s) as ea7f676f.
+02:00:30  builder     NC-045  Tests passed in 2 s.
+02:00:35  gatekeeper  NC-045  Pushed nightcrew/NC-045 at ea7f676f.
+02:00:39  gatekeeper  NC-045  Opened PR #128: https://github.com/ishan5608/boltons-nightcrew/pull/128
+02:02:21  gatekeeper  NC-045  Non-required checks failed on PR #128 (not blocking): 3.8, 3.13, 3.9, Linux, Windows
+02:02:26  gatekeeper  NC-045  Verifier accepted the change.
+02:02:26  gatekeeper  NC-045  Required checks and the SonarQube gate passed on PR #128.
+02:02:35  gatekeeper  NC-045  Merged PR #128: https://github.com/ishan5608/boltons-nightcrew/pull/128
+02:02:36  scout       NC-030  NC-030 verified: SonarQube no longer reports it.
+02:02:36  scout       ------  Scan found 211 open issues, 0 hotspots; added 0 items, verified 1.
+02:02:36  scout       ------  211 open issues, 0 hotspots, coverage 88.7%, gate OK.
+02:02:37  scout       NC-031  NC-031 skipped: already fixed on main (SonarQube closed it after the merge to boltons/fileutils.py at 01:56:03).
+02:02:38  scout       NC-055  NC-055 moved after a merge: SonarQube now reports it at boltons/iterutils.py:381-1585.
+02:02:46  reporter    NC-045  Working on NC-045 at MERGED.
+02:06:48  planner     NC-055  Brief written for NC-055 (model).
+02:06:51  builder     NC-055  No remote work found; created nightcrew/NC-055 from origin/main.
+02:06:51  builder     NC-055  Tirion started fixing python:S3626 (attempt 1).
+02:07:38  builder     NC-055  Tirion ended: done (completed).
+02:07:38  builder     NC-055  Committed 1 file(s) as 65484362.
+02:07:40  builder     NC-055  Tests passed in 2 s.
+02:07:46  gatekeeper  NC-055  Pushed nightcrew/NC-055 at 65484362.
+02:07:49  gatekeeper  NC-055  Opened PR #129: https://github.com/ishan5608/boltons-nightcrew/pull/129
+02:08:59  gatekeeper  NC-055  Non-required checks failed on PR #129 (not blocking): 3.8, 3.9, Linux, 3.13, Windows
+02:09:02  gatekeeper  NC-055  Verifier accepted the change.
+02:09:02  gatekeeper  NC-055  Required checks and the SonarQube gate passed on PR #129.
+02:09:10  gatekeeper  NC-055  Merged PR #129: https://github.com/ishan5608/boltons-nightcrew/pull/129
+02:09:12  scout       NC-045  NC-045 verified: SonarQube no longer reports it.
+02:09:12  scout       ------  Scan found 208 open issues, 0 hotspots; added 0 items, verified 1.
+02:09:12  scout       ------  208 open issues, 0 hotspots, coverage 88.7%, gate OK.
+02:09:13  scout       NC-058  NC-058 waits for SonarQube to analyse the merge to boltons/iterutils.py at 02:09:07; working on other items meanwhile.
+02:09:13  scout       NC-059  NC-059 waits for SonarQube to analyse the merge to boltons/iterutils.py at 02:09:07; working on other items meanwhile.
+02:09:14  scout       NC-060  NC-060 waits for SonarQube to analyse the merge to boltons/iterutils.py at 02:09:07; working on other items meanwhile.
+02:09:15  scout       NC-071  NC-071 moved after a merge: SonarQube now reports it at boltons/jsonutils.py:302-302.
+02:13:48  planner     NC-071  Brief written for NC-071 (model).
+02:13:51  builder     NC-071  No remote work found; created nightcrew/NC-071 from origin/main.
+02:13:51  builder     NC-071  Tirion started fixing python:S3626 (attempt 1).
+02:14:40  builder     NC-071  Tirion ended: done (completed).
+02:14:40  builder     NC-071  Committed 1 file(s) as 0768e138.
+02:14:42  builder     NC-071  Tests passed in 2 s.
+02:14:47  gatekeeper  NC-071  Pushed nightcrew/NC-071 at 0768e138.
+02:14:50  gatekeeper  NC-071  Opened PR #130: https://github.com/ishan5608/boltons-nightcrew/pull/130
+02:16:30  gatekeeper  NC-071  Non-required checks failed on PR #130 (not blocking): 3.9, 3.13, 3.8, Linux, Windows
+02:16:33  gatekeeper  NC-071  Verifier accepted the change.
+02:16:33  gatekeeper  NC-071  Required checks and the SonarQube gate passed on PR #130.
+02:16:40  gatekeeper  NC-071  Merged PR #130: https://github.com/ishan5608/boltons-nightcrew/pull/130
+02:16:41  scout       ------  Scan found 207 open issues, 0 hotspots; added 0 items, verified 0.
+02:16:42  scout       ------  207 open issues, 0 hotspots, coverage 88.7%, gate OK.
+02:16:43  scout       NC-058  NC-058 moved after a merge: SonarQube now reports it at boltons/iterutils.py:241-241.
+02:17:46  reporter    NC-071  Working on NC-071 at MERGED.
+02:20:49  planner     NC-058  Brief written for NC-058 (model).
+02:20:51  builder     NC-058  No remote work found; created nightcrew/NC-058 from origin/main.
+02:20:51  builder     NC-058  Tirion started fixing python:S9407 (attempt 1).
+02:21:19  builder     NC-058  Tirion ended: done (completed).
+02:21:19  builder     NC-058  Committed 1 file(s) as 0902c7bd.
+02:21:21  builder     NC-058  Tests passed in 2 s.
+02:21:26  gatekeeper  NC-058  Pushed nightcrew/NC-058 at 0902c7bd.
+02:21:29  gatekeeper  NC-058  Opened PR #131: https://github.com/ishan5608/boltons-nightcrew/pull/131
+02:23:10  gatekeeper  NC-058  Non-required checks failed on PR #131 (not blocking): 3.9, 3.8, Linux, 3.13, Windows
+02:23:15  gatekeeper  NC-058  Verifier accepted the change.
+02:23:15  gatekeeper  NC-058  Required checks and the SonarQube gate passed on PR #131.
+02:23:23  gatekeeper  NC-058  Merged PR #131: https://github.com/ishan5608/boltons-nightcrew/pull/131
+02:23:24  scout       NC-071  NC-071 verified: SonarQube no longer reports it.
+02:23:24  scout       ------  Scan found 206 open issues, 0 hotspots; added 0 items, verified 1.
+02:23:24  scout       ------  206 open issues, 0 hotspots, coverage 88.7%, gate OK.
+02:27:59  planner     NC-081  Brief written for NC-081 (model).
+02:28:01  builder     NC-081  No remote work found; created nightcrew/NC-081 from origin/main.
+02:28:01  builder     NC-081  Tirion started fixing python:S1481 (attempt 1).
+02:28:46  builder     NC-081  Tirion ended: done (completed).
+02:28:46  builder     NC-081  Committed 1 file(s) as 408bf110.
+02:28:48  builder     NC-081  Tests passed in 2 s.
+02:28:53  gatekeeper  NC-081  Pushed nightcrew/NC-081 at 408bf110.
+02:28:55  gatekeeper  NC-081  Opened PR #132: https://github.com/ishan5608/boltons-nightcrew/pull/132
+02:30:35  gatekeeper  NC-081  Non-required checks failed on PR #132 (not blocking): 3.9, Linux, 3.8, 3.13, Windows
+02:30:39  gatekeeper  NC-081  Verifier accepted the change.
+02:30:39  gatekeeper  NC-081  Required checks and the SonarQube gate passed on PR #132.
+02:30:47  gatekeeper  NC-081  Merged PR #132: https://github.com/ishan5608/boltons-nightcrew/pull/132
+02:30:47  scout       NC-058  NC-058 verified: SonarQube no longer reports it.
+02:30:47  scout       ------  Scan found 205 open issues, 0 hotspots; added 0 items, verified 1.
+02:30:48  scout       ------  205 open issues, 0 hotspots, coverage 88.7%, gate OK.
+02:30:48  scout       NC-059  NC-059 moved after a merge: SonarQube now reports it at boltons/iterutils.py:268-268.
+02:32:46  reporter    NC-081  Working on NC-081 at MERGED.
+02:34:47  planner     NC-059  Brief written for NC-059 (model).
+02:34:50  builder     NC-059  No remote work found; created nightcrew/NC-059 from origin/main.
+02:34:50  builder     NC-059  Tirion started fixing python:S7498 (attempt 1).
+02:35:36  builder     NC-059  Tirion ended: done (completed).
+02:35:36  builder     NC-059  Committed 1 file(s) as 65e6a5b0.
+02:35:38  builder     NC-059  Tests passed in 2 s.
+02:35:43  gatekeeper  NC-059  Pushed nightcrew/NC-059 at 65e6a5b0.
+02:35:46  gatekeeper  NC-059  Opened PR #133: https://github.com/ishan5608/boltons-nightcrew/pull/133
+02:37:27  gatekeeper  NC-059  Non-required checks failed on PR #133 (not blocking): 3.13, 3.8, 3.9, Linux, Windows
+02:37:32  gatekeeper  NC-059  Verifier accepted the change.
+02:37:32  gatekeeper  NC-059  Required checks and the SonarQube gate passed on PR #133.
+02:37:39  gatekeeper  NC-059  Merged PR #133: https://github.com/ishan5608/boltons-nightcrew/pull/133
+02:37:40  scout       ------  Scan found 204 open issues, 0 hotspots; added 0 items, verified 0.
+02:37:41  scout       ------  204 open issues, 0 hotspots, coverage 88.7%, gate OK.
+02:37:41  scout       NC-060  SonarQube still hasn't analysed the merge to boltons/iterutils.py after 20 min; re-reading NC-060 anyway.
+02:37:42  scout       NC-060  NC-060 moved after a merge: SonarQube now reports it at boltons/iterutils.py:169-955.
+02:41:49  planner     NC-060  Brief written for NC-060 (model).
+02:41:51  builder     NC-060  No remote work found; created nightcrew/NC-060 from origin/main.
+02:41:51  builder     NC-060  Tirion started fixing python:S3626 (attempt 1).
+02:42:41  builder     NC-060  Tirion ended: done (completed).
+02:42:41  builder     NC-060  Committed 1 file(s) as a5d529fe.
+02:42:43  builder     NC-060  Tests passed in 3 s.
+02:42:48  gatekeeper  NC-060  Pushed nightcrew/NC-060 at a5d529fe.
+02:42:51  gatekeeper  NC-060  Opened PR #134: https://github.com/ishan5608/boltons-nightcrew/pull/134
+02:43:58  gatekeeper  NC-060  Non-required checks failed on PR #134 (not blocking): 3.8, 3.9, Linux, 3.13, Windows
+02:44:01  gatekeeper  NC-060  Verifier accepted the change.
+02:44:01  gatekeeper  NC-060  Required checks and the SonarQube gate passed on PR #134.
+02:44:09  gatekeeper  NC-060  Merged PR #134: https://github.com/ishan5608/boltons-nightcrew/pull/134
+02:44:10  scout       NC-059  NC-059 verified: SonarQube no longer reports it.
+02:44:10  scout       ------  Scan found 203 open issues, 0 hotspots; added 0 items, verified 1.
+02:44:11  scout       ------  203 open issues, 0 hotspots, coverage 88.7%, gate OK.
+02:44:12  scout       NC-082  NC-082 moved after a merge: SonarQube now reports it at boltons/setutils.py:658-658.
+02:47:47  reporter    NC-060  Working on NC-060 at MERGED.
+02:48:48  planner     NC-082  Brief written for NC-082 (model).
+02:48:50  builder     NC-082  No remote work found; created nightcrew/NC-082 from origin/main.
+02:48:50  builder     NC-082  Tirion started fixing python:S1940 (attempt 1).
+02:49:53  builder     NC-082  Tirion ended: done (completed).
+02:49:53  builder     NC-082  Committed 1 file(s) as 6fdd2342.
+02:49:56  builder     NC-082  Tests passed in 3 s.
+02:50:00  gatekeeper  NC-082  Pushed nightcrew/NC-082 at 6fdd2342.
+02:50:03  gatekeeper  NC-082  Opened PR #135: https://github.com/ishan5608/boltons-nightcrew/pull/135
+02:51:43  gatekeeper  NC-082  Non-required checks failed on PR #135 (not blocking): 3.8, Linux, 3.13, 3.9, Windows
+02:51:48  gatekeeper  NC-082  Verifier accepted the change.
+02:51:48  gatekeeper  NC-082  Required checks and the SonarQube gate passed on PR #135.
+02:51:55  gatekeeper  NC-082  Merged PR #135: https://github.com/ishan5608/boltons-nightcrew/pull/135
+02:51:56  scout       ------  Scan found 202 open issues, 0 hotspots; added 0 items, verified 0.
+02:51:57  scout       ------  202 open issues, 0 hotspots, coverage 88.8%, gate OK.
+02:51:57  scout       NC-083  NC-083 waits for SonarQube to analyse the merge to boltons/setutils.py at 02:51:52; working on other items meanwhile.
+02:51:57  scout       NC-085  NC-085 waits for SonarQube to analyse the merge to boltons/setutils.py at 02:51:52; working on other items meanwhile.
+02:51:57  scout       NC-086  NC-086 waits for SonarQube to analyse the merge to boltons/setutils.py at 02:51:52; working on other items meanwhile.
+02:51:58  scout       NC-089  NC-089 moved after a merge: SonarQube now reports it at boltons/socketutils.py:492-590.
+02:55:47  planner     NC-089  Brief written for NC-089 (model).
+02:55:50  builder     NC-089  No remote work found; created nightcrew/NC-089 from origin/main.
+02:55:50  builder     NC-089  Tirion started fixing python:S3626 (attempt 1).
+02:56:42  builder     NC-089  Tirion ended: done (completed).
+02:56:42  builder     NC-089  Committed 1 file(s) as 253d34ff.
+02:56:45  builder     NC-089  Tests passed in 2 s.
+02:56:49  gatekeeper  NC-089  Pushed nightcrew/NC-089 at 253d34ff.
+02:56:52  gatekeeper  NC-089  Opened PR #136: https://github.com/ishan5608/boltons-nightcrew/pull/136
+02:58:31  gatekeeper  NC-089  Non-required checks failed on PR #136 (not blocking): 3.8, 3.9, 3.13, Linux, Windows
+02:58:36  gatekeeper  NC-089  Verifier accepted the change.
+02:58:36  gatekeeper  NC-089  Required checks and the SonarQube gate passed on PR #136.
+02:58:44  gatekeeper  NC-089  Merged PR #136: https://github.com/ishan5608/boltons-nightcrew/pull/136
+02:58:45  scout       NC-082  NC-082 verified: SonarQube no longer reports it.
+02:58:45  scout       ------  Scan found 201 open issues, 0 hotspots; added 0 items, verified 1.
+02:58:45  scout       ------  201 open issues, 0 hotspots, coverage 88.8%, gate OK.
+02:58:46  scout       NC-083  NC-083 moved after a merge: SonarQube now reports it at boltons/setutils.py:962-962.
+03:02:47  reporter    NC-083  Working on NC-083 at QUEUED.
+03:02:47  planner     NC-083  Brief written for NC-083 (model).
+03:02:50  builder     NC-083  No remote work found; created nightcrew/NC-083 from origin/main.
+03:02:50  builder     NC-083  Tirion started fixing python:S1481 (attempt 1).
+03:04:35  builder     NC-083  Tirion ended: done (completed).
+03:04:35  builder     NC-083  Committed 1 file(s) as 5cfe0a1e.
+03:04:37  builder     NC-083  Tests passed in 2 s.
+03:04:41  gatekeeper  NC-083  Pushed nightcrew/NC-083 at 5cfe0a1e.
+03:04:44  gatekeeper  NC-083  Opened PR #137: https://github.com/ishan5608/boltons-nightcrew/pull/137
+03:06:23  gatekeeper  NC-083  Non-required checks failed on PR #137 (not blocking): 3.8, 3.9, Linux, 3.13, Windows
+03:06:26  gatekeeper  NC-083  Verifier rejected the change: The brief specifically asked to remove the unused 'self' variable at line 962 within the difference_update method, but the agent changed 'self -= other' to 'operator.isub(self, other) # mutates self in place' instead of removing an unused variable or keeping the statement correctly without assigning/referencing an unused variable.
+03:06:27  gatekeeper  NC-083  Gate failed: The brief specifically asked to remove the unused 'self' variable at line 962 within the difference_update method, but the agent changed 'self -= other' to 'operator.isub(self, other) # mutates self in place' instead of removing an unused variable or keeping the statement correctly without assigning/referencing an unused variable.
+03:06:27  gatekeeper  NC-083  Sending NC-083 back to the Builder (attempt 2): The brief specifically asked to remove the unused 'self' variable at line 962 within the difference_update method, but the agent changed 'self -= other' to 'operator.isub(self, other) # mutates self in place' instead of removing an unused variable or keeping the statement correctly without assigning/referencing an unused variable.
+03:06:27  builder     NC-083  Reworking nightcrew/NC-083 on top of 5cfe0a1e: The brief specifically asked to remove the unused 'self' variable at line 962 within the difference_update method, but the agent changed 'self -= other' to 'operator.isub(self, other) # mutates self in place' instead of removing an unused variable or keeping the statement correctly without assigning/referencing an unused variable.
+03:06:27  builder     NC-083  Tirion started fixing python:S1481 (attempt 2).
+03:07:46  builder     NC-083  Tirion ended: done (completed).
+03:07:46  builder     NC-083  Skipped after 2 attempt(s): Tirion finished without changing any file
+03:07:50  gatekeeper  NC-083  Closed PR #137 because NC-083 was skipped.
+03:09:51  planner     NC-085  Brief written for NC-085 (model).
+03:09:53  builder     NC-085  No remote work found; created nightcrew/NC-085 from origin/main.
+03:09:53  builder     NC-085  Tirion started fixing python:S7498 (attempt 1).
+03:10:32  builder     NC-085  Tirion ended: done (completed).
+03:10:32  builder     NC-085  Committed 1 file(s) as b3054dc1.
+03:10:34  builder     NC-085  Tests passed in 2 s.
+03:10:39  gatekeeper  NC-085  Pushed nightcrew/NC-085 at b3054dc1.
+03:10:42  gatekeeper  NC-085  Opened PR #138: https://github.com/ishan5608/boltons-nightcrew/pull/138
+03:12:21  gatekeeper  NC-085  Non-required checks failed on PR #138 (not blocking): 3.8, 3.13, Linux, 3.9, Windows
+03:12:23  gatekeeper  NC-085  Verifier accepted the change.
+03:12:23  gatekeeper  NC-085  Required checks and the SonarQube gate passed on PR #138.
+03:12:30  gatekeeper  NC-085  Merged PR #138: https://github.com/ishan5608/boltons-nightcrew/pull/138
+03:12:31  scout       NC-089  NC-089 verified: SonarQube no longer reports it.
+03:12:31  scout       ------  Scan found 197 open issues, 0 hotspots; added 0 items, verified 1.
+03:12:32  scout       ------  197 open issues, 0 hotspots, coverage 88.8%, gate OK.
+03:12:32  scout       NC-086  SonarQube still hasn't analysed the merge to boltons/setutils.py after 20 min; re-reading NC-086 anyway.
+03:16:48  planner     NC-086  Brief written for NC-086 (model).
+03:16:50  builder     NC-086  No remote work found; created nightcrew/NC-086 from origin/main.
+03:16:50  builder     NC-086  Tirion started fixing python:S3626 (attempt 1).
+03:17:25  builder     NC-086  Tirion ended: done (completed).
+03:17:25  builder     NC-086  Committed 1 file(s) as 7e327ab5.
+03:17:27  builder     NC-086  Tests passed in 2 s.
+03:17:32  gatekeeper  NC-086  Pushed nightcrew/NC-086 at 7e327ab5.
+03:17:35  gatekeeper  NC-086  Opened PR #139: https://github.com/ishan5608/boltons-nightcrew/pull/139
+03:17:47  reporter    NC-086  Working on NC-086 at PR_OPEN.
+03:19:14  gatekeeper  NC-086  Non-required checks failed on PR #139 (not blocking): 3.13, Linux, 3.8, 3.9, Windows
+03:19:23  gatekeeper  NC-086  Verifier accepted the change.
+03:19:23  gatekeeper  NC-086  Required checks and the SonarQube gate passed on PR #139.
+03:19:30  gatekeeper  NC-086  Merged PR #139: https://github.com/ishan5608/boltons-nightcrew/pull/139
+03:19:31  scout       NC-085  NC-085 verified: SonarQube no longer reports it.
+03:19:31  scout       ------  Scan found 196 open issues, 0 hotspots; added 0 items, verified 1.
+03:19:31  scout       ------  196 open issues, 0 hotspots, coverage 88.8%, gate OK.
+03:19:32  scout       NC-090  NC-090 moved after a merge: SonarQube now reports it at boltons/socketutils.py:582-600.
+03:23:52  planner     NC-090  Brief written for NC-090 (model).
+03:23:55  builder     NC-090  No remote work found; created nightcrew/NC-090 from origin/main.
+03:23:55  builder     NC-090  Tirion started fixing python:S9154 (attempt 1).
+03:24:28  builder     NC-090  Tirion ended: done (completed).
+03:24:28  builder     NC-090  Committed 1 file(s) as 8d27e74f.
+03:24:31  builder     NC-090  Tests passed in 2 s.
+03:24:35  gatekeeper  NC-090  Pushed nightcrew/NC-090 at 8d27e74f.
+03:24:38  gatekeeper  NC-090  Opened PR #140: https://github.com/ishan5608/boltons-nightcrew/pull/140
+03:26:21  gatekeeper  NC-090  Non-required checks failed on PR #140 (not blocking): 3.8, 3.13, 3.9, Linux, Windows
+03:26:29  gatekeeper  NC-090  Verifier accepted the change.
+03:26:29  gatekeeper  NC-090  Required checks and the SonarQube gate passed on PR #140.
+03:26:36  gatekeeper  NC-090  Merged PR #140: https://github.com/ishan5608/boltons-nightcrew/pull/140
+03:26:37  scout       ------  Scan found 194 open issues, 0 hotspots; added 0 items, verified 0.
+03:26:37  scout       ------  194 open issues, 0 hotspots, coverage 88.8%, gate OK.
+03:26:37  scout       NC-091  NC-091 waits for SonarQube to analyse the merge to boltons/socketutils.py at 03:26:33; working on other items meanwhile.
+03:30:52  planner     NC-117  Brief written for NC-117 (model).
+03:30:54  builder     NC-117  No remote work found; created nightcrew/NC-117 from origin/main.
+03:30:54  builder     NC-117  Tirion started fixing python:S1481 (attempt 1).
+03:31:27  builder     NC-117  Tirion ended: done (completed).
+03:31:27  builder     NC-117  Committed 1 file(s) as 066fae56.
+03:31:29  builder     NC-117  Tests passed in 2 s.
+03:31:33  gatekeeper  NC-117  Pushed nightcrew/NC-117 at 066fae56.
+03:31:35  gatekeeper  NC-117  Opened PR #141: https://github.com/ishan5608/boltons-nightcrew/pull/141
+03:32:46  gatekeeper  NC-117  Non-required checks failed on PR #141 (not blocking): 3.8, 3.9, Linux, 3.13, Windows
+03:32:47  reporter    NC-117  Working on NC-117 at PR_OPEN.
+03:32:50  gatekeeper  NC-117  Verifier accepted the change.
+03:32:50  gatekeeper  NC-117  Required checks and the SonarQube gate passed on PR #141.
+03:32:58  gatekeeper  NC-117  Merged PR #141: https://github.com/ishan5608/boltons-nightcrew/pull/141
+03:32:59  scout       NC-090  NC-090 verified: SonarQube no longer reports it.
+03:32:59  scout       ------  Scan found 192 open issues, 0 hotspots; added 0 items, verified 1.
+03:32:59  scout       ------  192 open issues, 0 hotspots, coverage 88.8%, gate OK.
+03:33:00  scout       NC-091  NC-091 skipped: already fixed on main (SonarQube closed it after the merge to boltons/socketutils.py at 03:26:33).
+03:33:00  scout       NC-118  NC-118 waits for SonarQube to analyse the merge to boltons/timeutils.py at 03:32:55; working on other items meanwhile.
+03:33:01  scout       NC-154  NC-154 moved after a merge: SonarQube now reports it at boltons/fileutils.py:530-532.
+03:37:54  planner     NC-154  Brief written for NC-154 (model).
+03:37:56  builder     NC-154  No remote work found; created nightcrew/NC-154 from origin/main.
+03:37:56  builder     NC-154  Tirion started fixing python:S9407 (attempt 1).
+03:38:28  builder     NC-154  Tirion ended: done (completed).
+03:38:28  builder     NC-154  Committed 1 file(s) as f0d44f2a.
+03:38:31  builder     NC-154  Tests passed in 2 s.
+03:38:35  gatekeeper  NC-154  Pushed nightcrew/NC-154 at f0d44f2a.
+03:38:38  gatekeeper  NC-154  Opened PR #142: https://github.com/ishan5608/boltons-nightcrew/pull/142
+03:39:50  gatekeeper  NC-154  Non-required checks failed on PR #142 (not blocking): Linux, 3.8, 3.13, 3.9, Windows
+03:39:54  gatekeeper  NC-154  Verifier accepted the change.
+03:39:54  gatekeeper  NC-154  Required checks and the SonarQube gate passed on PR #142.
+03:40:03  gatekeeper  NC-154  Merged PR #142: https://github.com/ishan5608/boltons-nightcrew/pull/142
+03:40:04  scout       NC-117  NC-117 verified: SonarQube no longer reports it.
+03:40:04  scout       ------  Scan found 191 open issues, 0 hotspots; added 0 items, verified 1.
+03:40:04  scout       ------  191 open issues, 0 hotspots, coverage 88.8%, gate OK.
+03:40:05  scout       NC-118  NC-118 moved after a merge: SonarQube now reports it at boltons/timeutils.py:470-470.
+03:44:49  planner     NC-118  Brief written for NC-118 (model).
+03:44:51  builder     NC-118  No remote work found; created nightcrew/NC-118 from origin/main.
+03:44:51  builder     NC-118  Tirion started fixing python:S3626 (attempt 1).
+03:45:29  builder     NC-118  Tirion ended: done (completed).
+03:45:29  builder     NC-118  Committed 1 file(s) as 8cefd011.
+03:45:31  builder     NC-118  Tests passed in 2 s.
+03:45:36  gatekeeper  NC-118  Pushed nightcrew/NC-118 at 8cefd011.
+03:45:39  gatekeeper  NC-118  Opened PR #143: https://github.com/ishan5608/boltons-nightcrew/pull/143
+03:46:47  gatekeeper  NC-118  Non-required checks failed on PR #143 (not blocking): Linux, 3.9, 3.8, 3.13, Windows
+03:46:49  gatekeeper  NC-118  Verifier accepted the change.
+03:46:49  gatekeeper  NC-118  Required checks and the SonarQube gate passed on PR #143.
+03:46:57  gatekeeper  NC-118  Merged PR #143: https://github.com/ishan5608/boltons-nightcrew/pull/143
+03:46:58  scout       ------  Scan found 190 open issues, 0 hotspots; added 0 items, verified 0.
+03:46:59  scout       ------  190 open issues, 0 hotspots, coverage 88.8%, gate OK.
+03:47:00  scout       NC-156  NC-156 moved after a merge: SonarQube now reports it at boltons/iterutils.py:167-167.
+03:47:47  reporter    NC-118  Working on NC-118 at MERGED.
+03:51:49  planner     NC-156  Brief written for NC-156 (model).
+03:51:52  builder     NC-156  No remote work found; created nightcrew/NC-156 from origin/main.
+03:51:52  builder     NC-156  Tirion started fixing python:S9407 (attempt 1).
+03:52:27  builder     NC-156  Tirion ended: done (completed).
+03:52:27  builder     NC-156  Committed 1 file(s) as 716d808e.
+03:52:29  builder     NC-156  Tests passed in 2 s.
+03:52:33  gatekeeper  NC-156  Pushed nightcrew/NC-156 at 716d808e.
+03:52:36  gatekeeper  NC-156  Opened PR #144: https://github.com/ishan5608/boltons-nightcrew/pull/144
+03:54:17  gatekeeper  NC-156  Non-required checks failed on PR #144 (not blocking): Linux, 3.8, 3.9, 3.13, Windows
+03:54:22  gatekeeper  NC-156  Verifier accepted the change.
+03:54:22  gatekeeper  NC-156  Required checks and the SonarQube gate passed on PR #144.
+03:54:29  gatekeeper  NC-156  Merged PR #144: https://github.com/ishan5608/boltons-nightcrew/pull/144
+03:54:29  scout       NC-118  NC-118 verified: SonarQube no longer reports it.
+03:54:29  scout       ------  Scan found 189 open issues, 0 hotspots; added 0 items, verified 1.
+03:54:30  scout       ------  189 open issues, 0 hotspots, coverage 88.8%, gate OK.
+03:58:54  planner     NC-157  Brief written for NC-157 (model).
+03:58:56  builder     NC-157  No remote work found; created nightcrew/NC-157 from origin/main.
+03:58:56  builder     NC-157  Tirion started fixing python:S9407 (attempt 1).
+03:59:28  builder     NC-157  Tirion ended: done (completed).
+03:59:28  builder     NC-157  Committed 1 file(s) as 5a168848.
+03:59:30  builder     NC-157  Tests passed in 2 s.
+03:59:35  gatekeeper  NC-157  Pushed nightcrew/NC-157 at 5a168848.
+03:59:38  gatekeeper  NC-157  Opened PR #145: https://github.com/ishan5608/boltons-nightcrew/pull/145
+04:01:18  gatekeeper  NC-157  Non-required checks failed on PR #145 (not blocking): 3.13, 3.8, 3.9, Linux, Windows
+04:01:20  gatekeeper  NC-157  Verifier accepted the change.
+04:01:20  gatekeeper  NC-157  Required checks and the SonarQube gate passed on PR #145.
+04:01:27  gatekeeper  NC-157  Merged PR #145: https://github.com/ishan5608/boltons-nightcrew/pull/145
+04:01:28  scout       NC-156  NC-156 verified: SonarQube no longer reports it.
+04:01:28  scout       ------  Scan found 188 open issues, 0 hotspots; added 0 items, verified 1.
+04:01:28  scout       ------  188 open issues, 0 hotspots, coverage 88.8%, gate OK.
+04:01:28  crew        ------  Queue empty: rescanning every 30 min for up to 60 min.
+04:02:47  reporter    NC-157  Working on NC-157 at MERGED.
+04:17:48  reporter    NC-157  Working on NC-157 at MERGED.
+04:31:30  scout       NC-157  NC-157 verified: SonarQube no longer reports it.
+04:31:30  scout       ------  Scan found 187 open issues, 0 hotspots; added 0 items, verified 1.
+04:31:31  scout       ------  187 open issues, 0 hotspots, coverage 88.8%, gate OK.
+04:32:48  reporter    NC-157  Working on NC-157 at VERIFIED.
+04:47:48  reporter    NC-157  Working on NC-157 at VERIFIED.
+05:01:33  scout       ------  Scan found 187 open issues, 0 hotspots; added 0 items, verified 0.
+05:01:34  scout       ------  187 open issues, 0 hotspots, coverage 88.8%, gate OK.
+05:01:34  crew        ------  Run 2026-12-21-2201 ended: queue empty for 60 min.
+05:01:41  reporter    ------  Morning report written (run_end): 44 merged, 8 skipped, 0 need a person, 0 still open; model text.
