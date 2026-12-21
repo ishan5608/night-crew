@@ -78,32 +78,53 @@ describe("plug-test helpers", () => {
   });
 });
 
-/** A fake crew: each start logs events; a kill or the STOP file ends it. */
-function fakePorts(opts: { exitEarly?: boolean } = {}) {
+/**
+ * A fake crew: each start logs events; a kill or the STOP file ends it. A restart logs its `resume` after
+ * `resumeDelayMs` (never with `neverResume`); like the real crew, one that sees STOP before it resumed refuses to start.
+ */
+function fakePorts(opts: { exitEarly?: boolean; resumeDelayMs?: number; neverResume?: boolean } = {}) {
   let clock = 0;
   let stop = false;
   const log: LogEvent[] = [];
   const out: string[] = [];
   const started: string[][] = [];
+  const resumesAtStop: number[] = [];
   let finish: (() => void) | undefined;
   let alive = false;
+  /** When the pending restart resume is due; undefined when none is pending. */
+  let resumeAt: number | undefined;
   const end = (): void => {
     alive = false;
+    resumeAt = undefined;
     finish?.();
+  };
+  const restartResumes = (): number => log.filter((e) => e.event === "resume" && e.data?.restart === true).length;
+  const flushResume = (): void => {
+    if (resumeAt === undefined || clock < resumeAt) return;
+    resumeAt = undefined;
+    log.push(ev("resume", { data: { restart: true } }));
   };
   const ports: PlugPorts = {
     start: (args) => {
       started.push([...args]);
       if (started.length === 1) log.push(ev("run_start"), ev("tirion_start", { item: "NC-1", attempt: 1 }));
-      else log.push(ev("restart_detected"), ev("resume", { data: { restart: true } }));
+      else {
+        log.push(ev("restart_detected"));
+        if (opts.neverResume !== true) resumeAt = clock + (opts.resumeDelayMs ?? 0);
+      }
       alive = true;
+      flushResume();
       const exited = new Promise<number | null>((r) => (finish = () => r(null)));
       return { pid: 100 + started.length, exited };
     },
     killGroup: async () => end(),
     sleep: async (ms) => {
       clock += ms;
-      if (alive && (stop || (opts.exitEarly === true && clock > 60_000))) {
+      if (!alive) return;
+      // "A STOP file exists": a crew that sees STOP before it resumed refuses to start.
+      if (stop && resumeAt !== undefined) return end();
+      flushResume();
+      if (stop || (opts.exitEarly === true && clock > 60_000)) {
         if (stop) log.push(ev("run_end"));
         end();
       }
@@ -115,6 +136,7 @@ function fakePorts(opts: { exitEarly?: boolean } = {}) {
     stopExists: () => false,
     liveLockPid: () => undefined,
     writeStop: () => {
+      resumesAtStop.push(restartResumes());
       stop = true;
     },
     removeStop: () => {
@@ -122,7 +144,7 @@ function fakePorts(opts: { exitEarly?: boolean } = {}) {
     },
     out: (line) => out.push(line),
   };
-  return { ports, out, started };
+  return { ports, out, started, resumesAtStop };
 }
 
 describe("runPlugTest", () => {
@@ -131,6 +153,32 @@ describe("runPlugTest", () => {
     expect(await runPlugTest({ kills: 2, minutes: 10 }, f.ports)).toBe(0);
     expect(f.started).toEqual([["--new-run"], [], []]);
     expect(f.out.at(-1)).toBe("PASS");
+  });
+
+  it("writes STOP only after the last restart has logged its resume", async () => {
+    const f = fakePorts({ resumeDelayMs: 90_000 });
+    expect(await runPlugTest({ kills: 3, minutes: 30 }, f.ports)).toBe(0);
+    expect(f.resumesAtStop).toEqual([3]);
+    expect(f.out.at(-1)).toBe("PASS");
+  });
+
+  it("fails with a clear reason when a restart never logs its resume", async () => {
+    const f = fakePorts({ neverResume: true });
+    expect(await runPlugTest({ kills: 2, minutes: 10 }, f.ports)).toBe(1);
+    // It gives up after the first restart: no second kill.
+    expect(f.started).toHaveLength(2);
+    expect(f.out.at(-1)).toContain("- the crew restarted after kill 1 logged no resume within 3 min");
+  });
+
+  it("fails when a restarted crew exits before it resumes", async () => {
+    const f = fakePorts({ resumeDelayMs: 60_000 });
+    const start = (args: readonly string[]) => {
+      const child = f.ports.start(args);
+      if (args.length === 0) void f.ports.killGroup(child.pid);
+      return child;
+    };
+    expect(await runPlugTest({ kills: 1, minutes: 10 }, { ...f.ports, start })).toBe(1);
+    expect(f.out.at(-1)).toContain("- the crew restarted after kill 1 exited before logging its resume");
   });
 
   it("fails when the crew exits on its own", async () => {

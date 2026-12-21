@@ -15,6 +15,8 @@ export const CREW_HOURS = 1;
 export const PREFER_WINDOW_MS = 3 * 60_000;
 /** How long to wait for `run_end` after the STOP file appears (a gate wait can take 20 min). */
 export const STOP_WAIT_MS = 45 * 60_000;
+/** After a restart, wait up to this long for the crew to log its restart `resume` before the next kill or STOP. */
+export const RESUME_WAIT_MS = 3 * 60_000;
 const POLL_MS = 2_000;
 const MINUTE_MS = 60_000;
 
@@ -245,6 +247,20 @@ async function awaitMoment(ports: PlugPorts, running: Running, atMs: number): Pr
   }
 }
 
+/**
+ * Wait until the restarted crew has logged restart resume number `nth` for this run, so a kill or STOP never hits it
+ * mid-startup (a crew that sees STOP while starting refuses to start). Returns a failure reason or null.
+ */
+async function awaitResume(ports: PlugPorts, running: Running, nth: number): Promise<string | null> {
+  const deadline = ports.now() + RESUME_WAIT_MS;
+  for (;;) {
+    if (count(currentEvents(ports), isRestartResume) >= nth) return null;
+    if (running.done) return `the crew restarted after kill ${nth} exited before logging its resume`;
+    if (ports.now() >= deadline) return `the crew restarted after kill ${nth} logged no resume within ${RESUME_WAIT_MS / MINUTE_MS} min`;
+    await ports.sleep(POLL_MS);
+  }
+}
+
 /** STOP, wait for the crew to end (killing it after `STOP_WAIT_MS`), then remove STOP. Returns a failure reason or null. */
 async function stopCrew(ports: PlugPorts, running: Running): Promise<string | null> {
   ports.writeStop();
@@ -290,6 +306,11 @@ export async function runPlugTest(flags: PlugFlags, ports: PlugPorts): Promise<n
     lastKill = ports.now();
     ports.out(`plug-test: kill ${kills} of ${flags.kills} at ${Math.round((lastKill - start) / 1000)} s (last event ${last}); restarting.`);
     running = track(ports.start([]));
+    const notResumed = await awaitResume(ports, running, kills);
+    if (notResumed !== null) {
+      reasons.push(notResumed);
+      break;
+    }
   }
   const stopped = running.done ? null : await stopCrew(ports, running);
   if (stopped !== null) reasons.push(stopped);
