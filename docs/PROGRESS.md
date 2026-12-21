@@ -75,12 +75,16 @@ Never put a token or key in this table.
 - [ ] F4 [TIRION] `prompts/fix-2026-12-18-1906-report.md`: report main's Red periods, correct advice per skip reason
 - [x] 11 [TIRION] Restart drill (Dec 19 01:17 IST: session `sess_a0f6427c17d34350` + fix1 (attempt cap on cut runs, onStderr can't crash run(), plug-test cleans up on Ctrl+C and refuses a live lock, exec.ts group-kill tests), Opus 5.5 medium, ~$7.63 est., 475 tests, gate **Passed**, new coverage 94.5%, 0 hotspots. Also fixed M1's two gaps: "Stopped at" before the first heartbeat, killed Tirion session id recorded. Note: a kill during a REWORK skips the item, same as a failed rework)
 - [x] 12 [TIRION] Guardrails and log checker (Dec 19 ~01:35 IST: session `sess_740e36358df6e8d4`, no fix round, Opus 5.5 medium, ~$3.96 est., 521 tests, reviewer READY. `log:check` PASS on R1 with `--min-hours 1`; `secret-scan` clean. CI first failed at checkout (GitHub 503 outage, 01:37 IST); green on the next push efdb582, gate **Passed**, new coverage 94.8%, 0 hotspots. Minor follow-ups from review: log:check should count the crew's cut-attempt `skipped` and sort by time; retry `gh auth status` in preflight; count the queue after reconcile)
-- [x] PT [YOU] `npm run plug-test` passes 5 times in a row (Dec 21, Opus 5.5 medium: runs 2026-12-21-1655, -1726, -1755, -1821 and the next; all PASS, 3 kills each, every resume within ~1 min)
-- [ ] OR [YOU] Official run, 7 to 8 hours
+- [x] PT [YOU] `npm run plug-test` passes 5 times in a row (Dec 21, Opus 5.5 medium: runs 2026-12-21-1628, -1655, -1726, -1755, -1821; all PASS, 3 kills each, every resume within ~1 min)
+- [x] OR [YOU] Official run, 7 to 8 hours (run `2026-12-21-2201`, 22:01 to 05:01 IST, 7.0 h, 44 merged, no restarts, tag `run-1`)
 
 ### Day 5 · Mon Dec 21
-- [ ] [CC] `log:check` and `secret-scan` on the official run; commit `runs/<run-id>/`
-- [ ] [CC] `/log-review` of the official run; [TIRION] fixes
+- [x] [CC] `log:check` and `secret-scan` on the official run; commit `runs/<run-id>/` (Dec 22: PASS, clean, 8254d56)
+- [x] [CC] `/log-review` of the official run (Dec 22, see "Dec 22: official run review")
+- [ ] F5 [TIRION, target repo] `prompts/fix-2026-12-21-2201-restore-update-params.md`: undo two public parameter renames that broke `update()` (PR #97, #122) **(do first: a real regression)**
+- [ ] F6 [TIRION] `prompts/fix-2026-12-21-2201-public-api-guard.md`: block any fix that changes a public signature
+- [ ] F7 [TIRION] `prompts/fix-2026-12-21-2201-verifier-context.md`: the Verifier reads the finding and Tirion's notes (5 correct fixes rejected)
+- [ ] F8 [TIRION] `prompts/fix-2026-12-21-2201-partial-groups.md`: fix every finding of a group, requeue leftovers (11 items, 18 findings)
 - [ ] [TIRION] Morning report polish
 - [ ] [CC] README draft
 - [ ] [YOU] Backup run
@@ -118,6 +122,7 @@ Never put a token or key in this table.
 | Run id | Hours | Merged | Skipped | Needs a person | Restarts | log:check | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-18-1906 (R1) | 1.6 | 24 (#8–#34) | 5 | 0 | 0 | n/a (step 12) | Sonnet 5.5 medium, ~$2.62 est., ~3 min/item. NC-015 PR #10 passed the gate but is still open (gh network error). Main gate Red twice on duplication, Green at the end |
+| 2026-12-21-2201 (official) | 7.0 | 44 (#95–#145) | 14 (8 tried, 6 already fixed by another merge) | 0 | 0 | PASS, longest gap 1.0 min | Open issues 260 → 187, coverage 88.8%, gate OK. $7.02 est. Fixing took 6.0 h, then 1.0 h idle rescanning. Opus 5.5 medium requested; the plan served Opus 5.6 from 01:25 |
 
 ## Notes and decisions
 
@@ -261,10 +266,28 @@ checks inside Tirion. When the organizers reply:
   and expect the plan limit, not the $40 budget, to cap a night.
 - Dec 21: PT done. Two earlier PT attempts failed on harness counting, fixed by Tirion:
   fix2 0fed0cb (wait for resume before the next kill or STOP), fix3 dc664cf (stale lock on a new run logs
-  `stale_lock_cleared`, plugtest counts only this run's restarts). Then 5/5 PASS (10:58-13:22 IST).
+  `stale_lock_cleared`, plugtest counts only this run's restarts). Then 5/5 PASS (16:28-18:52 IST).
   About 85 items merged into the target so far (R1 + PT runs).
 - Dec 21 OR prep: Scout finds 57 eligible items (260 open; skipped by design: 71 S1135 TODOs, 50 in tests/,
   11 other skip rules). At PT pace (~14/h) that empties in ~4 h, so `minMinutesPerItem` = 7 (≈6.7 h of work).
   crew:dry (run 2026-12-21-2007, Opus 5.5 medium): 2 items fixed and tested, Tirion $0.09-0.21 and 1-2 min per
   item, 7-min pacing seen. Stopped by a 15-min cap mid-item 3; the next start resumes NC-036/NC-038 (TESTED) and
   NC-040. Model stays Opus. Tagged run-1.
+
+### Dec 22: official run review (run 2026-12-21-2201)
+
+None of these would stop a 6-hour run. They lower the quality of the result.
+
+- **Regression merged (F5, F6).** NC-013 (PR #97) and NC-004 (PR #122) renamed a public parameter. `update({}, other=1)`
+  on OrderedMultiDict and QueryParamDict, and `update({}, other_map=1)` on LRI, now raise TypeError. The 765 tests pass,
+  so nothing caught it. Tirion warned in both PRs. They are the only public signature changes in all 129 crew merges.
+- **5 correct fixes rejected (F7):** NC-018, NC-036, NC-072, NC-083, NC-098. The brief was wrong, Tirion said so, and the
+  Verifier never saw its explanation. Checked by applying the briefs to scratch copies.
+- **3 rejections were right:** NC-016 and NC-128 changed what `update_extend` does; NC-122 failed the gate on duplication.
+  They point at a real boltons bug: `update_extend({}, a=1)` ignores its keyword arguments.
+- **11 of 44 merged items are partial (F8):** 33 were confirmed closed by SonarQube, 11 left 18 grouped findings open.
+- **Morning report advice (F4):** following it for NC-018, NC-036, NC-083 or NC-098 would break the code. Don't quote it.
+- **Six waits "timed out after 20 min" wrongly (F8, item 3).** No item was lost.
+- **Models:** Opus 5.5 ran 33 Tirion calls ($3.92), Opus 5.6 ran 24 ($3.10). Merged: 22 on 5.6, 21 on 5.5, and NC-038 came
+  from the dry run. The README must name both.
+- **Backup run:** not needed, this one passes. A new run would also find too little work for 6 hours.
