@@ -203,6 +203,12 @@ Never put a token or key in this table.
   (NC-062 cut in Tirion attempt 1), and `state/crew.lock` names a dead pid. Plug-test's `--new-run` closes the run.
 - Optional before OR: F4 (morning report) and the step-12 review follow-ups.
 
+- **Dec 21 · Ollama checked as a Gemini replacement: not used.** Omega supports Ollama (`createOllamaChatProvider` or
+  `chatCompletionsModel` with a `baseUrl`). WSL has no GPU (12 cores, 11 GB RAM). `qwen3.5:9b` returned valid brief JSON,
+  but took 126 s cold (55 s load, 34 s prompt, 36 s output at 3.8 tok/s), so about 70 s warm per call versus about 8 s
+  on Gemini. R1 made 64 model calls for 30 items, which would add roughly an hour a night. `glm-5.3-flash:cloud` needs
+  paid Ollama credits. Gemini stays; qwen3.5:9b could be a fallback provider later (needs a Tirion step).
+
 ## Vortex switch-back list (resolved Dec 17: Vortex not needed, nothing to switch back)
 
 Decided Dec 17 (user): build without Vortex rather than wait for the organizers. Nothing built in the meantime
