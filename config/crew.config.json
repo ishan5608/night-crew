@@ -26,7 +26,7 @@
     "command": [
       "tirion",
       "--build-base-model",
-      "claude-sonnet-5-5",
+      "claude-opus-5-5",
       "--reasoning-effort",
       "medium"
     ],
