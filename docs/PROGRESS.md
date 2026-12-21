@@ -75,7 +75,7 @@ Never put a token or key in this table.
 - [ ] F4 [TIRION] `prompts/fix-2026-12-18-1906-report.md`: report main's Red periods, correct advice per skip reason
 - [x] 11 [TIRION] Restart drill (Dec 19 01:17 IST: session `sess_a0f6427c17d34350` + fix1 (attempt cap on cut runs, onStderr can't crash run(), plug-test cleans up on Ctrl+C and refuses a live lock, exec.ts group-kill tests), Opus 5.5 medium, ~$7.63 est., 475 tests, gate **Passed**, new coverage 94.5%, 0 hotspots. Also fixed M1's two gaps: "Stopped at" before the first heartbeat, killed Tirion session id recorded. Note: a kill during a REWORK skips the item, same as a failed rework)
 - [x] 12 [TIRION] Guardrails and log checker (Dec 19 ~01:35 IST: session `sess_740e36358df6e8d4`, no fix round, Opus 5.5 medium, ~$3.96 est., 521 tests, reviewer READY. `log:check` PASS on R1 with `--min-hours 1`; `secret-scan` clean. CI first failed at checkout (GitHub 503 outage, 01:37 IST); green on the next push efdb582, gate **Passed**, new coverage 94.8%, 0 hotspots. Minor follow-ups from review: log:check should count the crew's cut-attempt `skipped` and sort by time; retry `gh auth status` in preflight; count the queue after reconcile)
-- [ ] PT [YOU] `npm run plug-test` passes 5 times in a row
+- [x] PT [YOU] `npm run plug-test` passes 5 times in a row (Dec 21, Opus 5.5 medium: runs 2026-12-21-1655, -1726, -1755, -1821 and the next; all PASS, 3 kills each, every resume within ~1 min)
 - [ ] OR [YOU] Official run, 7 to 8 hours
 
 ### Day 5 · Mon Dec 21
@@ -259,3 +259,7 @@ checks inside Tirion. When the organizers reply:
   until the reset (attempts unchanged, STOP checked every minute) or ends the run with reason `quota` if the reset falls
   past `maxHours`. **For the official run:** start it with a fresh allowance (no heavy Tirion building that afternoon),
   and expect the plan limit, not the $40 budget, to cap a night.
+- Dec 21: PT done. Two earlier PT attempts failed on harness counting, fixed by Tirion:
+  fix2 0fed0cb (wait for resume before the next kill or STOP), fix3 dc664cf (stale lock on a new run logs
+  `stale_lock_cleared`, plugtest counts only this run's restarts). Then 5/5 PASS (10:58-13:22 IST).
+  About 85 items merged into the target so far (R1 + PT runs).
