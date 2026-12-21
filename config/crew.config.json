@@ -47,7 +47,7 @@
   "pauseMinutes": 15,
   "stopAfterFailures": 10,
   "scoutIntervalMinutes": 30,
-  "minMinutesPerItem": 0,
+  "minMinutesPerItem": 7,
   "minQueueToStart": 20,
   "maxGapMinutes": 10,
   "requireVortex": false,

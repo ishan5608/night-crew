@@ -263,3 +263,8 @@ checks inside Tirion. When the organizers reply:
   fix2 0fed0cb (wait for resume before the next kill or STOP), fix3 dc664cf (stale lock on a new run logs
   `stale_lock_cleared`, plugtest counts only this run's restarts). Then 5/5 PASS (10:58-13:22 IST).
   About 85 items merged into the target so far (R1 + PT runs).
+- Dec 21 OR prep: Scout finds 57 eligible items (260 open; skipped by design: 71 S1135 TODOs, 50 in tests/,
+  11 other skip rules). At PT pace (~14/h) that empties in ~4 h, so `minMinutesPerItem` = 7 (≈6.7 h of work).
+  crew:dry (run 2026-12-21-2007, Opus 5.5 medium): 2 items fixed and tested, Tirion $0.09-0.21 and 1-2 min per
+  item, 7-min pacing seen. Stopped by a 15-min cap mid-item 3; the next start resumes NC-036/NC-038 (TESTED) and
+  NC-040. Model stays Opus. Tagged run-1.
