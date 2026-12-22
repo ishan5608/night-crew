@@ -69,29 +69,49 @@ Practise this until it's boring, and film one good take for the video.
 9. Other AI tools used: Claude Code (planning, orchestration, review, docs). The rules require this.
 10. Credits: the original project and its license.
 
-## Demo video script (target 2:50, hard limit 3:00)
+## Demo video (target 2:45, hard limit 3:00)
 
-| Time | Show | Say |
-| --- | --- | --- |
-| 0:00 to 0:15 | Morning report headline | Night Crew fixed this many issues in a real Python library while I slept |
-| 0:15 to 0:55 | The [FILM] Tirion session, then SonarQube's CI check and the green gate on night-crew | Every line of Night Crew was built with Tirion and checked by SonarQube |
-| 0:55 to 1:40 | The night sped up in tmux; one PR the SonarQube check let through, one it blocked | Every change goes through Tirion, and nothing merges until SonarQube passes |
-| 1:40 to 2:25 | Pull-the-plug, live: close the terminal mid-fix, reopen, `npm run crew`, the resume line | It picks up where it stopped and skips finished work |
-| 2:25 to 2:50 | SonarQube before and after; the "didn't make it" part of the report | What it fixed, and what it honestly couldn't |
-| 2:50 to 3:00 | Repo link | Built with Tirion, runs on Omega |
+The rules ask for three things in the video: Tirion building the project, the agents at work, and the pull-the-plug test.
+Record each shot on its own and join them later. Every line works as a voice-over or as a caption, so captions alone are
+fine too.
 
-Record with OBS Studio at 1080p, large terminal font, captions on (judges may watch muted). Optional: show the
-run in Omega Studio (`omega dev`). Upload as unlisted on YouTube and test the link in a private window.
+| Shot | Time | Show | Say or caption |
+| --- | --- | --- | --- |
+| 1 | 0:00 to 0:12 | The morning report page, slowly scrolling | I went to sleep. Seven hours later, five AI agents had merged 44 fixes into a real Python library. |
+| 2 | 0:12 to 0:45 | Tirion building a feature, then the green quality gate | Tirion wrote every line of Night Crew. Here it adds a table to the morning report. SonarQube checks the change, and it passes. |
+| 3 | 0:45 to 1:25 | The night, sped up; then PR #140 (merged) and PR #112 (blocked) | Scout reads SonarQube. Planner writes a brief. Builder has Tirion fix it. Gatekeeper merges only when SonarQube passes. This one didn't, so it got one more try, and then the crew moved on. |
+| 4 | 1:25 to 2:05 | Pull the plug, in one take | Now I kill it in the middle of a fix. Same command again. It knows where it was, and skips everything already merged. |
+| 5 | 2:05 to 2:35 | PR #97's one-line rename, then PR #146 | It wasn't perfect. Two fixes renamed a public parameter. All 765 tests passed, and it still broke callers. So the crew got a new check. On all 129 merges, it flags exactly those two. |
+| 6 | 2:35 to 2:45 | SonarQube 260 → 187, then the repo link | Built with Tirion, checked by SonarQube, running on Omega. |
+
+### How to record each shot
+
+Use 1080p and a terminal font of at least 18 pt. Hide notifications, and never open `.env` on screen.
+
+1. **Report:** open `runs/2026-12-21-2201/MORNING_REPORT.html` in the browser, full screen.
+2. **Tirion:** run `tirion` in `night-crew` and paste `prompts/film-rule-summary.md`. Record the prompt, an edit and the
+   passing tests; cut the waiting. Tell Claude Code when it's done: it reviews, commits and pushes. Then record the green
+   check on GitHub and the SonarQube page.
+3. **The night:** replay the real log at speed and write "replay of the real log" on the shot. For the pull requests, open
+   [#140](https://github.com/ishan5608/boltons-nightcrew/pull/140) and
+   [#112](https://github.com/ishan5608/boltons-nightcrew/pull/112).
+4. **Pull the plug:** follow the section above with `npm run crew -- --max-items 2`. Record from the start of the crew to the
+   resume line without a cut. A cut here looks staged.
+5. **What went wrong:** the diff of [#97](https://github.com/ishan5608/boltons-nightcrew/pull/97), then
+   [#146](https://github.com/ishan5608/boltons-nightcrew/pull/146).
+6. **Result:** the SonarQube overview of `boltons-nightcrew`, then the top of the README.
+
+Upload it to YouTube as unlisted, and open the link once in a private window.
 
 ## Social posts
 
-- Claude Code drafts one X post and one LinkedIn post from the morning report.
-- Use the sponsor handles shown on the event page. Add a 20 to 30 second clip.
-- Post on both before submissions close (the prize needs both).
+The drafts are in `docs/SOCIAL_POSTS.md`. For the prize, post on both X and LinkedIn before submissions close, tag Sonar,
+Future AGI and WeMakeDevs, and say it's for the Night Shift hackathon. Shot 4 makes the best clip.
 
 ## Submission checklist (by 6 PM IST, Dec 23)
 
-- [ ] Public `night-crew` repo, started during the hackathon, README explains the agents and how to run them.
+- [ ] Public `night-crew` repo with an open-source license (MIT), started during the hackathon. The README explains the
+      agents and how to run them.
 - [ ] SonarQube Cloud link for `night-crew`, quality gate passing on `main`.
 - [ ] Timestamped log of at least 6 unattended hours in `runs/`, passing `log:check`.
 - [ ] Demo video, 3 minutes or less: Tirion building with SonarQube checks, the agents working, the pull-the-plug

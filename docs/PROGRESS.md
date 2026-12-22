@@ -281,8 +281,9 @@ None of these would stop a 6-hour run. They lower the quality of the result.
 - **Regression merged (F5, F6).** NC-013 (PR #97) and NC-004 (PR #122) renamed a public parameter. `update({}, other=1)`
   on OrderedMultiDict and QueryParamDict, and `update({}, other_map=1)` on LRI, now raise TypeError. The 765 tests pass,
   so nothing caught it. Tirion warned in both PRs. They are the only public signature changes in all 129 crew merges.
-- **5 correct fixes rejected (F7):** NC-018, NC-036, NC-072, NC-083, NC-098. The brief was wrong, Tirion said so, and the
-  Verifier never saw its explanation. Checked by applying the briefs to scratch copies.
+- **8 of the Verifier's 10 rejections were wrong (F7).** Official run: NC-018, NC-036, NC-072, NC-083, NC-098. Drill runs:
+  NC-076, NC-097, NC-116. In most of them the brief was wrong, Tirion said so, and the Verifier never saw its explanation.
+  Checked by applying the briefs to scratch copies. All ten are in `docs/eval/` as a test set.
 - **3 rejections were right:** NC-016 and NC-128 changed what `update_extend` does; NC-122 failed the gate on duplication.
   They point at a real boltons bug: `update_extend({}, a=1)` ignores its keyword arguments.
 - **11 of 44 merged items are partial (F8):** 33 were confirmed closed by SonarQube, 11 left 18 grouped findings open.

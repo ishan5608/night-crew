@@ -221,6 +221,8 @@ Each agent is one Omega role with a name, a one-line description and its own too
   and `uncovered_lines >= coverage.minUncoveredLines` → `coverage`. At most `coverage.maxQueued` coverage
   items queued at once, one per file.
 - **Filters:** skip `skipRules`, files matching `skipPaths`, and test files.
+- **For a person:** findings of `needsPersonRules`, and S117 (rename this parameter) on a public function: the only fix
+  is an API change. A file that can't be checked is queued as usual, because the rule checks still guard it.
 - **Grouping:** `smell` issues with the same rule in the same file share an item, up to 3 keys.
 - **Dedupe:** a SonarQube key already in any item is not added again (including SKIPPED items).
 - **Ids:** `NC-` plus a 3-digit number from `CrewState.nextItemNumber`.
@@ -277,7 +279,11 @@ Works on one item at a time. Every step checks reality first (section 6).
    - Empty diff: for a hotspot whose `final_text` starts with `SAFE:`, move to NEEDS_PERSON with the reason.
      Otherwise it's a failed attempt.
 3. **Rule checks:** changed lines at most `maxChangedLines`; only `allowedFiles` changed; no deleted test files;
-   no removed lines matching `^-\s*def test_`.
+   no removed lines matching `^-\s*def test_`; no public API change.
+   - **Public API:** `scripts/public_api.py` compares the changed `.py` files outside `testDir` before and after (a rework:
+     the whole branch against its merge base). It parses them with `ast` and never runs them. A public function, method,
+     class, alias or parameter that is removed, renamed, reordered or newly required fails the check, and so does a check
+     that can't run after one retry. New optional parameters at the end are fine.
 4. **Test:** run `testCmd` in `targetDir` with `COVERAGE_FILE` pointing into `state/cov/`. Coverage items also
    run section 5.3.1.
 5. **Commit:** stage only the changed allowed files (never `git add -A` in the target), commit as
@@ -535,6 +541,7 @@ settings (`$TIRION_HOME/config/user-settings.toml`).
 | Time limits | Tirion `tirion.timeoutSec` (900); tests `testTimeoutSec`; gate `gateWaitMinutes` | `exec.ts` kills the process tree at timeout + 60 s |
 | Attempts | `maxAttemptsPerItem` (2), then SKIPPED with reason | Section 5.3 |
 | Size of change | ≤ `maxChangedLines`, only `allowedFiles`, no deleted tests | Rule checks in Builder and again in Gatekeeper |
+| Public API | No public name or parameter removed, renamed or reordered | `scripts/public_api.py`, in Builder and again in Gatekeeper; fails closed |
 | Where it can push | Only `targetRepo`, always `--repo`, never `main`, never `upstreamRepo` | `github.ts` throws if `targetRepo` is missing or equals `upstreamRepo` |
 | Destructive git | `reset --hard` and `clean -fd` only in `targetDir` | `git.ts` asserts the resolved cwd equals `targetDir` |
 | Spending | Omega shared budget `budgetUsd`; stop new items at `budgetStopFraction`; provider-side cap too | `budget_warning` at 75%, `budget_stop` at 90% |
@@ -543,7 +550,7 @@ settings (`$TIRION_HOME/config/user-settings.toml`).
 | Network drops | Tirion exit 75, SonarQube/GitHub network errors: wait 1, 2, 4... up to 10 min | Doesn't use an attempt |
 | Secrets | Tokens only in env; masked in every log line | `mask.ts`: exact values of env vars named `*TOKEN*`, `*KEY*`, `*SECRET*`, plus patterns `sq[pua]_[A-Za-z0-9]{20,}`, `gh[pousr]_[A-Za-z0-9]{20,}`, `sk-[A-Za-z0-9_-]{20,}`, `AIza[0-9A-Za-z_-]{30,}` |
 | Pacing | `minMinutesPerItem` (0 = off) | For provider rate limits |
-| Preflight | Refuse to start unless all pass | `gh auth status`; `tirion vortex status` (warning only, unless `requireVortex`: Vortex isn't on the Free plan); SonarQube token works; provider key present; target on clean, current `main`; queue ≥ `minQueueToStart` |
+| Preflight | Refuse to start unless all pass | `gh auth status`; `tirion vortex status` (warning only, unless `requireVortex`: Vortex isn't on the Free plan); SonarQube token works; provider key present; the public API check runs; target on clean, current `main`; queue ≥ `minQueueToStart` |
 
 ---
 
