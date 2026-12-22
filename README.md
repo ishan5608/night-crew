@@ -8,6 +8,8 @@
 by [Tirion](https://www.tirioncode.com/docs/), and nothing merges until SonarQube passes. The team runs on
 [Omega](https://github.com/future-agi/omega).
 
+**[Watch the demo video (2:40)](https://youtu.be/DqeYinEVyM8)**
+
 Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nightshift) hackathon, December 2026.
 
 ## One night, nobody watching

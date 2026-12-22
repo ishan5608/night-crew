@@ -1,4 +1,8 @@
-# Social posts (drafts)
+# Social posts
+
+Posted on Dec 23:
+[X](https://x.com/ishan5608/status/2135472731911295060) ·
+[LinkedIn](https://www.linkedin.com/feed/update/urn:li:activity:7541240037804339201/)
 
 For the "best social media post" prize, the rules (checked Dec 22) ask for a post on **both** X and LinkedIn that says the
 project is for the Night Shift hackathon and tags Sonar, Future AGI and WeMakeDevs. Both must be up before submissions
@@ -10,7 +14,7 @@ Attach a 20 to 30 second clip of the crew being killed and picking up again. It 
 
 > I went to sleep. Five AI agents didn't.
 >
-> 7 hours fixing SonarQube findings in a real Python library:
+> 7 hours on SonarQube findings in a real Python library:
 > 44 PRs merged
 > 260 → 187 open issues
 > 0 human input
