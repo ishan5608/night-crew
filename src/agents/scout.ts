@@ -504,10 +504,13 @@ async function coversMerge(opts: ScanOptions, analysis: AnalysisInfo, item: Work
   }
 }
 
-/** The moment on main that `analysis` shows. A later merge to an item's file means its lines must be read again. */
-export function analysedAt(analysis: AnalysisInfo, merges: readonly MergeRef[], timezone: string): string {
-  const merge = analysis.revision === undefined ? undefined : merges.find((m) => m.mergeSha === analysis.revision);
-  return merge?.mergedAt ?? nowIso(timezone, new Date(analysis.date));
+/**
+ * The moment on main that `analysis` shows: when the crew merged the analysed commit. A later merge to an item's file
+ * means its lines must be read again. Undefined for any other commit: the analysis date is no answer, because the crew
+ * can have merged between that commit and its analysis.
+ */
+export function analysedAt(analysis: AnalysisInfo, merges: readonly MergeRef[]): string | undefined {
+  return analysis.revision === undefined ? undefined : merges.find((m) => m.mergeSha === analysis.revision)?.mergedAt;
 }
 
 /** Drafts for the findings that merged items left open, through the same filters as new findings. */
@@ -526,13 +529,15 @@ async function leftoverDrafts(opts: ScanOptions, openKeys: ReadonlySet<string>):
   const now = await openFindings(opts);
   const keys = new Set(ready.flatMap((l) => [...l.keys]));
   const reasons = await publicParameterReasons(opts, now.issues.filter((i) => keys.has(i.key)), new Set(), analysis.revision);
-  const refreshedAt = analysedAt(analysis, merges, config.timezone);
-  return ready.flatMap(({ item, keys: own }) =>
-    [
+  const shown = analysedAt(analysis, merges);
+  return ready.flatMap(({ item, keys: own }) => {
+    // The analysis covers the item's own merge, so that is the latest moment it surely shows.
+    const refreshedAt = shown ?? mergedAtOf(item);
+    return [
       ...issueDrafts(now.issues.filter((i) => own.has(i.key)), config, new Set(), reasons),
       ...hotspotDrafts(now.hotspots.filter((h) => own.has(h.key)), config, new Set()),
-    ].map((d) => ({ ...d, leftoverFrom: item.id, refreshedAt })),
-  );
+    ].map((d) => ({ ...d, leftoverFrom: item.id, ...(refreshedAt === undefined ? {} : { refreshedAt }) }));
+  });
 }
 
 /** Take keys that a leftover item now holds off the merged item. Run on every scan, so a crash between the two saves heals. */
@@ -707,9 +712,12 @@ export function mergesOf(all: readonly WorkItem[]): MergeRef[] {
   return out.sort((a, b) => Date.parse(a.mergedAt) - Date.parse(b.mergedAt));
 }
 
-/** The latest merge of another item into `item.file` after `item` was scanned (or last refreshed), or undefined. */
+/**
+ * The latest merge of another item into `item.file` after `item` was scanned (or last refreshed), or undefined. A retry
+ * without `refreshedAt` may hold findings from an older analysis than its `createdAt`, so any merge counts for it.
+ */
 export function lastMergeOnFile(item: WorkItem, all: readonly WorkItem[]): MergeRef | undefined {
-  const since = Date.parse(item.refreshedAt ?? item.createdAt);
+  const since = item.refreshedAt === undefined && item.retryOf !== undefined ? -Infinity : Date.parse(item.refreshedAt ?? item.createdAt);
   const onFile = new Set(all.filter((o) => o.id !== item.id && o.file === item.file).map((o) => o.id));
   return mergesOf(all)
     .filter((m) => onFile.has(m.id) && Date.parse(m.mergedAt) > since)

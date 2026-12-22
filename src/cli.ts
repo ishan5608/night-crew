@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.j
 import { Git } from "./lib/git.js";
 import { SonarClient } from "./lib/sonar.js";
 import { readJson } from "./lib/state.js";
+import type { Runner } from "./lib/tirion.js";
 import { requeueMain } from "./requeue.js";
 import type { CrewState, ItemKind, WorkItem } from "./lib/types.js";
 
@@ -20,6 +21,8 @@ export interface CliDeps {
   readItems: () => WorkItem[];
   readCrew: () => CrewState | undefined;
   out: (line: string) => void;
+  /** Runs the scout's git and python commands (`exec.run` by default). */
+  runner?: Runner;
   /** `crew [--hours N] [--max-items N] [--dry-run] [--new-run]`; returns the exit code. */
   crew: (argv: readonly string[]) => Promise<number>;
   /** `report [run-id]`: (re)write the morning report; returns the exit code. */
@@ -59,12 +62,19 @@ export function formatScoutReport(items: readonly WorkItem[]): string[] {
   ];
 }
 
-/** `scout`: read-only scan against the existing state; nothing is saved. */
+/** Git without `fetch`: it would move the target's refs, and fail when a running crew fetches at the same moment. */
+function readOnlyGit(config: CrewConfig, opts: { runner?: Runner }): Pick<Git, "showFile" | "mergeBase"> {
+  const git = new Git(config, opts);
+  return { showFile: (ref, path) => git.showFile(ref, path), mergeBase: (a, b) => git.mergeBase(a, b) };
+}
+
+/** `scout`: read-only scan against the existing state; nothing is saved, here or in the target folder. */
 export async function scoutCommand(deps: CliDeps, configPath = DEFAULT_CONFIG_PATH): Promise<void> {
   const config = deps.loadConfig(configPath);
   const items = new MemoryItems(deps.readItems());
   const crew = new MemoryCrew(deps.readCrew() ?? { runId: "scout", startedAt: "", restarts: 0, budgetSpentUsd: 0, consecutiveFailures: 0, nextItemNumber: 1 });
-  const { added } = await scan({ config, sonar: deps.makeSonar(config), items, crew, git: new Git(config) });
+  const runner = deps.runner ? { runner: deps.runner } : {};
+  const { added } = await scan({ config, sonar: deps.makeSonar(config), items, crew, git: readOnlyGit(config, runner), ...runner });
   deps.out(`Scan added ${added.length} new items (read-only: nothing saved).`);
   for (const line of formatScoutReport(items.list())) deps.out(line);
 }

@@ -66,6 +66,40 @@ describe("cli", () => {
     expect(lines).toContain("Needs a person: 1");
   });
 
+  it("scout only reads the target repo: it never fetches", async () => {
+    const left: WorkItem = {
+      id: "NC-055",
+      kind: "smell",
+      title: "t",
+      sonarKeys: ["k1"],
+      file: "boltons/f1.py",
+      priority: 60,
+      state: "MERGED",
+      attempts: 1,
+      tirionSessionIds: [],
+      costUsd: 0,
+      omegaRunIds: [],
+      createdAt: "2026-12-21T00:00:00+05:30",
+      updatedAt: "2026-12-21T00:00:00+05:30",
+      mergedAt: "2026-12-21T01:00:00+05:30",
+      mergeSha: "sha55",
+      history: [],
+    };
+    const { deps: d, lines } = deps([issue(1), issue(2, "python:S117")], [left]);
+    const sonar = d.makeSonar(parseConfig(rawConfig));
+    d.makeSonar = () => ({ ...sonar, lastAnalysis: async () => ({ key: "A", date: "2026-12-20T19:40:00+0000", revision: "person" }) });
+    const commands: string[] = [];
+    d.runner = async (cmd) => {
+      commands.push(cmd.join(" "));
+      return { code: 0, stdout: cmd.includes("merge-base") ? "sha55\n" : "", stderr: "", timedOut: false, durationMs: 1 };
+    };
+    expect(await main(["scout"], d)).toBe(0);
+    expect(lines[0]).toBe("Scan added 2 new items (read-only: nothing saved).");
+    expect(commands).toContain("git merge-base sha55 person");
+    expect(commands.some((c) => c.startsWith("git ls-tree"))).toBe(true);
+    expect(commands.filter((c) => c.includes("fetch"))).toEqual([]);
+  });
+
   it("rejects an unknown command", async () => {
     const { deps: d, lines } = deps([]);
     expect(await main(["nope"], d)).toBe(2);

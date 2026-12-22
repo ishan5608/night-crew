@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { functionModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lastMergeOnFile } from "../src/agents/scout.js";
 import { crewPaths, runCrew } from "../src/crew.js";
 import { parseConfig, type CrewConfig } from "../src/lib/config.js";
 import type { FileCoverage, IssueState, SonarHotspot } from "../src/lib/sonar.js";
@@ -127,6 +128,23 @@ describe("requeue", () => {
     expect(existsSync(paths().lock)).toBe(false);
   });
 
+  it("says how fresh the findings are only when the crew merged the analysed commit; else any merge to the file counts", async () => {
+    const MERGED_AT = "2026-12-22T04:00:00+05:30";
+    const items = store();
+    items.upsert(item("NC-003", "MERGED", { mergedAt: MERGED_AT, mergeSha: "sha3" }));
+    expect(await go("NC-001")).toBe(0);
+    const retry = store().get("NC-005");
+    expect(retry).not.toHaveProperty("refreshedAt");
+    // The retry was created after that merge, but its findings may be older.
+    expect(retry && lastMergeOnFile(retry, store().list())?.id).toBe("NC-003");
+
+    items.load().upsert(item("NC-003", "MERGED", { mergedAt: MERGED_AT, mergeSha: "sha9" }));
+    expect(await go("NC-002")).toBe(0);
+    const fresh = store().get("NC-006");
+    expect(fresh?.refreshedAt).toBe(MERGED_AT);
+    expect(fresh && lastMergeOnFile(fresh, store().list())).toBeUndefined();
+  });
+
   it("says when nothing is left to requeue", async () => {
     open.clear();
     expect(await go("NC-001")).toBe(0);
@@ -179,6 +197,21 @@ describe("requeue", () => {
       await refused(
         ["NC-001", "NC-020"],
         ["NC-001: refused, already requeued as NC-021, which is still PR_OPEN.", "NC-020: refused, already requeued as NC-021, which is still PR_OPEN."],
+      );
+    });
+
+    it("an item whose finding an unfinished leftover of its retry holds", async () => {
+      const items = store();
+      items.upsert(item("NC-020", "MERGED", { retryOf: "NC-001", sonarKeys: ["NC-001-a"] }));
+      items.upsert(item("NC-021", "QUEUED", { leftoverFrom: "NC-020", sonarKeys: ["NC-001-b"] }));
+      await refused(["NC-001"], ["NC-001: refused, NC-021 has the same finding and is still QUEUED."]);
+    });
+
+    it("two ids that share a finding without being retries of each other", async () => {
+      store().upsert(item("NC-021", "SKIPPED", { leftoverFrom: "NC-020", sonarKeys: ["NC-001-b"] }));
+      await refused(
+        ["NC-001", "NC-021"],
+        ["NC-001: not requeued, because another id was refused.", "NC-021: refused, it shares a finding with NC-001."],
       );
     });
 

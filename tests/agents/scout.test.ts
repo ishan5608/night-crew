@@ -386,6 +386,17 @@ describe("findings a merge left open", () => {
     expect(left && lastMergeOnFile(left, items.list())?.id).toBe("NC-057");
   });
 
+  it("checks the lines again when the crew merged between a person's commit and its analysis", async () => {
+    // The analysis is dated 01:10, the later merge 01:05: the date alone would hide it.
+    const later = parent({ id: "NC-057", sonarKeys: [], mergeSha: "sha57", mergedAt: "2026-12-21T01:05:00+05:30" });
+    const items = new MemoryItems([parent(), later]);
+    const git = { showFile: async () => null, mergeBase: async () => "sha55" };
+    const result = await scan({ config: config(), sonar: analysed([open("b", 413)], "person"), items, crew: new MemoryCrew(crewState(10)), git });
+    const left = result.added[0];
+    expect(left?.refreshedAt).toBe(MERGED_AT);
+    expect(left && lastMergeOnFile(left, items.list())?.id).toBe("NC-057");
+  });
+
   it("applies the filters for new findings: a public parameter goes to a person, a skipped rule stays", async () => {
     const world = new FakeWorld(".");
     world.realPublicApi = true;
