@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { mask } from "./mask.js";
 import { hms, localDate, minutesBetween, nowIso } from "./time.js";
-import type { LogEvent } from "./types.js";
+import type { LogEvent, MetricsSnapshot } from "./types.js";
 
 export type Agent = LogEvent["agent"];
 
@@ -22,6 +22,30 @@ export interface RunLogOptions {
 export const HEARTBEAT_HUMAN_MINUTES = 15;
 
 const DATE_LINE = /^---- (\d{4}-\d{2}-\d{2}) ----$/;
+
+function jsonLines(file: string): unknown[] {
+  if (!existsSync(file)) return [];
+  const out: unknown[] = [];
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      out.push(JSON.parse(line));
+    } catch {
+      // A line cut short by a crash: skip it.
+    }
+  }
+  return out;
+}
+
+const hasString = (v: unknown, key: string): boolean => typeof v === "object" && v !== null && typeof (v as Record<string, unknown>)[key] === "string";
+
+export function readEvents(runDir: string): LogEvent[] {
+  return jsonLines(join(runDir, "run.log.jsonl")).filter((v) => hasString(v, "ts") && hasString(v, "event")) as LogEvent[];
+}
+
+export function readMetrics(runDir: string): MetricsSnapshot[] {
+  return jsonLines(join(runDir, "metrics.jsonl")).filter((v) => hasString(v, "ts")) as MetricsSnapshot[];
+}
 
 export function humanLine(ev: LogEvent): string {
   return `${hms(ev.ts)}  ${ev.agent.padEnd(10)}  ${(ev.item ?? "------").padEnd(6)}  ${ev.msg}`;

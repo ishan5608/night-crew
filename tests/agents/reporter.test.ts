@@ -1108,6 +1108,24 @@ describe("sharing", () => {
     return { posts, fetch };
   }
 
+  it("writes the replay and links to it right under the headline", async () => {
+    const now = () => new Date(Date.parse(events().at(-1)?.ts ?? "") + 7000);
+    const res = await writeReport(runDir, opts({ modelAllowed: () => false, log: new RunLog(runDir, RUN_ID, "Asia/Kolkata", { now }) }));
+    const page = readFileSync(join(runDir, "REPLAY.html"), "utf8");
+    expect(page).toContain("Wrote the morning report");
+    expect(sectionOf(readFileSync(res.markdownPath, "utf8"), "Headline")).toMatch(/still in flight\.\n\n\[Watch the night\]\(REPLAY\.html\)\n$/);
+    expect(readFileSync(res.htmlPath, "utf8")).toMatch(/<p class="headline">[^\n]*<\/p><p><a href="REPLAY\.html">Watch the night<\/a><\/p>\n<h2>Crew notes/);
+  });
+
+  it("goes on without the link when the replay fails", async () => {
+    // A folder with that name can't be replaced by the file.
+    mkdirSync(join(runDir, "REPLAY.html"));
+    const res = await writeReport(runDir, opts({ modelAllowed: () => false }));
+    expect(readFileSync(res.markdownPath, "utf8")).not.toContain("Watch the night");
+    expect(readFileSync(res.htmlPath, "utf8")).not.toContain("Watch the night");
+    expect(events().slice(-2).map((e) => [e.event, e.data?.level])).toEqual([["warn", "warn"], ["report_written", undefined]]);
+  });
+
   it("posts a short summary to Discord only when the webhook is set, and never logs its URL", async () => {
     const { posts, fetch } = recorder();
     await writeReport(runDir, opts({ fetch, env: { DISCORD_WEBHOOK_URL: HOOK }, modelAllowed: () => false }));

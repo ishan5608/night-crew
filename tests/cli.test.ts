@@ -45,6 +45,7 @@ function deps(issues: SonarIssue[], existing: WorkItem[] = []): { deps: CliDeps;
       out: (line) => lines.push(line),
       crew: async () => 0,
       report: async () => 0,
+      replay: async () => 0,
       requeue: async () => 0,
     },
   };

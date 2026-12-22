@@ -10,9 +10,11 @@ import { z } from "zod";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "../lib/config.js";
 import { run } from "../lib/exec.js";
 import { GitHub } from "../lib/github.js";
-import { RunLog } from "../lib/log.js";
+import { COLOURS, escapeHtml } from "../lib/html.js";
+import { readEvents, readMetrics, RunLog } from "../lib/log.js";
 import { mask } from "../lib/mask.js";
 import { callStructured, defaultProviderFromModel, reporterProviderFromModel, type AgentSpec, type ProviderFromModel } from "../lib/omega.js";
+import { REPLAY_HTML, writeReplay } from "../lib/replay.js";
 import { CrewStateStore, readJson } from "../lib/state.js";
 import { hms, localDate, minutesBetween, nowIso } from "../lib/time.js";
 import { SonarClient } from "../lib/sonar.js";
@@ -21,6 +23,8 @@ import type { CrewState, ItemState, LogEvent, MetricsSnapshot, WorkItem } from "
 import { NO_CHANGE, tirionSummaryPath } from "./builder.js";
 import { disagreement, GATE_FAILED, MAX_PR_ISSUES, TIMEOUT_REASON } from "./gatekeeper.js";
 import { ALREADY_FIXED, mergedAtOf, originOf, recordMetrics, STALE_CLOSED, type ScanOptions } from "./scout.js";
+
+export { escapeHtml, readEvents, readMetrics };
 
 export const REPORT_MD = "MORNING_REPORT.md";
 export const REPORT_HTML = "MORNING_REPORT.html";
@@ -42,7 +46,7 @@ const ANALYSED_AFTER_MINUTES = 20;
 /** A report written longer than this after the run's end says when it was written. */
 export const WRITTEN_LATER_MINUTES = 30;
 const MAX_HOURS = 48;
-const RUN_ID = /^\d{4}-\d{2}-\d{2}-\d{4}$/;
+export const RUN_ID = /^\d{4}-\d{2}-\d{2}-\d{4}$/;
 /** Events the Reporter itself writes after the run; they never move the run's start or end. */
 const REPORT_EVENTS: ReadonlySet<string> = new Set(["report_written", "report_posted", "report_post_failed", "discord_posted", "discord_failed"]);
 
@@ -62,30 +66,6 @@ export function heartbeat(ctx: HeartbeatCtx): void {
   const item = state.currentItemId === undefined ? undefined : ctx.items.get(state.currentItemId);
   const msg = item ? `Working on ${item.id} at ${item.state}.` : "Idle between items.";
   ctx.log.event("reporter", "heartbeat", msg, item ? { item: item.id, data: { state: item.state } } : {});
-}
-
-function jsonLines(file: string): unknown[] {
-  if (!existsSync(file)) return [];
-  const out: unknown[] = [];
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    if (line.trim() === "") continue;
-    try {
-      out.push(JSON.parse(line));
-    } catch {
-      // A line cut short by a crash: skip it.
-    }
-  }
-  return out;
-}
-
-const hasString = (v: unknown, key: string): boolean => typeof v === "object" && v !== null && typeof (v as Record<string, unknown>)[key] === "string";
-
-export function readEvents(runDir: string): LogEvent[] {
-  return jsonLines(join(runDir, "run.log.jsonl")).filter((v) => hasString(v, "ts") && hasString(v, "event")) as LogEvent[];
-}
-
-export function readMetrics(runDir: string): MetricsSnapshot[] {
-  return jsonLines(join(runDir, "metrics.jsonl")).filter((v) => hasString(v, "ts")) as MetricsSnapshot[];
 }
 
 /** True when the run has no metrics snapshot yet, or the last one is at least an hour old. */
@@ -1383,14 +1363,17 @@ function smallPrint(facts: Facts, words: Words): string[] {
   return [...housekeeping(facts), ...(template === null ? [] : [template])];
 }
 
-/** `MORNING_REPORT.md` in the layout of SPEC 8.3. */
-export function renderMarkdown(facts: Facts, words: Words): string {
+/** The link to the replay, right under the headline. */
+const WATCH = "Watch the night";
+
+/** `MORNING_REPORT.md` in the layout of SPEC 8.3. `replay`: `REPLAY.html` is there to link to. */
+export function renderMarkdown(facts: Facts, words: Words, replay = false): string {
   const warning = consistencyWarning(facts);
   const { scout, gatekeeper, builder } = words.notes;
   const small = smallPrint(facts, words);
   const blocks: string[][] = [
     [...(warning ? [warning, ""] : []), titleLine(facts), runLine(facts)],
-    ["## Headline", headline(facts)],
+    ["## Headline", headline(facts), ...(replay ? ["", `[${WATCH}](${REPLAY_HTML})`] : [])],
     ["## Crew notes", `Scout: ${scout}`, "", `Gatekeeper: ${gatekeeper}`, "", `Builder: ${builder}`],
     ["## Hour by hour", hourBarsLine(facts.hours)],
     ...itemSections(facts, words, MARKDOWN).map(sectionMarkdown),
@@ -1402,30 +1385,26 @@ export function renderMarkdown(facts: Facts, words: Words): string {
 
 // ---- HTML ----
 
-export function escapeHtml(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-
 const CSS = `
-body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#0f1420;color:#e8ecf3}
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:${COLOURS.page};color:${COLOURS.text}}
 main{max-width:1100px;margin:0 auto;padding:32px 24px}
-h1{font-size:30px;margin:0 0 4px}h2{font-size:20px;margin:32px 0 10px;color:#9fb4ff}
-.sub{color:#a9b3c6;margin:0 0 20px}.warn{background:#5a2a00;border-left:6px solid #ff9f1c;padding:10px 14px;margin-bottom:16px}
-.tiles{display:flex;gap:12px}.tile{flex:1 1 0;background:#1a2233;border-radius:12px;padding:14px 12px}
-.tile b{display:block;font-size:26px;line-height:1.2;white-space:nowrap}.tile span{display:block;color:#a9b3c6;font-size:13px;line-height:1.3}
+h1{font-size:30px;margin:0 0 4px}h2{font-size:20px;margin:32px 0 10px;color:${COLOURS.accent}}
+.sub{color:${COLOURS.muted};margin:0 0 20px}.warn{background:#5a2a00;border-left:6px solid #ff9f1c;padding:10px 14px;margin-bottom:16px}
+.tiles{display:flex;gap:12px}.tile{flex:1 1 0;background:${COLOURS.panel};border-radius:12px;padding:14px 12px}
+.tile b{display:block;font-size:26px;line-height:1.2;white-space:nowrap}.tile span{display:block;color:${COLOURS.muted};font-size:13px;line-height:1.3}
 @media(max-width:1099px){.tiles{display:grid;grid-template-columns:repeat(4,1fr)}}
 @media(max-width:800px){main{padding:24px 16px}table{display:block;overflow-x:auto}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile:last-child:nth-child(odd){grid-column:1/-1}
 .tile.pair b{font-size:clamp(15px,4.6vw,26px)}}
-.id{white-space:nowrap}code{font:.9em ui-monospace,Menlo,Consolas,monospace;background:#0f1420;border-radius:4px;padding:1px 4px}.cmd{white-space:nowrap}.small{font-size:14px}
-.good b{color:#5be49b}.bad b{color:#ff7a7a}.mid b{color:#ffd166}
+.id{white-space:nowrap}code{font:.9em ui-monospace,Menlo,Consolas,monospace;background:${COLOURS.page};border-radius:4px;padding:1px 4px}.cmd{white-space:nowrap}.small{font-size:14px}
+.good b{color:${COLOURS.good}}.bad b{color:${COLOURS.bad}}.mid b{color:${COLOURS.mid}}
 .headline{font-size:19px;margin:16px 0 0}
-.bars{display:flex;gap:8px;padding:28px 8px 8px;background:#1a2233;border-radius:12px}
-.bar{flex:1;text-align:center;font-size:13px;color:#a9b3c6}
+.bars{display:flex;gap:8px;padding:28px 8px 8px;background:${COLOURS.panel};border-radius:12px}
+.bar{flex:1;text-align:center;font-size:13px;color:${COLOURS.muted}}
 .col{height:120px;display:flex;flex-direction:column;justify-content:flex-end}.col>*{flex:none}
 .col i{display:block;background:linear-gradient(#7aa2ff,#4c6fff);border-radius:6px 6px 0 0;min-height:2px}
-table{border-collapse:collapse;width:100%;background:#1a2233;border-radius:12px;overflow:hidden}
-th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #2a3550;vertical-align:top}th{color:#9fb4ff;font-weight:600}
-a{color:#9fb4ff}.notes p{background:#1a2233;border-radius:12px;padding:10px 14px;margin:8px 0}.muted{color:#a9b3c6}
+table{border-collapse:collapse;width:100%;background:${COLOURS.panel};border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid ${COLOURS.line};vertical-align:top}th{color:${COLOURS.accent};font-weight:600}
+a{color:${COLOURS.accent}}.notes p{background:${COLOURS.panel};border-radius:12px;padding:10px 14px;margin:8px 0}.muted{color:${COLOURS.muted}}
 `;
 
 function tile(value: string, label: string, tone = ""): string {
@@ -1492,7 +1471,7 @@ function sectionHtml(s: Section): string {
 }
 
 /** `MORNING_REPORT.html`: one self-contained page (inline CSS, no external files) with the same facts. */
-export function renderHtml(facts: Facts, words: Words): string {
+export function renderHtml(facts: Facts, words: Words, replay = false): string {
   const e = escapeHtml;
   const warning = consistencyWarning(facts);
   const notes = [`Scout: ${words.notes.scout}`, `Gatekeeper: ${words.notes.gatekeeper}`, `Builder: ${words.notes.builder}`];
@@ -1504,7 +1483,7 @@ export function renderHtml(facts: Facts, words: Words): string {
     `<title>${e(titleLine(facts).slice(2))}</title><style>${CSS}</style></head><body><main>`,
     warning ? `<div class="warn">${textHtml(warning.slice(2))}</div>` : "",
     `<h1>${e(titleLine(facts).slice(2))}</h1><p class="sub">${e(runLine(facts))}</p>`,
-    `<div class="tiles">${tilesHtml(facts)}</div><p class="headline">${textHtml(headline(facts))}</p>`,
+    `<div class="tiles">${tilesHtml(facts)}</div><p class="headline">${textHtml(headline(facts))}</p>${replay ? `<p><a href="${REPLAY_HTML}">${WATCH}</a></p>` : ""}`,
     `<h2>Crew notes</h2><div class="notes">${notes.map((n) => `<p>${textHtml(n)}</p>`).join("")}</div>`,
     `<h2>Hour by hour</h2>${barsHtml(facts.hours)}`,
     ...itemSections(facts, words, HTML).map(sectionHtml),
@@ -1598,8 +1577,32 @@ export interface ReportResult {
 
 const defaultFetch: FetchLike = (url, init) => fetch(url, init);
 
+/** What the replay says about each item: the report's template text for a merge, its reason for the others. */
+function replayWords(facts: Facts): Map<string, string> {
+  const { changed } = templateWords(facts);
+  for (const f of facts.skipped) changed.set(f.id, wrongText(f));
+  for (const f of facts.needsPerson) changed.set(f.id, f.dispute ? wrongText(f) : reasonText(f));
+  return changed;
+}
+
+/** Write the run's `REPLAY.html` with the same words as its report, and return its path. */
+export function writeRunReplay(runDir: string, facts: Facts, items: readonly WorkItem[], timezone: string): string {
+  return writeReplay(runDir, { items, words: replayWords(facts), timezone });
+}
+
+/** The replay is an extra: when it fails, the report goes on without it. */
+function replaySafely(runDir: string, facts: Facts, opts: ReportOptions): boolean {
+  try {
+    writeRunReplay(runDir, facts, opts.items, opts.config.timezone);
+    return true;
+  } catch (err) {
+    opts.log?.event("reporter", "warn", `Could not write the replay: ${errorText(err)}`, { data: { level: "warn" } });
+    return false;
+  }
+}
+
 /** Tirion's note, masked like the log: it goes into the report and to the model. */
-function notesIn(stateDir: string, id: string, env: NodeJS.ProcessEnv): string {
+export function notesIn(stateDir: string, id: string, env: NodeJS.ProcessEnv): string {
   const path = tirionSummaryPath(stateDir, id);
   return existsSync(path) ? mask(readFileSync(path, "utf8"), env) : "";
 }
@@ -1619,13 +1622,16 @@ export async function writeReport(runDir: string, opts: ReportOptions): Promise<
   mkdirSync(runDir, { recursive: true });
   const markdownPath = join(runDir, REPORT_MD);
   const htmlPath = join(runDir, REPORT_HTML);
-  writeTextAtomic(markdownPath, renderMarkdown(facts, words));
-  writeTextAtomic(htmlPath, renderHtml(facts, words));
+  const replay = replaySafely(runDir, facts, opts);
+  writeTextAtomic(markdownPath, renderMarkdown(facts, words, replay));
+  writeTextAtomic(htmlPath, renderHtml(facts, words, replay));
   const trigger = opts.trigger ?? "run_end";
   const counts = `${facts.merged.length} merged, ${facts.skipped.length} skipped, ${facts.needsPerson.length} need a person, ${facts.open.length} still open`;
   opts.log?.event("reporter", "report_written", `Morning report written (${trigger}): ${counts}; ${words.source} text.`, {
     data: { trigger, markdown: markdownPath, html: htmlPath, words: words.source, consistent: facts.consistent, ...(note ? { note } : {}) },
   });
+  // Once more, now that the log has the night's last scene: the Reporter's own work.
+  if (replay) replaySafely(runDir, facts, opts);
   if (config.report.postIssue) await postIssue(config, facts, markdownPath, opts.runner ?? run, opts.log);
   await postDiscord(discordSummary(facts, words), opts.env ?? process.env, opts.fetch ?? defaultFetch, opts.log);
   return { markdownPath, htmlPath, facts, words };
