@@ -2,13 +2,13 @@
 
 Posted on Dec 23:
 [X](https://x.com/ishan5608/status/2135472731911295060) ·
-[LinkedIn](https://www.linkedin.com/feed/update/urn:li:activity:7541240037804339201/)
+[LinkedIn](https://www.linkedin.com/feed/update/urn:li:activity:7541242011169792000/)
 
 For the "best social media post" prize, the rules (checked Dec 22) ask for a post on **both** X and LinkedIn that says the
 project is for the Night Shift hackathon and tags Sonar, Future AGI and WeMakeDevs. Both must be up before submissions
 close on Dec 23 at 11:59 PM IST. Add the links to the submission.
 
-Attach a 20 to 30 second clip of the crew being killed and picking up again. It explains the project without words.
+The X post has a 28-second clip of the crew being stopped and picking up again; the LinkedIn post has the full 2:40 demo.
 
 ## X
 
