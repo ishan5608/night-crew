@@ -99,7 +99,6 @@ In `config/crew.config.json`:
 2. Replace the choices we made for boltons: `skipRules`, `needsPersonRules`, `skipPaths` and `briefConstraints`.
 3. `tirion.command` asks for Claude Opus at medium effort. Change it if your Tirion login uses another model.
 
-
 | Command | What it does |
 | --- | --- |
 | `npm run scout` | Shows what the crew would work on. Changes nothing |
@@ -129,9 +128,18 @@ In `config/crew.config.json`:
 - **SonarQube** checks this repo on every push and the target on every pull request. While we built the crew it caught
   problems that Tirion then fixed, such as an unsafe `PATH` lookup (S4036) and slow regular expressions (S8786). It also
   gives the crew its work.
-- **Omega** runs the agents: the five roles, one checkpointed workflow per item (863 checkpoints that night), structured
-  answers from the Planner, Verifier and Reporter models, an approval policy that always refuses, and a trace of the night
-  in [`omega-trace.jsonl`](runs/2026-12-21-2201/omega-trace.jsonl).
+- **Omega** runs the agents. The next table shows what for.
+
+| The crew needs | What it uses from Omega | That night |
+| --- | --- | --- |
+| To continue after a crash | A workflow of eight steps per item, saved after every step and picked up again with `resume` | 58 item workflows, 863 checkpoints |
+| Tirion as a tool | The Builder calls `tirion_fix`, an Omega tool with its own workflow | 57 runs |
+| Answers that code can check | `runAgent` with a schema for the Planner, Verifier and Reporter. If the Planner gets no valid answer, it uses a template | 106 model runs, all 49 briefs written by the model |
+| To get past rate limits | `withRefusedRetry` on every model call | 12 retries |
+| Nobody to wait for | `approveTool` refuses every approval request at once | No request came up |
+| A record of all of it | Omega's trace file | [5,689 events](runs/2026-12-21-2201/omega-trace.jsonl) |
+
+The code is in [`src/crew.ts`](src/crew.ts) and [`src/lib/omega.ts`](src/lib/omega.ts).
 
 **Models:** Tirion used Claude Opus. We asked for 5.5, and from 01:25 on the service answered with 5.6. The Planner,
 Verifier and Reporter use Gemini 3.5 Flash and Flash-Lite.
