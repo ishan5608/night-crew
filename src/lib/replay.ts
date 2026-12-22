@@ -4,12 +4,17 @@
  */
 import { join } from "node:path";
 import { GATE_FAILED } from "../agents/gatekeeper.js";
-import { COLOURS, escapeHtml } from "./html.js";
+import { escapeHtml } from "./html.js";
 import { readEvents, readMetrics } from "./log.js";
 import { mask } from "./mask.js";
 import { mergedBefore, outagesOf } from "./night.js";
-import { PAGE_FUNCTIONS, type EndKind, type Point, type ReplayData, type ReplayEnd, type ReplayEvent, type ReplayItem } from "./replaypage.js";
+import {
+  clockAt, endedItems, logRows, markText, nowText, PAGE_FUNCTIONS, signOf, stateAt, unbroken,
+  type EndedItem, type EndKind, type NightState, type Point, type ReplayData, type ReplayEnd, type ReplayEvent, type ReplayItem,
+} from "./replaypage.js";
+import { trimTrailingSlashes } from "./sonar.js";
 import { writeTextAtomic } from "./state.js";
+import { BASE_CSS, keyHtml, panelHtml, statusBarHtml, THEME, type StatusWindow } from "./theme.js";
 import type { LogEvent, WorkItem } from "./types.js";
 
 export const REPLAY_HTML = "REPLAY.html";
@@ -17,7 +22,14 @@ export const TEXT_CHARS = 140;
 /** A report written this soon after the run's end is the night's last scene; a later one isn't part of the night. */
 const LAST_SCENE_MS = 10 * 60_000;
 
-export interface ReplayOptions {
+/** Addresses for the status bar. `video` and `code` show only together with `home`, the shell's address. */
+export interface PageLinks {
+  home?: string | undefined;
+  video?: string | undefined;
+  code?: string | undefined;
+}
+
+export interface ReplayOptions extends PageLinks {
   /** For titles, files and PRs, which the log doesn't have. */
   items?: readonly WorkItem[];
   /** Item id → what changed, or why it didn't merge, in the morning report's words. */
@@ -298,91 +310,210 @@ export function replayData(runDir: string, opts: ReplayOptions = {}): ReplayData
 
 // ---- the page ----
 
-const C = COLOURS;
-/** A lit card stays dark enough that lighting up is no flash (WCAG: less than 10% of the brightest white). */
-export const LIT_PANEL = "#2b3c69";
+const T = THEME;
 
-const CSS = `
-*{box-sizing:border-box}html{font-size:max(10px,min(1.25vw,2.222vh))}
-body{margin:0;background:${C.page};color:${C.text};font:1rem/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{height:100vh;padding:1.25rem 2rem 1rem;display:grid;gap:.9rem;grid-template-rows:auto minmax(0,1fr) 8.8rem 10.8rem auto auto}
-h1,h2,p,ol,dl,dd{margin:0;padding:0}a{color:${C.accent}}
-header{display:flex;justify-content:space-between;align-items:flex-start}
-h1{font-size:1.25rem;font-weight:600}.sub{color:${C.muted}}
-.clock{text-align:right;line-height:1}#clock{font-size:3.4rem;font-weight:700;font-variant-numeric:tabular-nums}.clock .sub{font-size:.9rem;margin-top:.3rem}
-#now{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 1.75rem;align-items:center;align-content:center;border-left:.4rem solid ${C.accent};padding-left:1.4rem}
-#now[data-end=merged]{border-color:${C.good}}#now[data-end=skipped]{border-color:${C.bad}}#now[data-end=person]{border-color:${C.mid}}
-#now-id{font-size:3.6rem;font-weight:700;line-height:1.1;white-space:nowrap}
-#now-title{font-size:1.6rem;line-height:1.22}#now-file{color:${C.accent};font-size:1.05rem}#now-result{color:${C.muted};font-size:1.05rem;-webkit-line-clamp:1}
+const CSS = `${BASE_CSS}
+html{font-size:clamp(15px,min(1.2vw,1.95vh),26px)}
+main{display:grid;height:100vh;min-height:600px;padding:.5rem 1rem 2.3rem;gap:.85rem .8rem;grid-template:"head head head" auto "crew now log" minmax(0,1fr) "sky sky sky" 27vh "keys keys keys" auto/minmax(0,26fr) minmax(0,42fr) minmax(0,32fr)}
+header{grid-area:head;display:flex;justify-content:space-between;align-items:center;gap:1rem;line-height:1.2}h1 span{font-weight:400}
+.clock{white-space:nowrap}#clock{font-size:1.87rem;font-weight:700}
 .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
-.cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.8rem}
-.card{--glow:0;border-radius:.75rem;padding:.7rem .9rem;overflow:hidden;border:.13rem solid color-mix(in srgb,${C.accent} calc(var(--glow)*100%),${C.line});background:color-mix(in srgb,${LIT_PANEL} calc(var(--glow)*100%),${C.panel})}
-.card[data-on=yes]{box-shadow:inset 0 .28rem ${C.accent}}
-.card h2{font-size:1.15rem;color:${C.accent}}.card .role{font-size:.8rem;color:${C.muted}}
-.card .does{margin-top:.35rem;font-size:1.02rem;line-height:1.28;-webkit-line-clamp:3;opacity:calc(.68 + .32*var(--glow))}
-.facts{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:.8rem}
-.counters{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
-.counters div{background:${C.panel};border-radius:.75rem;padding:.5rem 1rem;display:flex;flex-direction:column-reverse;justify-content:center}
-.counters dd{font-size:2.3rem;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}.counters dt{color:${C.muted};font-size:.95rem}
-#merged{color:${C.good}}#given-up{color:${C.bad}}
-.recent{list-style:none;background:${C.panel};border-radius:.75rem;padding:.6rem 1rem;display:grid;grid-template-rows:repeat(6,1fr);align-items:center}
-.recent li{display:grid;grid-template-columns:3.2rem 7rem minmax(0,1fr);gap:.5rem;min-height:1.5rem}.recent li:first-child{font-weight:600}
-.recent span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.recent span:first-child{color:${C.muted};font-variant-numeric:tabular-nums}.recent span:nth-child(2){color:${C.accent};text-transform:capitalize}
-.line{position:relative;height:3.6rem}
-.track{position:absolute;inset:0;background:${C.panel};border-radius:.5rem}.track::after{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid ${C.line}}
-#seek{position:absolute;inset:0;width:100%;height:100%;margin:0;appearance:none;background:none;cursor:pointer}
-#seek::-webkit-slider-runnable-track{height:100%}
-#seek::-webkit-slider-thumb{appearance:none;width:4px;height:100%;background:${C.text};border-radius:2px}
-#seek::-moz-range-thumb{width:4px;height:3.6rem;border:0;background:${C.text};border-radius:2px}
-.mark{position:absolute;width:.85rem;height:.85rem;margin-left:-.425rem;visibility:hidden;opacity:calc(1 - var(--up,0));transform:translateY(calc(var(--up,0)*-1.6rem))}
-.mark::before{content:"";position:absolute;inset:0}
-.merged::before{background:${C.good};border-radius:50%}.skipped::before{background:${C.bad};clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}.person::before{background:${C.mid};clip-path:polygon(50% 0,100% 100%,0 100%)}
-.line .merged{top:.55rem}.line .skipped,.line .person{bottom:.55rem}
-.restart{position:absolute;top:0;bottom:0;width:0;border-left:.15rem dashed ${C.mid};visibility:hidden;pointer-events:none}
-.hours{position:relative;height:1.3rem;color:${C.muted};font-size:.9rem;margin-top:.2rem}.hours span{position:absolute;transform:translateX(-50%)}.hours span:first-child{transform:none}
-.controls{display:flex;align-items:center;gap:.8rem}
-button,.speeds label{font:inherit;color:${C.text};background:${C.panel};border:1px solid ${C.line};border-radius:.5rem;padding:.35rem .9rem;cursor:pointer}
-#play{min-width:5.2rem;font-weight:600}
-.speeds{display:flex;align-items:center;gap:.4rem;border:0;margin:0 0 0 .8rem;padding:0;color:${C.muted}}.speeds span{margin-right:.3rem}
-.speeds input{position:absolute;opacity:0}.speeds label:has(:checked){border-color:${C.accent};color:${C.accent}}
-:focus-visible,.speeds label:has(:focus-visible){outline:.15rem solid ${C.accent};outline-offset:.15rem}
-.legend{margin-left:auto;display:flex;gap:1.2rem;color:${C.muted};font-size:.95rem}.legend span{display:flex;align-items:center;gap:.4rem}
-.legend .mark{position:relative;margin:0;visibility:visible}.legend .restart{position:static;visibility:visible;height:1rem}
-@media(max-width:800px){html{font-size:16px}main{height:auto;padding:1rem;grid-template-rows:none;grid-template-columns:minmax(0,1fr)}
-header{gap:1rem}#clock{font-size:2.2rem}#now{grid-template-columns:minmax(0,1fr);min-height:14rem}#now-id{font-size:2.4rem}#now-title{font-size:1.3rem}.clamp,#now-result{-webkit-line-clamp:4}
-.cards,.facts{grid-template-columns:minmax(0,1fr)}.card{min-height:6.6rem}.recent li{grid-template-columns:3rem 5.6rem minmax(0,1fr)}
-.controls,.legend{flex-wrap:wrap}.speeds,.legend{margin-left:0}.mark{width:.6rem;height:.6rem;margin-left:-.3rem}}
+#crew{grid-area:crew}#agents{height:100%;display:grid;grid-template-rows:repeat(5,minmax(0,1fr));gap:.15rem;line-height:1.3}
+#agents button{--glow:0;display:flex;flex-direction:column;justify-content:flex-start;width:100%;height:100%;padding:0 .4rem;overflow:hidden;text-align:left;border-color:transparent;background:color-mix(in srgb,${T.raised} calc(var(--glow)*100%),${T.panel})}
+#agents button:hover{background:${T.raised}}#agents button[aria-pressed=true]{border-color:${T.cyan}}
+.agent{display:flex;gap:.5rem;white-space:nowrap}.agent .name{color:${T.blue};font-weight:700}.role{font-size:.87rem;overflow:hidden;text-overflow:ellipsis}.spin{margin-left:auto;color:${T.cyan}}
+.does{opacity:calc(.7 + .3*var(--glow))}
+#now{grid-area:now;display:flex;flex-direction:column;gap:.35rem;line-height:1.35}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}#now-id{font-size:1.87rem;font-weight:700;line-height:1.2;color:${T.blue}}
+#now-finding{font-size:1.2rem}#now-file{overflow-wrap:anywhere;min-height:1.35em}#now-result{min-height:2.7em}#now[data-end=merged] #now-result{color:${T.cyan}}#now[data-end=skipped] #now-result,#now[data-end=person] #now-result{color:${T.amber}}
+#pipeline{display:flex;flex-wrap:wrap;margin:.2rem 0;white-space:pre}#pipeline[data-show=no]{visibility:hidden}#pipeline li+li::before{content:" ─ ";color:${T.slate}}
+#pipeline li{color:${T.slate}}#pipeline [data-state=done]>span{color:${T.cyan}}#pipeline [data-state=running]{color:${T.text}}#pipeline [data-state=running]>span{color:${T.cyan}}#pipeline [data-state=failed]{color:${T.amber}}
+#try{margin-left:1rem;color:${T.amber}}
+.said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.counters{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:.8rem;margin-top:auto}.counters div{display:flex;flex-direction:column-reverse}
+.counters dd{font-size:1.87rem;font-weight:700;line-height:1.2}.counters dt{font-size:.87rem}#merged{color:${T.cyan}}#given-up{color:${T.amber}}
+#log{grid-area:log;display:flex;flex-direction:column;gap:.3rem;line-height:1.35}
+#rows{position:relative;flex:1;min-height:0;display:flex;flex-flow:column-reverse wrap;align-content:flex-start;overflow:hidden}#rows li{width:100%}
+#rows button{display:grid;grid-template-columns:5ch 10ch 1ch minmax(0,1fr);gap:.6ch;width:100%;padding:.05rem .2rem;border:0;text-align:left;background:none}
+#rows button:hover,#rows [data-chosen=yes] button{background:${T.raised}}#rows [data-chosen=yes] .when{color:${T.cyan}}.when{color:${T.slate}}.agent-name{color:${T.blue}}
+.sign{color:${T.amber}}[data-sign="●"] .sign{color:${T.cyan}}#log[data-find=yes] .clamp{-webkit-line-clamp:1}
+#find-box{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.2rem .5rem}#find-box>span{color:${T.cyan}}#find-count{grid-column:1/-1;color:${T.slate}}
+#sky{grid-area:sky;padding:0;cursor:crosshair;touch-action:pan-y;user-select:none}#sky:has(#seek:focus-visible){outline:2px solid ${T.cyan};outline-offset:1px}
+#told{position:absolute;top:.55rem;left:.8rem;right:.8rem;line-height:1.3;pointer-events:none}#sky-info,#legend{width:fit-content;max-width:100%;background:${T.panel}}#sky-info{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#legend{display:flex;gap:1.5rem;color:${T.slate}}#legend i{font-style:normal;color:${T.amber}}#legend i.star{color:${T.cyan}}
+#plot{position:absolute;inset:0 1.2rem}#field{position:absolute;inset:2rem 0 1.6rem}
+#playhead{position:absolute;top:0;bottom:0;left:100%;width:2px;margin-left:-1px;background:${T.cyan};pointer-events:none}
+#seek{position:absolute;inset:auto 0 0;width:100%;height:1.6rem;margin:0;opacity:0;pointer-events:none}
+.restart{position:absolute;top:0;bottom:0;border-left:1px dashed ${T.amber};pointer-events:none}
+.mark{position:absolute;width:1.3rem;height:1.3rem;margin:-.65rem 0 0 -.65rem;padding:0;border:0;min-height:0;background:none;color:${T.amber};text-decoration:none}
+.mark::before{position:absolute;inset:0;font-size:1.4rem;font-weight:700;line-height:1.3rem;text-align:center}.skipped::before{content:"×"}.person::before{content:"▲";font-size:1rem}
+.merged::before{content:"";inset:.2rem;background:${T.cyan};clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)}.s1::before{inset:.34rem}.s3::before{inset:.04rem}
+.mark:hover,.mark[data-pin=yes]{background:${T.raised};outline:1px solid ${T.cyan}}.mark:focus-visible{outline:2px solid ${T.cyan}}
+.hours{position:absolute;inset:auto 0 .1rem;height:1.4rem;line-height:1.4rem;font-size:.87rem;color:${T.slate};pointer-events:none}.hours span{position:absolute;transform:translateX(-50%)}.hours span:first-child{transform:none}
+.controls{grid-area:keys;display:flex;align-items:center;justify-content:space-between;gap:.4rem;white-space:nowrap}#play-text{display:inline-block;min-width:5ch}
+.speeds{display:flex;align-items:center;gap:.25rem;border:0;color:${T.slate}}.speeds label{position:relative;display:flex;align-items:center;padding:.2rem .4rem;border:1px solid ${T.line};border-radius:2px;color:${T.text};cursor:pointer}
+.speeds input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}.speeds label:has(:checked){border-color:${T.cyan};color:${T.cyan}}.speeds label:has(:focus-visible){outline:2px solid ${T.cyan};outline-offset:1px}
+#keys-box{max-width:min(40rem,calc(100vw - 2rem));padding:1rem 1.2rem;color:${T.text};background:${T.panel};border:1px solid ${T.cyan};border-radius:2px}#keys-box::backdrop{background:${T.night};opacity:.7}
+#keys-box dl{display:grid;grid-template-columns:auto 1fr;gap:.2rem 1.2rem;margin:.6rem 0 1rem}#keys-box dt{color:${T.slate}}
+@media(max-width:800px){html{font-size:15px}main{height:auto;min-height:0;padding:.8rem .8rem calc(40px + .8rem);gap:1.1rem;grid-template:"head" auto "now" auto "sky" 160px "keys" auto "crew" auto "log" auto/minmax(0,1fr)}
+header{flex-direction:column-reverse;align-items:flex-start;gap:.3rem}h1{overflow-wrap:anywhere}#now{min-height:21rem}.clamp{-webkit-line-clamp:4}.counters{grid-template-columns:repeat(2,1fr)}
+#agents{height:auto;grid-template-rows:none}#agents button{min-height:4.6rem;padding:.3rem .4rem}.does{-webkit-line-clamp:2}
+.controls{flex-wrap:wrap;justify-content:flex-start;gap:.5rem}.controls label{min-height:40px}.speeds{flex-wrap:wrap}
+#rows{flex-wrap:nowrap}#rows li:nth-child(n+9){display:none}#rows button{padding:.3rem .2rem}#sky-info{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}#legend{gap:.8rem;font-size:.87rem}#legend .tip{display:none}
+.hours span:nth-child(even){display:none}.mark{width:1rem;height:1rem;margin:-.5rem 0 0 -.5rem}.mark::before{line-height:1rem}.merged::before{inset:.1rem}.s1::before{inset:.2rem}.s3::before{inset:0}}
 `;
 
-const CARDS: readonly [string, string, string][] = [
-  ["scout", "Scout", "finds the work"],
-  ["planner", "Planner", "writes a plan per item"],
-  ["builder", "Builder", "sends Tirion to fix it"],
-  ["gatekeeper", "Gatekeeper", "merges it or says no"],
-  ["reporter", "Reporter", "writes the morning report"],
+const AGENTS: readonly [string, string][] = [
+  ["scout", "finds the work"],
+  ["planner", "writes the plans"],
+  ["builder", "sends Tirion to fix it"],
+  ["gatekeeper", "merges or says no"],
+  ["reporter", "writes the report"],
 ];
 
-const COUNTERS: readonly [string, string][] = [
-  ["merged", "merged"],
-  ["issues", "open issues"],
-  ["given-up", "given up"],
-  ["cost", "Tirion cost so far"],
+const STEPS = ["plan", "fix", "tests", "PR", "gate", "merge"];
+/** As many lines as the page's script fills; the tallest screen shows fewer. */
+const ROWS = 40;
+
+const KEYS: readonly [string, string][] = [
+  ["space", "play or pause"],
+  ["← →", "one minute back or on"],
+  ["p n", "previous or next mark in the sky"],
+  ["1 to 5", "show only this agent in the log; again shows all"],
+  ["/", "find in the whole night: text, item, PR number or HH:MM"],
+  ["↑ ↓ enter", "while finding: choose, then jump there"],
+  ["esc", "close find or this list"],
+  ["?", "this list"],
 ];
 
-const cardHtml = ([id, name, role]: readonly [string, string, string]): string =>
-  `<section class="card" id="card-${id}"><h2>${name}</h2><p class="role">${role}</p><p class="does clamp" id="does-${id}"></p></section>`;
-const counterHtml = ([id, label]: readonly [string, string]): string => `<div><dt>${label}</dt><dd id="${id}"></dd></div>`;
-const recentHtml = (i: number): string => `<li><span id="when-${i}"></span><span id="who-${i}"></span><span id="what-${i}"></span></li>`;
 const speedHtml = (s: number): string => `<label><input type="radio" name="speed" value="${s}">${s} s</label>`;
+const buttonHtml = (id: string, text: string, key: string): string => `<button type="button" id="${id}">${text} ${keyHtml(key)}</button>`;
+
+function crewHtml(state: NightState): string {
+  const rows = AGENTS.map(([id, role], i) => {
+    const head = `<span class="agent"><span class="quiet">${i + 1}</span><span class="name">${id}</span><span class="role quiet">${role}</span><span class="spin" id="spin-${id}" aria-hidden="true"></span></span>`;
+    return `<li><button type="button" id="card-${id}" aria-pressed="false">${head}<span class="does clamp" id="does-${id}">${escapeHtml(unbroken(state.cards[id]?.text ?? ""))}</span></button></li>`;
+  });
+  return panelHtml({ id: "crew", title: "crew", body: `<ol id="agents">${rows.join("")}</ol>` });
+}
+
+function nowHtml(state: NightState): string {
+  const now = nowText(state);
+  const e = escapeHtml;
+  const steps = STEPS.map((s, i) => `<li id="step-${i}" data-state="waiting"><span id="sign-${i}" aria-hidden="true">·</span>${s}<span class="said" id="said-${i}"></span></li>`);
+  const counters: [string, string, string][] = [
+    ["merged", "merged", String(state.merged)],
+    ["issues", "open issues", state.issues === null ? "n/a" : String(state.issues)],
+    ["given-up", "given up", String(state.givenUp)],
+    ["cost", "Tirion cost", `$${state.cost.toFixed(2)}`],
+  ];
+  const body = [
+    `<div class="top"><span id="now-id">${e(now.id)}</span><a id="now-link" target="_blank" rel="noopener" hidden></a></div>`,
+    `<p id="now-finding" class="clamp">${e(now.title)}</p><p id="now-file" class="quiet">${e(now.file)}</p>`,
+    `<ol id="pipeline" aria-label="Steps of this item" data-show="no">${steps.join("")}<span id="try"></span></ol><p id="now-result" class="clamp">${e(now.result)}</p>`,
+    `<dl class="counters">${counters.map(([id, label, value]) => `<div><dt class="quiet">${label}</dt><dd id="${id}">${value}</dd></div>`).join("")}</dl>`,
+  ];
+  return panelHtml({ id: "now", title: "now", label: "The item the crew works on now", body: body.join("") });
+}
+
+function logHtml(data: ReplayData): string {
+  const last = logRows(data, data.length, {}, ROWS);
+  const e = escapeHtml;
+  const rows = Array.from({ length: ROWS }, (_, i) => {
+    const event = last[i];
+    const [when, who, sign, what] = event === undefined ? ["", "", "", ""] : [clockAt(data, event.t).slice(0, 5), event.agent, signOf(data, event), unbroken(event.text)];
+    const cells = `<span class="when" id="when-${i}">${when}</span><span class="agent-name" id="who-${i}">${e(who)}</span><span class="sign" id="mark-${i}">${sign}</span><span class="clamp" id="what-${i}">${e(what)}</span>`;
+    return `<li id="row-${i}" data-sign="${sign}"${event === undefined ? " hidden" : ""}><button type="button" id="jump-${i}">${cells}</button></li>`;
+  });
+  const find = `<div id="find-box" hidden><span aria-hidden="true">/</span><input id="find-input" type="text" autocomplete="off" spellcheck="false" aria-label="Find an event" aria-describedby="find-count" placeholder="text, NC-016, #95 or 02:20">${buttonHtml("close", "Close", "esc")}<p id="find-count" role="status"></p></div>`;
+  return panelHtml({ id: "log", title: "log", label: "Events, newest first", body: `${find}<ol id="rows">${rows.join("")}</ol>` });
+}
+
+function legendHtml(data: ReplayData): string {
+  const person = data.items.some((i) => i.end?.kind === "person") ? `<span><i>▲</i> needs a person</span>` : "";
+  const restart = data.restarts.length > 0 ? `<span><i>┆</i> restart</span>` : "";
+  return `<div id="legend"><span><i class="star">✦</i> merged</span><span><i>×</i> given up</span>${person}${restart}<span class="tip">A larger star took longer. Point at one, or drag to another time.</span></div>`;
+}
+
+function skyHtml(data: ReplayData): string {
+  const heights = markHeights(data);
+  const sizes = starSizes(data);
+  const marks = endedItems(data).map((i) => markHtml(i, data, heights.get(i.id) ?? 50, sizes.get(i.id) ?? 2));
+  const restarts = data.restarts.map((t) => `<i class="restart" data-t="${t}" style="left:${percent(t, data)}"></i>`);
+  const hours = hourLabels(data).map((h) => `<span style="left:${percent(h.t, data)}">${h.text}</span>`);
+  const seek = `<input id="seek" type="range" min="0" max="${data.length}" step="any" value="${data.length}" aria-label="Time of the night">`;
+  const plot = `<div id="plot">${restarts.join("")}<div id="field">${marks.join("")}</div><div class="hours">${hours.join("")}</div><i id="playhead"></i>${seek}</div>`;
+  return panelHtml({ id: "sky", title: "sky", label: "Every merge and every item given up, by time", body: `<div id="told"><p id="sky-info" hidden></p>${legendHtml(data)}</div>${plot}` });
+}
+
+function controlsHtml(): string {
+  const speeds = `<fieldset class="speeds" aria-label="Length of the replay"><span>Whole night in</span>${[30, 60, 120].map(speedHtml).join("")}</fieldset>`;
+  const buttons = [
+    buttonHtml("play", `<span id="play-text">Play</span>`, "space"),
+    buttonHtml("back", "-1 min", "←"),
+    buttonHtml("forward", "+1 min", "→"),
+    buttonHtml("previous", "Previous", "p"),
+    buttonHtml("next", "Next star", "n"),
+    buttonHtml("find", "Find", "/"),
+    speeds,
+    buttonHtml("keys", "Keys", "?"),
+  ];
+  return `<div class="controls js">${buttons.join("")}</div>`;
+}
+
+function keysHtml(): string {
+  const rows = KEYS.map(([key, does]) => `<dt>[${key}]</dt><dd>${does}</dd>`);
+  return `<dialog id="keys-box" aria-labelledby="keys-title"><h2 id="keys-title">Keys</h2><dl>${rows.join("")}</dl><button type="button" id="keys-close">Close ${keyHtml("esc")}</button></dialog>`;
+}
 
 const percent = (t: number, data: ReplayData): string => `${Math.round((t / data.length) * 100_000) / 1000}%`;
 
-function markHtml(item: ReplayItem, data: ReplayData): string {
+/** From 0 to 1, always the same for the same text; one letter more or less gives a very different number. */
+function hashOf(text: string): number {
+  let h = 2_166_136_261;
+  for (const c of text) h = Math.imul(h ^ (c.codePointAt(0) ?? 0), 16_777_619);
+  h = Math.imul(h ^ (h >>> 15), 2_246_822_507);
+  h = Math.imul(h ^ (h >>> 13), 3_266_489_909);
+  return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32;
+}
+
+/** The marks' part of the sky on the smallest desktop screen, 1280×640, and the side of a mark's box, in pixels. */
+export const SKY = { width: 1208, height: 116, mark: 20 } as const;
+
+/** How far two marks are apart, in boxes: from 1 on they don't overlap. */
+function apart(a: { x: number; y: number }, b: { x: number; y: number }): number {
+  return Math.max((Math.abs(a.x - b.x) * SKY.width) / SKY.mark, ((Math.abs(a.y - b.y) / 100) * SKY.height) / SKY.mark);
+}
+
+/** Item id → the height of its mark in percent, from a hash of the id. Where that place is taken, the hash's next one. */
+export function markHeights(data: ReplayData): Map<string, number> {
+  const placed: { id: string; x: number; y: number }[] = [];
+  for (const item of endedItems(data)) {
+    const x = item.end.t / data.length;
+    const near = placed.filter((p) => (x - p.x) * SKY.width < SKY.mark);
+    const room = (y: number): number => Math.min(1, ...near.map((p) => apart(p, { x, y })));
+    const tries = Array.from({ length: 60 }, (_, n) => Math.round((9 + 82 * hashOf(`${item.id}/${n}`)) * 10) / 10);
+    const best = Math.max(...tries.map(room));
+    placed.push({ id: item.id, x, y: tries.find((y) => room(y) === best) ?? 50 });
+  }
+  return new Map(placed.map((p) => [p.id, p.y]));
+}
+
+/** Item id → 1, 2 or 3: the night's quickest third of the merges, the middle one and the slowest. */
+export function starSizes(data: ReplayData): Map<string, number> {
+  const merged = endedItems(data).filter((i) => i.end.kind === "merged");
+  const took = new Map(merged.map((i) => [i.id, i.end.t - (data.events.find((e) => e.item === i.id && e.agent !== "scout")?.t ?? i.end.t)]));
+  const sorted = [...took.values()].sort((a, b) => a - b);
+  const rank = (seconds: number): number => sorted.indexOf(seconds) / sorted.length;
+  return new Map([...took].map(([id, seconds]) => [id, 1 + Math.floor(rank(seconds) * 3)]));
+}
+
+/** A link to the PR, which works without JavaScript too; a button when the PR isn't known. */
+function markHtml(item: EndedItem, data: ReplayData, height: number, size: number): string {
   const { end } = item;
-  if (end === undefined || end.kind === "fixed") return "";
-  const label = escapeHtml([item.id, ...(end.pr === undefined ? [] : [`PR #${end.pr}`]), end.text].join(" · "));
-  const attrs = `class="mark ${end.kind}" data-t="${end.t}" style="left:${percent(end.t, data)}" title="${label}"`;
-  return end.url === undefined ? `<span ${attrs}></span>` : `<a ${attrs} aria-label="${label}" href="${escapeHtml(end.url)}" target="_blank" rel="noopener"></a>`;
+  const star = end.kind === "merged" ? ` s${size}` : "";
+  const attrs = `class="mark ${end.kind}${star}" data-t="${end.t}" data-item="${escapeHtml(item.id)}" style="left:${percent(end.t, data)};top:${height}%" aria-label="${escapeHtml(markText(data, item))}"`;
+  return end.url === undefined ? `<button type="button" ${attrs}></button>` : `<a ${attrs} href="${escapeHtml(end.url)}" target="_blank" rel="noopener" draggable="false"></a>`;
 }
 
 const HOUR = 3600;
@@ -416,29 +547,48 @@ function pageScript(): string {
   return ["const __name = (f) => f;", ...PAGE_FUNCTIONS.map(String), "startReplay(document, window);"].join("\n");
 }
 
-/** The whole page. Its policy forbids every request, so it can't load anything even by mistake. */
-export function replayHtml(data: ReplayData): string {
+/** The pages' own site: the folder above `reportBaseUrl`, where the shell is. */
+export function homeOf(reportBaseUrl: string | undefined): string | undefined {
+  const base = safeUrl(reportBaseUrl);
+  return base === undefined ? undefined : new URL("..", `${trimTrailingSlashes(base)}/`).href;
+}
+
+/** The status bar's windows. Those without a known address are left out; the last two need the shell's address too. */
+function windowsOf({ home, video, code }: PageLinks): StatusWindow[] {
+  const link = (name: string, url: string | undefined): StatusWindow[] => {
+    const href = home === undefined ? undefined : safeUrl(url);
+    return href === undefined ? [] : [{ name, href }];
+  };
+  return [
+    ...link("1:shell", home),
+    { name: "2:replay", href: REPLAY_HTML, current: true },
+    { name: "3:report", href: "MORNING_REPORT.html" },
+    { name: "4:log", href: "run.log" },
+    ...link("5:video", video),
+    ...link("6:code", code),
+  ];
+}
+
+/**
+ * The whole page. Its policy forbids every request, so it can't load anything even by mistake. It is written as the
+ * night's last picture, which is what a visitor without JavaScript sees.
+ */
+export function replayHtml(data: ReplayData, links: PageLinks = {}): string {
   const e = escapeHtml;
-  const hours = hourLabels(data).map((h) => `<span style="left:${percent(h.t, data)}">${h.text}</span>`);
-  const restarts = data.restarts.map((t) => `<i class="restart" data-t="${t}" style="left:${percent(t, data)}"></i>`);
+  const last = stateAt(data, data.length, 1);
   return [
     `<!doctype html>`,
     `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`,
     `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">`,
-    `<link rel="icon" href="data:,"><title>Night Crew · replay of ${e(data.runId)}</title><style>${CSS}</style></head><body><main>`,
-    `<header><div><h1>Night Crew · replay of the real log</h1><p class="sub">Run ${e(data.runId)} · ${e(dateText(data))}</p></div>`,
-    `<div class="clock"><div id="clock"></div><p class="sub">${e(data.zone)}</p></div></header>`,
-    `<section id="now" aria-label="The item the crew works on now"><div id="now-id"></div><div><p id="now-title" class="clamp"></p><p id="now-file"></p><p id="now-result" class="clamp"></p></div></section>`,
-    `<div class="cards">${CARDS.map(cardHtml).join("")}</div>`,
-    `<div class="facts"><dl class="counters">${COUNTERS.map(counterHtml).join("")}</dl><ol class="recent" aria-label="Last events">${[0, 1, 2, 3, 4, 5].map(recentHtml).join("")}</ol></div>`,
-    `<div><div class="line"><div class="track"></div>${restarts.join("")}<input id="seek" type="range" min="0" max="${data.length}" step="any" value="0" aria-label="Time of the night">`,
-    `${data.items.map((i) => markHtml(i, data)).join("")}</div><div class="hours">${hours.join("")}</div></div>`,
-    `<div class="controls"><button type="button" id="play">Play</button><button type="button" id="again">Start again</button>`,
-    `<fieldset class="speeds" aria-label="Length of the replay"><span>Whole night in</span>${[30, 60, 120].map(speedHtml).join("")}</fieldset>`,
-    `<div class="legend"><span><i class="mark merged"></i>merged</span><span><i class="mark skipped"></i>given up</span>`,
-    data.items.some((i) => i.end?.kind === "person") ? `<span><i class="mark person"></i>needs a person</span>` : "",
-    data.restarts.length > 0 ? `<span><i class="restart"></i>restart</span>` : "",
-    `</div></div></main><script type="application/json" id="data">${jsonForScript(data)}</script><script>${pageScript()}</script></body></html>`,
+    `<link rel="icon" href="data:,"><title>Night Crew · replay of ${e(data.runId)}</title><style>${CSS}</style><noscript><style>.js{display:none!important}</style></noscript></head><body><main>`,
+    `<header><h1>night-crew replay <span class="quiet">· ${e(dateText(data))} · ${e(data.runId)}</span></h1>`,
+    `<p class="clock"><span id="clock">${clockAt(data, data.length)}</span> <span class="quiet">${e(data.zone)}</span></p></header>`,
+    crewHtml(last),
+    nowHtml(last),
+    logHtml(data),
+    skyHtml(data),
+    controlsHtml(),
+    `</main>${keysHtml()}${statusBarHtml(windowsOf(links), `${last.merged} merged · ${last.givenUp} given up`)}<script type="application/json" id="data">${jsonForScript(data)}</script><script>${pageScript()}</script></body></html>`,
     "",
   ].join("\n");
 }
@@ -457,6 +607,6 @@ function maskData(data: ReplayData, env: NodeJS.ProcessEnv): ReplayData {
 /** Write `REPLAY.html` next to the log and return its path. */
 export function writeReplay(runDir: string, opts: ReplayOptions = {}): string {
   const path = join(runDir, REPLAY_HTML);
-  writeTextAtomic(path, replayHtml(maskData(replayData(runDir, opts), opts.env ?? process.env)));
+  writeTextAtomic(path, replayHtml(maskData(replayData(runDir, opts), opts.env ?? process.env), opts));
   return path;
 }

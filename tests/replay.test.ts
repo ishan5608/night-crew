@@ -32,9 +32,16 @@ describe("npm run replay", () => {
     expect(await replay([REPLAY_RUN], { MY_TOKEN: "hunter2secret" })).toBe(0);
     expect(lines[0]).toMatch(/^Wrote .*REPLAY\.html \(\d+ KB\)\.$/);
     const html = readFileSync(join(runDir, "REPLAY.html"), "utf8");
-    expect(html).toContain("NC-001 · PR #7 · I removed the return and kept *** out of it.");
+    expect(html).not.toContain("1:shell");
+    expect(html).toContain("23:12 · PR #7 · NC-001 · I removed the return and kept *** out of it.");
     expect(html).not.toContain("hunter2secret");
     expect(logs()).toEqual(before);
+  });
+
+  it("links the shell when reportBaseUrl is set", async () => {
+    const loadConfig = () => ({ timezone: "Asia/Kolkata", reportBaseUrl: "https://o.example/night-crew/runs" });
+    expect(await replayMain([REPLAY_RUN], { root, env: {}, out: () => undefined, loadConfig })).toBe(0);
+    expect(readFileSync(join(runDir, "REPLAY.html"), "utf8")).toContain('<a href="https://o.example/night-crew/">1:shell</a>');
   });
 
   it("refuses an unknown run, a path and a missing id with exit code 2", async () => {
