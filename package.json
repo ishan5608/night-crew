@@ -17,7 +17,8 @@
     "report": "tsx src/cli.ts report",
     "plug-test": "tsx scripts/plug-test.mjs",
     "log:check": "tsx scripts/log-check.mjs",
-    "secret-scan": "tsx scripts/secret-scan.mjs"
+    "secret-scan": "tsx scripts/secret-scan.mjs",
+    "verifier:eval": "tsx scripts/verifier-eval.mjs"
   },
   "dependencies": {
     "@future-agi/omega-core": "1.4.2",
