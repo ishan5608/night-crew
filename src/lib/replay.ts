@@ -312,7 +312,20 @@ export function replayData(runDir: string, opts: ReplayOptions = {}): ReplayData
 
 const T = THEME;
 
-const CSS = `${BASE_CSS}
+/** The marks, restart lines and hour labels of the sky, which the shell (`shell.ts`) shows too. */
+export const SKY_CSS = `
+.restart{position:absolute;top:0;bottom:0;border-left:1px dashed ${T.amber};pointer-events:none}
+.mark{position:absolute;width:1.3rem;height:1.3rem;margin:-.65rem 0 0 -.65rem;padding:0;border:0;min-height:0;background:none;color:${T.amber};text-decoration:none}
+.mark::before{position:absolute;inset:0;font-size:1.4rem;font-weight:700;line-height:1.3rem;text-align:center}.skipped::before{content:"×"}.person::before{content:"▲";font-size:1rem}
+.merged::before{content:"";inset:.2rem;background:${T.cyan};clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)}.s1::before{inset:.34rem}.s3::before{inset:.04rem}
+.mark:hover,.mark[data-pin=yes]{background:${T.raised};outline:1px solid ${T.cyan}}.mark:focus-visible{outline:2px solid ${T.cyan}}
+.hours{position:absolute;inset:auto 0 .1rem;height:1.4rem;line-height:1.4rem;font-size:.87rem;color:${T.slate};pointer-events:none}.hours span{position:absolute;transform:translateX(-50%)}.hours span:first-child{transform:none}
+`;
+
+/** The sky's part of a phone's media query. */
+export const SKY_PHONE_CSS = `.hours span:nth-child(even){display:none}.mark{width:1rem;height:1rem;margin:-.5rem 0 0 -.5rem}.mark::before{line-height:1rem}.merged::before{inset:.1rem}.s1::before{inset:.2rem}.s3::before{inset:0}`;
+
+const CSS = `${BASE_CSS}${SKY_CSS}
 html{font-size:clamp(15px,min(1.2vw,1.95vh),26px)}
 main{display:grid;height:100vh;min-height:600px;padding:.5rem 1rem 2.3rem;gap:.85rem .8rem;grid-template:"head head head" auto "crew now log" minmax(0,1fr) "sky sky sky" 27vh "keys keys keys" auto/minmax(0,26fr) minmax(0,42fr) minmax(0,32fr)}
 header{grid-area:head;display:flex;justify-content:space-between;align-items:center;gap:1rem;line-height:1.2}h1 span{font-weight:400}
@@ -344,12 +357,6 @@ header{grid-area:head;display:flex;justify-content:space-between;align-items:cen
 #plot{position:absolute;inset:0 1.2rem}#field{position:absolute;inset:2rem 0 1.6rem}
 #playhead{position:absolute;top:0;bottom:0;left:100%;width:2px;margin-left:-1px;background:${T.cyan};pointer-events:none}
 #seek{position:absolute;inset:auto 0 0;width:100%;height:1.6rem;margin:0;opacity:0;pointer-events:none}
-.restart{position:absolute;top:0;bottom:0;border-left:1px dashed ${T.amber};pointer-events:none}
-.mark{position:absolute;width:1.3rem;height:1.3rem;margin:-.65rem 0 0 -.65rem;padding:0;border:0;min-height:0;background:none;color:${T.amber};text-decoration:none}
-.mark::before{position:absolute;inset:0;font-size:1.4rem;font-weight:700;line-height:1.3rem;text-align:center}.skipped::before{content:"×"}.person::before{content:"▲";font-size:1rem}
-.merged::before{content:"";inset:.2rem;background:${T.cyan};clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)}.s1::before{inset:.34rem}.s3::before{inset:.04rem}
-.mark:hover,.mark[data-pin=yes]{background:${T.raised};outline:1px solid ${T.cyan}}.mark:focus-visible{outline:2px solid ${T.cyan}}
-.hours{position:absolute;inset:auto 0 .1rem;height:1.4rem;line-height:1.4rem;font-size:.87rem;color:${T.slate};pointer-events:none}.hours span{position:absolute;transform:translateX(-50%)}.hours span:first-child{transform:none}
 .controls{grid-area:keys;display:flex;align-items:center;justify-content:space-between;gap:.4rem;white-space:nowrap}#play-text{display:inline-block;min-width:5ch}
 .speeds{display:flex;align-items:center;gap:.25rem;border:0;color:${T.slate}}.speeds label{position:relative;display:flex;align-items:center;padding:.2rem .4rem;border:1px solid ${T.line};border-radius:2px;color:${T.text};cursor:pointer}
 .speeds input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}.speeds label:has(:checked){border-color:${T.cyan};color:${T.cyan}}.speeds label:has(:focus-visible){outline:2px solid ${T.cyan};outline-offset:1px}
@@ -360,7 +367,7 @@ header{flex-direction:column-reverse;align-items:flex-start;gap:.3rem}h1{overflo
 #agents{height:auto;grid-template-rows:none}#agents button{min-height:4.6rem;padding:.3rem .4rem}.does{-webkit-line-clamp:2}
 .controls{flex-wrap:wrap;justify-content:flex-start;gap:.5rem}.controls label{min-height:40px}.speeds{flex-wrap:wrap}
 #rows{flex-wrap:nowrap}#rows li:nth-child(n+9){display:none}#rows button{padding:.3rem .2rem}#sky-info{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}#legend{gap:.8rem;font-size:.87rem}#legend .tip{display:none}
-.hours span:nth-child(even){display:none}.mark{width:1rem;height:1rem;margin:-.5rem 0 0 -.5rem}.mark::before{line-height:1rem}.merged::before{inset:.1rem}.s1::before{inset:.2rem}.s3::before{inset:0}}
+${SKY_PHONE_CSS}}
 `;
 
 const AGENTS: readonly [string, string][] = [
@@ -435,14 +442,27 @@ function legendHtml(data: ReplayData): string {
   return `<div id="legend"><span><i class="star">✦</i> merged</span><span><i>×</i> given up</span>${person}${restart}<span class="tip">A larger star took longer. Point at one, or drag to another time.</span></div>`;
 }
 
-function skyHtml(data: ReplayData): string {
+export interface SkyParts {
+  restarts: string;
+  /** `<div id="field">` with a mark per item that ended. */
+  field: string;
+  hours: string;
+}
+
+/** The sky's HTML, the same in the replay and in the shell: marks at their time and height, restarts and hours. */
+export function skyParts(data: ReplayData): SkyParts {
   const heights = markHeights(data);
   const sizes = starSizes(data);
   const marks = endedItems(data).map((i) => markHtml(i, data, heights.get(i.id) ?? 50, sizes.get(i.id) ?? 2));
   const restarts = data.restarts.map((t) => `<i class="restart" data-t="${t}" style="left:${percent(t, data)}"></i>`);
   const hours = hourLabels(data).map((h) => `<span style="left:${percent(h.t, data)}">${h.text}</span>`);
+  return { restarts: restarts.join(""), field: `<div id="field">${marks.join("")}</div>`, hours: `<div class="hours">${hours.join("")}</div>` };
+}
+
+function skyHtml(data: ReplayData): string {
+  const { restarts, field, hours } = skyParts(data);
   const seek = `<input id="seek" type="range" min="0" max="${data.length}" step="any" value="${data.length}" aria-label="Time of the night">`;
-  const plot = `<div id="plot">${restarts.join("")}<div id="field">${marks.join("")}</div><div class="hours">${hours.join("")}</div><i id="playhead"></i>${seek}</div>`;
+  const plot = `<div id="plot">${restarts}${field}${hours}<i id="playhead"></i>${seek}</div>`;
   return panelHtml({ id: "sky", title: "sky", label: "Every merge and every item given up, by time", body: `<div id="told"><p id="sky-info" hidden></p>${legendHtml(data)}</div>${plot}` });
 }
 
@@ -534,13 +554,13 @@ export function hourLabels(data: ReplayData): { t: number; text: string }[] {
   return labels;
 }
 
-function dateText(data: ReplayData): string {
+export function dateText(data: Pick<ReplayData, "start" | "end" | "offset">): string {
   const day = (iso: string): Date => new Date(Date.parse(iso) + data.offset * 60_000);
   return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).formatRange(day(data.start), day(data.end));
 }
 
 /** JSON that can't end its own script block. */
-const jsonForScript = (data: ReplayData): string => JSON.stringify(data).replaceAll("<", String.raw`\u003c`);
+export const jsonForScript = (data: unknown): string => JSON.stringify(data).replaceAll("<", String.raw`\u003c`);
 
 /** The functions' source; `__name` is a helper that tsx's compiler calls inside them. */
 function pageScript(): string {

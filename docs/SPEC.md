@@ -531,6 +531,11 @@ counters and a timeline with every merge and every item given up. One file, no e
 the morning report, and `npm run replay -- <run-id>` writes it for an older run. `#at=02:20` opens it at that time, and
 `#seconds=40&play` plays the whole night in 40 seconds.
 
+**Front page.** `npm run site -- <run-id> --plug <run-id>` writes `index.html`: a terminal session about the night, with
+its sky, commands such as `show NC-018`, `agents`, `log` and `mistakes`, and "pull the plug", which replays the restart
+from the plug run's log. It reads the items from the replay data in `runs/<run-id>/REPLAY.html` and fails with a clear
+message when a run folder, the replay or the plug run's restart is missing.
+
 ### 8.4 Log checker (`npm run log:check -- runs/<run-id>`)
 
 Prints the first and last timestamps, total hours, the longest gap, every gap over `maxGapMinutes`, counts
@@ -751,6 +756,7 @@ most 1 MiB of JSON; the runtime does not resume agent processes by itself. Hence
 | `npm run log:check -- runs/<run-id>` | section 8.4 |
 | `npm run plug-test -- [--kills 3] [--minutes 30]` | restart drill (step 11); makes real PRs |
 | `npm run replay -- <run-id>` | write `REPLAY.html`, the night as a page that plays the log (section 8.3) |
+| `npm run site -- <run-id> --plug <run-id>` | write `index.html`, the front page as a terminal session, from `runs/<run-id>/REPLAY.html` and the plug run's log (section 8.3); never reads `state/` |
 | `npm run secret-scan` | fail if `runs/` contains anything token-like |
 | `npm run requeue -- <id>...` | another try for SKIPPED or NEEDS_PERSON items (section 5.1); all ids or none |
 | `npm run verifier:eval -- [--repeat n] [--group name] [--rpm n] [--json file]` | score the real Verifier model on `docs/eval/verifier-cases.json` (costs model calls, nothing else) |

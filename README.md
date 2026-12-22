@@ -116,6 +116,7 @@ In `config/crew.config.json`:
 | `touch STOP` | Finishes the current step, writes the report and stops |
 | `npm run requeue -- NC-018` | Gives an item that was given up another try |
 | `npm run replay -- <run-id>` | Writes the night as a page that plays the log |
+| `npm run site -- <run-id> --plug <run-id>` | Writes `index.html`, the front page: a shell about that night, with the plug test's restart |
 | `npm run log:check -- runs/<run-id>` | Checks a run: hours, gaps, nothing merged twice |
 
 ## Guardrails
