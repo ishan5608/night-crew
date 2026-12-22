@@ -84,7 +84,7 @@ let runDir: string;
 let items: WorkItem[];
 
 function config(patch: Record<string, unknown> = {}): CrewConfig {
-  return parseConfig({ ...baseConfig, targetDir: "/nowhere", pythonCmd: ["python"], testCmd: ["pytest", "-q"], budgetUsd: 5, minMinutesPerItem: 0, ...patch });
+  return parseConfig({ ...baseConfig, targetDir: "/nowhere", pythonCmd: ["python"], testCmd: ["pytest", "-q"], budgetUsd: 5, minMinutesPerItem: 0, reportBaseUrl: "", ...patch });
 }
 
 function events(): LogEvent[] {

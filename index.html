@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Night Crew</title>
+<meta name="description" content="Night Crew: five AI agents that fix SonarQube findings while you sleep, one small pull request at a time.">
+<style>
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:#0f1420;color:#e8ecf3}
+main{max-width:1100px;margin:0 auto;padding:32px 24px}
+h1{font-size:30px;margin:0 0 4px}h2{font-size:20px;margin:32px 0 10px;color:#9fb4ff}
+.sub{color:#a9b3c6;margin:0 0 20px}.muted{color:#a9b3c6}
+.tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.tile{background:#1a2233;border-radius:12px;padding:14px 12px}
+.tile b{display:block;font-size:26px;line-height:1.2;white-space:nowrap}.tile span{display:block;color:#a9b3c6;font-size:13px;line-height:1.3}
+.good b{color:#5be49b}.mid b{color:#ffd166}
+.buttons{display:flex;flex-wrap:wrap;gap:12px;margin:24px 0 0}
+.btn{display:inline-block;background:#4c6fff;color:#fff;text-decoration:none;font-weight:600;border-radius:10px;padding:10px 18px}
+.btn:hover,.btn:focus{background:#7aa2ff;color:#0f1420}
+.btn.alt{background:#1a2233;color:#9fb4ff;border:1px solid #2a3550}
+.replay{width:100%;aspect-ratio:16/10;min-height:660px;border:0;border-radius:12px;background:#1a2233;display:block}
+table{border-collapse:collapse;width:100%;background:#1a2233;border-radius:12px;overflow:hidden}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #2a3550;vertical-align:top}th{color:#9fb4ff;font-weight:600}
+a{color:#9fb4ff}.note{background:#1a2233;border-radius:12px;padding:10px 14px;margin:8px 0}
+footer{margin-top:40px;padding-top:16px;border-top:1px solid #2a3550;color:#a9b3c6;font-size:14px}
+@media(max-width:1099px){.replay{min-height:0}}
+@media(max-width:900px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:800px){main{padding:24px 16px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile:last-child:nth-child(odd){grid-column:1/-1}
+.replay{display:none}td,th{padding:8px}}
+</style></head><body><main>
+<h1>Night Crew</h1>
+<p class="sub">Five AI agents that fix SonarQube findings while you sleep, one small pull request at a time.</p>
+
+<h2>The night of December 21 to 22</h2>
+<div class="tiles">
+<div class="tile good"><b>44</b><span>fixes merged</span></div>
+<div class="tile good"><b>260 → 187</b><span>open issues</span></div>
+<div class="tile"><b>7 h</b><span>unattended</span></div>
+<div class="tile mid"><b>8</b><span>given up</span></div>
+<div class="tile good"><b>Passed</b><span>quality gate on main</span></div>
+</div>
+
+<div class="buttons">
+<a class="btn" href="runs/2026-12-21-2201/MORNING_REPORT.html">Read the morning report</a>
+<a class="btn alt" href="https://youtu.be/DqeYinEVyM8">Watch the demo video</a>
+<a class="btn alt" href="https://github.com/ishan5608/night-crew">See the code</a>
+</div>
+
+<h2>Watch the night</h2>
+<iframe class="replay" title="Replay of the Night Crew run on the night of December 21 to 22" src="runs/2026-12-21-2201/REPLAY.html#seconds=60&amp;play" loading="lazy"></iframe>
+<p><a href="runs/2026-12-21-2201/REPLAY.html#seconds=60&amp;play">Open the replay on its own page</a></p>
+
+<h2>How it works</h2>
+<table>
+<thead><tr><th>Agent</th><th>Its job</th></tr></thead>
+<tbody>
+<tr><td><b>Scout</b></td><td>Reads SonarQube, queues the findings, and checks after each merge that they are really gone</td></tr>
+<tr><td><b>Planner</b></td><td>Picks the next item and writes a short brief: what to fix, what not to touch, when it's done</td></tr>
+<tr><td><b>Builder</b></td><td>Makes a branch, has Tirion write the fix, and runs the full test suite</td></tr>
+<tr><td><b>Gatekeeper</b></td><td>Opens the PR, waits for the tests and the SonarQube gate, has a Verifier model read the diff, and merges</td></tr>
+<tr><td><b>Reporter</b></td><td>Writes the morning report, including what went wrong</td></tr>
+</tbody>
+</table>
+<p>Tirion writes every fix. Nothing merges until SonarQube passes. The team runs on Omega.</p>
+
+<h2>What went wrong</h2>
+<p class="note">Two merged fixes renamed a public parameter and broke callers, although all 765 tests passed. The crew now compares the public API before and after every fix, and the morning report lists such fixes first.</p>
+
+<footer>
+<p>Built for the WeMakeDevs Night Shift hackathon, December 2026.</p>
+<p><a href="https://sonarcloud.io/summary/overall?id=ishan5608_night-crew">SonarQube project</a> · <a href="runs/2026-12-21-2201/run.log">Full log of the night</a></p>
+</footer>
+</main></body></html>
