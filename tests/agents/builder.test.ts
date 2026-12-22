@@ -189,6 +189,21 @@ describe("fix", () => {
     world.local.set(BRANCH, 0);
   });
 
+  it("logs the model that answered in tirion_end, and no field when Tirion doesn't say", async () => {
+    const runLog = new RunLog(join(dir, "run"), "r1", "Asia/Kolkata");
+    const models = ["claude-opus-5-6", null];
+    const fixer = async () => ({ status: "failed" as const, outcomeStatus: null, finalText: null, sessionId: null, costUsd: null, usage: null, durationMs: 1, stderrTail: "", effectiveModel: models.shift() ?? null });
+    const b = builder({ log: runLog, fixer });
+    await b.step("NC-014");
+    items.upsert(item("BRANCHED", { branch: BRANCH }));
+    await b.step("NC-014");
+    const logged = readFileSync(runLog.jsonlPath, "utf8").trim().split("\n").map((l) => JSON.parse(l) as LogEvent);
+    expect(logged.filter((e) => e.event === "tirion_end").map((e) => e.data)).toEqual([
+      { sessionId: null, costUsd: null, durationMs: 1, effectiveModel: "claude-opus-5-6" },
+      { sessionId: null, costUsd: null, durationMs: 1 },
+    ]);
+  });
+
   it("commits the change, stores session and cost, and clears childPid", async () => {
     world.tirion.push(goodFix({ sessionId: "s-1", costMicros: 250_000, finalText: "Removed the jump." }));
     const pids: (number | undefined)[] = [];

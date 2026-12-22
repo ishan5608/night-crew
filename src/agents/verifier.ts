@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { CrewConfig } from "../lib/config.js";
 import { callStructured, defaultProviderFromModel, recordUsage, type ProviderFromModel, type UsageCrew, type UsageItems } from "../lib/omega.js";
 import type { WorkItem } from "../lib/types.js";
-import { tirionSummaryPath } from "./builder.js";
+import { findingLines, severalFindings, tirionSummaryPath } from "./builder.js";
 import type { Verifier, VerifyResult } from "./gatekeeper.js";
 
 export const VERIFIER_DESCRIPTION = "Checks a diff resolves the finding, keeps behaviour and stays in scope";
@@ -58,7 +58,10 @@ function part(tag: string, label: string, text: string): string {
 function findingText(item: WorkItem): string {
   const where = item.lines ? `${item.file}, lines ${item.lines[0]}-${item.lines[1]}` : item.file;
   const message = item.message ?? (item.kind === "coverage" ? "(none: the task is to add tests for this file)" : "(none)");
-  return [`Kind: ${item.kind}`, `Rule: ${item.rule ?? "(none)"}`, `SonarQube message: ${message}`, `Where (before the change): ${where}`].join("\n");
+  const several = severalFindings(item);
+  // One finding keeps the exact text the Verifier was measured with (`npm run verifier:eval`).
+  const reported = several ? [`SonarQube findings (${several.length}):`, ...findingLines(several)] : [`SonarQube message: ${message}`];
+  return [`Kind: ${item.kind}`, `Rule: ${item.rule ?? "(none)"}`, ...reported, `Where (before the change): ${where}`].join("\n");
 }
 
 function clipNotes(notes: string): string {

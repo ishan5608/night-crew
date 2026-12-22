@@ -166,6 +166,8 @@ const resultSchema = z.object({
   exit_code: z.number().nullish(),
   exit_classification: z.string().nullish(),
   stop_reason: z.string().nullish(),
+  // Report-only, so an unexpected type reads as "not given" instead of failing the whole result.
+  effective_model: z.string().nullish().catch(null),
   usage: z.object({ turn: usageTurnSchema.nullish() }).nullish(),
 });
 
@@ -201,6 +203,8 @@ export interface RunFixResult {
   /** Estimate only: Tirion runs on the Claude plan. */
   costUsd: number | null;
   usage: TirionUsage | null;
+  /** The model that really answered; the service can change it during a run. Null when Tirion doesn't say. */
+  effectiveModel?: string | null;
   durationMs: number;
   rawStdout?: string;
   stderrTail: string;
@@ -337,6 +341,7 @@ export async function runFix(opts: RunFixOptions): Promise<RunFixResult> {
     sessionId: parsed?.session_id ?? null,
     costUsd: micros === null ? null : micros / 1e6,
     usage,
+    effectiveModel: parsed?.effective_model ?? null,
     durationMs: res.durationMs,
     stderrTail: lastLines(res.stderr, STDERR_TAIL_LINES),
   };

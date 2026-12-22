@@ -348,9 +348,11 @@ Hotspots are never marked "safe" in SonarQube by the crew. A person decides; the
 - Heartbeat event every 60 seconds with the current item and state.
 - Metrics snapshot every hour (section 8.1).
 - `MORNING_REPORT.md` at `run_end`, on STOP, from the crash handler (best effort), and via `npm run report`.
-- Every number is computed in code. The model (`models.reporter`) only writes three kinds of text: "what
-  changed" per merged item, "what a person should do" per failed item, and the crew notes. It receives only
-  facts; any digit in its text that isn't in the facts makes the Reporter use template text instead.
+- Every number is computed in code. The model (`models.reporter`) only writes two kinds of text: "what changed" per
+  merged item, and the crew notes. It receives only facts; any digit in its text that isn't in the facts makes the
+  Reporter use template text instead.
+- "What a person should do" is never model text. It comes from the skip reason, and for a Verifier rejection it quotes
+  Tirion's own note next to the Verifier's reason.
 - Optional: post the report as an issue in the target repo (`report.postIssue`).
 
 ---
@@ -441,43 +443,49 @@ One `LogEvent` per line, appended and flushed immediately. Event names:
 Columns: local time, agent padded to 10, item padded to 6 (or `------`), the event's `msg`. A date line is
 written whenever the date changes. Heartbeats go to the JSONL file only, plus one line every 15 minutes here.
 
-### 8.3 `runs/<run-id>/MORNING_REPORT.md`
+### 8.3 `runs/<run-id>/MORNING_REPORT.md` and `.html`
 
-Judged on: clear, useful, honest about failures, fun. Layout (example numbers):
+Judged on: clear, useful, honest about failures, fun. The order puts what a person needs first (example numbers):
 
 ```markdown
 # Night Crew morning report · night of Dec 20 to 21
 Ran 21:58 to 05:47 (7 h 49 min) · 1 restart at 03:12, resumed in 54 s · spent $3.10 of $5.00
 
 ## Headline
-31 fixes merged. Open issues 214 → 183. Coverage 58.2% → 63.9%. Gate on main: passed.
+31 merged (28 confirmed closed by SonarQube, 3 with findings left). 2 more were already fixed by another merge.
+Open issues 214 → 183. Coverage 58.2% → 63.9%. Gate on main: passed at the end; Red for 22 min during the run.
+
+## Crew notes
+Scout: found 9 new issues at 02:00 after the big refactor.
+Gatekeeper: turned away 4 changes.
+Builder: longest fix 14 min (NC-030). Cheapest fix $0.02.
+
+## Hour by hour
+22h █████ 5   23h ████ 4   00h █████ 5   01h ███ 3   ...
+
+## Needs a person (1)
+| Item | Why | What a person should do |
+
+## Didn't make it (6), and why
+| Item | What went wrong | What a person should do |
+| NC-022 | SonarQube said no: tests cover 73.3% of the new code, the gate needs 80%. | See PR #29. Fix it by hand, or try again: `npm run requeue -- NC-022` |
 
 ## Merged (31)
 | Item | What changed | PR | Tries |
 | NC-014 | Split _format_rows (complexity 23 → 11) | #31 | 1 |
 
-## Didn't make it (6), and why
-| Item | What went wrong | What a person should do |
-| NC-022 | Tests failed twice: the fix changed rounding output | Decide whether that rounding is a bug |
-
-## Needs a person (2)
-Security hotspots that look like false alarms, with reasons. Not marked safe.
-
-## Hour by hour
-22h █████ 5   23h ████ 4   00h █████ 5   01h ███ 3   ...
-
-## Crew notes
-Scout: found 9 new issues at 02:00 after the big refactor.
-Gatekeeper: turned away 4 changes. Nothing got past SonarQube.
-Builder: longest fix 14 min (NC-030). Cheapest fix $0.02.
-
 ## Up next tonight
 The next 10 items in the queue.
+
+## Small print
+Known failing checks, warnings, and which models Tirion used.
 ```
 
-Rules: every attempted item appears exactly once (merged, didn't make it, needs a person, or still open).
-Before saving, check `merged + skipped + needsPerson + open == attempted`; if not, save anyway with a warning
-line at the top. The top part must fit on one screen.
+- Every attempted item appears exactly once (merged, didn't make it, needs a person, or still in flight). Before saving,
+  check `merged + skipped + needsPerson + open == attempted`; if not, save anyway with a warning line at the top.
+- The merged count is split unless SonarQube confirmed every one: confirmed closed, findings left, not verified yet.
+- A merge that a later run made isn't this run's merge: the item was still in flight.
+- A report written again later says so in its second line. It uses the same log.
 
 ### 8.4 Log checker (`npm run log:check -- runs/<run-id>`)
 

@@ -1,8 +1,8 @@
 /**
  * Reporter (SPEC 5.5 and 8.3), the Omega role `reporter`: heartbeats, hourly metrics, and the morning report.
  * Every number is computed here from `run.log.jsonl`, `metrics.jsonl` and the items. One batched model call per report
- * writes only words ("what changed", "what a person should do", crew notes); any number it invents sends that text back
- * to the template.
+ * writes only words ("what changed" and the crew notes); any number it invents sends that text back to the template.
+ * "What a person should do" is never model text: it comes from the skip reason, or quotes Tirion and the Verifier.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -15,9 +15,12 @@ import { mask } from "../lib/mask.js";
 import { callStructured, reporterProviderFromModel, type AgentSpec, type ProviderFromModel } from "../lib/omega.js";
 import { CrewStateStore, readJson } from "../lib/state.js";
 import { hms, localDate, minutesBetween, nowIso } from "../lib/time.js";
+import { SonarClient } from "../lib/sonar.js";
 import type { Runner } from "../lib/tirion.js";
 import type { CrewState, ItemState, LogEvent, MetricsSnapshot, WorkItem } from "../lib/types.js";
-import { originOf, recordMetrics, type ScanOptions } from "./scout.js";
+import { NO_CHANGE, tirionSummaryPath } from "./builder.js";
+import { disagreement, GATE_FAILED, MAX_PR_ISSUES, TIMEOUT_REASON } from "./gatekeeper.js";
+import { ALREADY_FIXED, mergedAtOf, originOf, recordMetrics, STALE_CLOSED, type ScanOptions } from "./scout.js";
 
 export const REPORT_MD = "MORNING_REPORT.md";
 export const REPORT_HTML = "MORNING_REPORT.html";
@@ -29,6 +32,12 @@ export const KNOWN_RUNNER_CHECKS: readonly string[] = ["3.8", "3.9"];
 export const DISCORD_ENV = "DISCORD_WEBHOOK_URL";
 const DISCORD_MAX_CHARS = 1900;
 const WORDS_MAX_CHARS = 240;
+/** How much of Tirion's note or the Verifier's verdict the report quotes. */
+export const QUOTE_CHARS = 200;
+/** A scan this long after a merge has seen its analysis (the crew waits for one just as long). */
+const ANALYSED_AFTER_MINUTES = 20;
+/** A report written longer than this after the run's end says when it was written. */
+export const WRITTEN_LATER_MINUTES = 30;
 const MAX_HOURS = 48;
 const RUN_ID = /^\d{4}-\d{2}-\d{2}-\d{4}$/;
 /** Events the Reporter itself writes after the run; they never move the run's start or end. */
@@ -116,6 +125,36 @@ export interface ItemFact {
   reason?: string;
   mergedAt?: string;
   fixMinutes?: number;
+  /** Set when the Verifier rejected Tirion's change and that ended the item: what each of them said. */
+  dispute?: Dispute;
+}
+
+export interface Dispute {
+  verifier: string;
+  /** Tirion's final note; empty when there is none. */
+  tirion: string;
+}
+
+/** What SonarQube said about the merged items' findings. The three add up to the merged count. */
+export interface MergeCheck {
+  confirmed: number;
+  left: number;
+  /** Merged too late in the run for a scan to tell. */
+  unverified: number;
+}
+
+/** The time main's quality gate was Red during the run, as the Scout's snapshots saw it. */
+export interface RedGate {
+  minutes: number;
+  /** The first snapshot was already Red, so the reason is older than the run. */
+  fromStart: boolean;
+  /** From SonarQube's quality gate events; empty when it no longer has them. */
+  reasons: string[];
+}
+
+export interface ModelUse {
+  model: string;
+  runs: number;
 }
 
 export interface Restart {
@@ -141,6 +180,8 @@ export interface Facts {
   start: string;
   end: string;
   durationMinutes: number;
+  /** When this report was written, if that was long after the run's end; else null. */
+  writtenLater: string | null;
   restarts: Restart[];
   spentUsd: number;
   budgetUsd: number | null;
@@ -159,6 +200,13 @@ export interface Facts {
   openIssues: Change | null;
   coverage: Change | null;
   gate: MetricsSnapshot["qualityGate"] | null;
+  /** Null when no snapshot of the run saw a Red gate. */
+  redGate: RedGate | null;
+  mergeCheck: MergeCheck;
+  /** Items skipped before any work because another merge had fixed them; not among the attempted. */
+  alreadyFixed: number;
+  /** The models Tirion's runs really used, in order of first use; empty for logs without that field. */
+  tirionModels: ModelUse[];
   hours: HourBar[];
   longestFix: { id: string; minutes: number } | null;
   cheapestFix: { id: string; usd: number } | null;
@@ -173,7 +221,10 @@ export interface Facts {
 export interface FactOptions {
   budgetUsd?: number;
   timezone?: string;
+  /** The time of writing; without it the report never says it was written later. */
   now?: () => Date;
+  /** Tirion's last final text for an item, empty when there is none. */
+  notesOf?: (id: string) => string;
 }
 
 const countOf = (events: readonly LogEvent[], name: string): number => events.filter((e) => e.event === name).length;
@@ -201,9 +252,42 @@ function lastOf<T>(list: readonly T[], pred: (v: T) => boolean): T | undefined {
   return undefined;
 }
 
-function mergedAtOf(item: WorkItem, events: readonly LogEvent[]): string | undefined {
-  const fromHistory = lastOf(item.history, (h) => h.to === "MERGED")?.ts;
-  return fromHistory ?? lastOf(events, (e) => e.item === item.id && e.event === "merged")?.ts;
+const mergeEvent = (item: WorkItem, events: readonly LogEvent[]): LogEvent | undefined => lastOf(events, (e) => e.item === item.id && e.event === "merged");
+
+/** This run's log has the merge, or it is not after the run's end. An item that doesn't say when it merged counts. */
+function mergedInRun(item: WorkItem, events: readonly LogEvent[], end: string): boolean {
+  const times = [item.mergedAt, lastOf(item.history, (h) => h.to === "MERGED")?.ts].filter((t) => t !== undefined);
+  return times.length === 0 || times.some((t) => Date.parse(t) <= Date.parse(end)) || mergeEvent(item, events) !== undefined;
+}
+
+const IN_PROGRESS: readonly ItemState[] = ["QUEUED", "PLANNED", "BRANCHED", "FIXED", "TESTED", "PR_OPEN", "GATE_PASSED", "REWORK"];
+
+/** The state an item is in after an event that doesn't carry it. */
+const STATE_AFTER: ReadonlyMap<string, ItemState> = new Map([
+  ["plan_written", "PLANNED"],
+  ["plan_fallback", "PLANNED"],
+  ["retry", "PLANNED"],
+  ["branch_created", "BRANCHED"],
+  ["committed", "FIXED"],
+  ["rework_unchanged", "FIXED"],
+  ["tests_pass", "TESTED"],
+  ["pr_opened", "PR_OPEN"],
+  ["gate_pass", "GATE_PASSED"],
+  ["rework", "REWORK"],
+]);
+
+function stateIn(e: LogEvent): ItemState | undefined {
+  const said = IN_PROGRESS.find((s) => s === e.data?.state);
+  if (said !== undefined) return said;
+  return e.event === "coverage_check" && e.data?.passed === true ? "TESTED" : STATE_AFTER.get(e.event);
+}
+
+/** The item as this run left it: one that a later run merged goes back to the last state this run's log shows. */
+function atRunEnd(item: WorkItem, events: readonly LogEvent[], end: string): WorkItem {
+  if (!isMerged(item.state) || mergedInRun(item, events, end)) return item;
+  const states = events.flatMap((e) => (e.item === item.id ? (stateIn(e) ?? []) : []));
+  // Its last failure may be the later run's.
+  return { ...item, state: states.at(-1) ?? "QUEUED", lastFailure: undefined };
 }
 
 function reasonOf(item: WorkItem): string | undefined {
@@ -232,12 +316,110 @@ function toFact(item: WorkItem, events: readonly LogEvent[], firstSeen?: string)
   if (item.prUrl !== undefined) fact.prUrl = item.prUrl;
   const reason = reasonOf(item);
   if (reason !== undefined) fact.reason = reason;
-  const mergedAt = isMerged(item.state) ? mergedAtOf(item, events) : undefined;
+  const mergedAt = isMerged(item.state) ? (mergedAtOf(item) ?? mergeEvent(item, events)?.ts) : undefined;
   if (mergedAt !== undefined) {
     fact.mergedAt = mergedAt;
     if (firstSeen !== undefined) fact.fixMinutes = Math.max(0, Math.round(minutesBetween(firstSeen, mergedAt)));
   }
   return fact;
+}
+
+const REJECT_PREFIX = "Verifier rejected the change: ";
+/** Enough of a verdict to recognise it in a skip reason or a `gate_fail` message, which may be cut or have more after it. */
+const VERDICT_MATCH_CHARS = 200;
+
+/** The verdict that ended a SKIPPED item: its skip reason, or the last word before Tirion stood by its change. */
+function endingVerdict(item: WorkItem, own: readonly LogEvent[]): string | undefined {
+  const last = lastOf(own, (e) => e.event === "verifier_reject");
+  if (last === undefined) return undefined;
+  const verdict = last.msg.slice(REJECT_PREFIX.length).trim() || "verifier rejected the change";
+  const start = verdict.slice(0, VERDICT_MATCH_CHARS);
+  const reason = item.skipReason ?? "";
+  if (reason.startsWith(start)) return verdict;
+  if (!reason.startsWith(NO_CHANGE)) return undefined;
+  // A later gate failure for another reason is what Tirion's last run answered, not this verdict.
+  const gate = lastOf(own, (e) => e.event === "gate_fail");
+  return gate === undefined || gate.msg.includes(start) ? verdict : undefined;
+}
+
+/** Tirion's side as the Gatekeeper stored it in `needsPersonReason`, for when its notes file is gone. */
+function storedNotes(item: WorkItem): string {
+  const none = "(no notes)";
+  const before = disagreement(item.lastFailure ?? "", "").slice(0, -none.length);
+  const reason = item.needsPersonReason ?? "";
+  const notes = reason.startsWith(before) ? reason.slice(before.length) : "";
+  return notes === none ? "" : notes;
+}
+
+function loggedNotes(own: readonly LogEvent[]): string {
+  const text = lastOf(own, (e) => typeof e.data?.finalText === "string")?.data?.finalText;
+  return typeof text === "string" ? text : "";
+}
+
+function disputeOf(item: WorkItem, events: readonly LogEvent[], notesOf: (id: string) => string): Dispute | undefined {
+  if (item.state === "NEEDS_PERSON" && item.personDecides === true) {
+    return { verifier: item.lastFailure ?? "no reason recorded", tirion: notesOf(item.id).trim() || storedNotes(item) };
+  }
+  if (item.state !== "SKIPPED") return undefined;
+  const own = events.filter((e) => e.item === item.id);
+  const verifier = endingVerdict(item, own);
+  return verifier === undefined ? undefined : { verifier, tirion: notesOf(item.id).trim() || loggedNotes(own) };
+}
+
+/** Every finding of a merged item is closed: its own, and those it left to a later item. */
+function allClosed(item: WorkItem, leftovers: ReadonlyMap<string, WorkItem[]>): boolean {
+  const kids = leftovers.get(item.id) ?? [];
+  return kids.length > 0 ? kids.every((k) => allClosed(k, leftovers)) : item.state === "VERIFIED";
+}
+
+/**
+ * Items since step F8 tell by themselves: what a merge left open moved to an item with `leftoverFrom`. Older runs have
+ * only the log: a merge that later scans never verified left findings open.
+ */
+function mergeCheckOf(merged: readonly ItemFact[], items: readonly WorkItem[], events: readonly LogEvent[]): MergeCheck {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const leftovers = new Map<string, WorkItem[]>();
+  for (const i of items) if (i.leftoverFrom !== undefined) leftovers.set(i.leftoverFrom, [...(leftovers.get(i.leftoverFrom) ?? []), i]);
+  const verified = new Set(events.filter((e) => e.event === "item_verified").map((e) => e.item));
+  const lastScan = lastOf(events, (e) => e.event === "scout_scan")?.ts;
+  const out: MergeCheck = { confirmed: 0, left: 0, unverified: 0 };
+  for (const m of merged) {
+    const item = byId.get(m.id);
+    const moved = leftovers.has(m.id);
+    const closed = (item !== undefined && allClosed(item, leftovers)) || (!moved && verified.has(m.id));
+    const scanned = m.mergedAt !== undefined && lastScan !== undefined && minutesBetween(m.mergedAt, lastScan) >= ANALYSED_AFTER_MINUTES;
+    if (closed) out.confirmed++;
+    else if (moved || scanned) out.left++;
+    else out.unverified++;
+  }
+  return out;
+}
+
+/** Items the Scout skipped as fixed by another merge. One the crew had also worked on is counted there instead. */
+function alreadyFixedOf(events: readonly LogEvent[], attempted: ReadonlyMap<string, string>): number {
+  const skips = events.filter((e) => e.agent === "scout" && e.event === "skipped" && e.data?.reason === ALREADY_FIXED);
+  return new Set(skips.flatMap((e) => (e.item === undefined || attempted.has(e.item) ? [] : [e.item]))).size;
+}
+
+/** Red from each snapshot that saw ERROR until the next one that didn't, or the run's end. */
+function redGateOf(events: readonly LogEvent[], end: string): RedGate | null {
+  const seen = events.filter((e) => e.event === "metrics" && typeof e.data?.qualityGate === "string");
+  const isRed = (e: LogEvent | undefined): boolean => e?.data?.qualityGate === "ERROR";
+  if (!seen.some(isRed)) return null;
+  let minutes = 0;
+  seen.forEach((e, i) => {
+    if (isRed(e)) minutes += Math.max(0, minutesBetween(e.ts, seen[i + 1]?.ts ?? end));
+  });
+  return { minutes: Math.max(1, Math.round(minutes)), fromStart: isRed(seen[0]), reasons: [] };
+}
+
+function tirionModelsOf(events: readonly LogEvent[]): ModelUse[] {
+  const runs = new Map<string, number>();
+  for (const e of events) {
+    const model = e.event === "tirion_end" ? e.data?.effectiveModel : undefined;
+    if (typeof model === "string" && model !== "") runs.set(model, (runs.get(model) ?? 0) + 1);
+  }
+  return [...runs].map(([model, n]) => ({ model, runs: n }));
 }
 
 function restartsOf(events: readonly LogEvent[]): Restart[] {
@@ -344,15 +526,24 @@ interface Sorted {
   missing: string[];
 }
 
-function sortAttempted(events: readonly LogEvent[], byId: ReadonlyMap<string, WorkItem>, attempted: ReadonlyMap<string, string>): Sorted {
+function sortAttempted(
+  events: readonly LogEvent[],
+  byId: ReadonlyMap<string, WorkItem>,
+  attempted: ReadonlyMap<string, string>,
+  end: string,
+  notesOf: (id: string) => string,
+): Sorted {
   const out: Sorted = { merged: [], skipped: [], needsPerson: [], open: [], missing: [] };
   for (const [id, firstSeen] of attempted) {
-    const item = byId.get(id);
-    if (!item) {
+    const now = byId.get(id);
+    if (!now) {
       out.missing.push(id);
       continue;
     }
+    const item = atRunEnd(now, events, end);
     const fact = toFact(item, events, firstSeen);
+    const dispute = disputeOf(item, events, notesOf);
+    if (dispute) fact.dispute = dispute;
     if (isMerged(item.state)) out.merged.push(fact);
     else if (item.state === "SKIPPED") out.skipped.push(fact);
     else if (item.state === "NEEDS_PERSON") out.needsPerson.push(fact);
@@ -365,14 +556,14 @@ function sortAttempted(events: readonly LogEvent[], byId: ReadonlyMap<string, Wo
 export function buildFacts(runDir: string, items: readonly WorkItem[], opts: FactOptions = {}): Facts {
   const events = readEvents(runDir).filter((e) => !REPORT_EVENTS.has(e.event));
   const snaps = readMetrics(runDir);
-  const fallback = nowIso(opts.timezone, (opts.now ?? (() => new Date()))());
+  const written = nowIso(opts.timezone, (opts.now ?? (() => new Date()))());
   const runStart = events.find((e) => e.event === "run_start");
   const runEnd = lastOf(events, (e) => e.event === "run_end");
-  const start = runStart?.ts ?? events[0]?.ts ?? fallback;
+  const start = runStart?.ts ?? events[0]?.ts ?? written;
   const end = runEnd?.ts ?? events.at(-1)?.ts ?? start;
   const byId = new Map(items.map((i) => [i.id, i]));
   const attempted = attemptedIds(events);
-  const sorted = sortAttempted(events, byId, attempted);
+  const sorted = sortAttempted(events, byId, attempted, end, opts.notesOf ?? (() => ""));
   const spent = events.filter((e) => e.event === "tirion_end").reduce((sum, e) => sum + numberIn(e.data, "costUsd"), 0);
   const bucketed = sorted.merged.length + sorted.skipped.length + sorted.needsPerson.length + sorted.open.length;
   return {
@@ -382,6 +573,7 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
     start,
     end,
     durationMinutes: Math.max(0, Math.round(minutesBetween(start, end))),
+    writtenLater: opts.now !== undefined && minutesBetween(end, written) > WRITTEN_LATER_MINUTES ? written : null,
     restarts: restartsOf(events),
     spentUsd: Math.round(spent * 100) / 100,
     budgetUsd: opts.budgetUsd !== undefined && opts.budgetUsd > 0 ? opts.budgetUsd : null,
@@ -394,6 +586,10 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
     openIssues: changeOf(snaps, (s) => s.openIssues),
     coverage: changeOf(snaps, (s) => s.coverage),
     gate: snaps.at(-1)?.qualityGate ?? null,
+    redGate: redGateOf(events, end),
+    mergeCheck: mergeCheckOf(sorted.merged, items, events),
+    alreadyFixed: alreadyFixedOf(events, attempted),
+    tirionModels: tirionModelsOf(events),
     hours: hourBars(start, end, sorted.merged),
     ...extremes(sorted.merged),
     rejections: countOf(events, "gate_fail"),
@@ -404,6 +600,44 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
     warnedChecks: warnedChecksOf(events),
     upNext: upNextOf(items).map((i) => toFact(i, events)),
   };
+}
+
+// ---- why main was Red: SonarQube's quality gate events ----
+
+/** The part of `SonarClient` the Reporter uses. */
+export type GateHistory = Pick<SonarClient, "get">;
+
+const gateEventsSchema = z.object({
+  analyses: z.array(
+    z.object({
+      date: z.string(),
+      events: z.array(z.object({ category: z.string().optional(), name: z.string().optional(), description: z.string().optional() })).default([]),
+    }),
+  ),
+});
+
+/** Why main's gate turned Red in the run, e.g. `Duplicated Lines (%) on New Code > 3`, oldest first and each once. */
+export async function redReasons(sonar: GateHistory, projectKey: string, facts: Pick<Facts, "start" | "end" | "redGate">): Promise<string[]> {
+  const { analyses } = await sonar.get("/api/project_analyses/search", { project: projectKey, category: "QUALITY_GATE", ps: 100 }, gateEventsSchema);
+  const red = analyses
+    .flatMap((a) => a.events.filter((e) => e.name?.startsWith("Red") === true).map((e) => ({ at: Date.parse(a.date), why: oneLine(e.description ?? "") })))
+    .filter((e) => e.why !== "" && e.at <= Date.parse(facts.end))
+    .sort((a, b) => a.at - b.at);
+  const start = Date.parse(facts.start);
+  const before = facts.redGate?.fromStart === true ? red.filter((e) => e.at < start).slice(-1) : [];
+  return [...new Set([...before, ...red.filter((e) => e.at >= start)].map((e) => e.why))];
+}
+
+/** Fill in the reasons of a Red gate. No request when main stayed Green; a failed one only leaves them out. */
+async function addRedReasons(facts: Facts, config: CrewConfig, sonar: GateHistory | undefined, env: NodeJS.ProcessEnv): Promise<string> {
+  if (facts.redGate === null) return "";
+  try {
+    const client = sonar ?? new SonarClient(config.sonar.baseUrl, env.SONAR_TOKEN, { warn: () => undefined });
+    facts.redGate.reasons = await redReasons(client, config.sonar.targetProjectKey, facts);
+    return "";
+  } catch (err) {
+    return `could not read why the gate was Red: ${errorText(err)}`;
+  }
 }
 
 // ---- words: one batched model call, template text as the fallback ----
@@ -417,8 +651,6 @@ export interface CrewNotes {
 export interface Words {
   /** Merged item id → what changed. */
   changed: Map<string, string>;
-  /** Failed item id → what a person should do. */
-  todo: Map<string, string>;
   notes: CrewNotes;
   /** "model" when at least one text came from the model. */
   source: "model" | "template";
@@ -441,7 +673,6 @@ const lines = (what: string) => z.preprocess(asLines, z.array(line)).describe(wh
 
 export const wordsSchema = z.object({
   changed: lines("One entry per id in answerFor.changed: what changed in the code"),
-  todo: lines("One entry per id in answerFor.todo: what a person should do next"),
   notes: z.object({ scout: z.string(), gatekeeper: z.string(), builder: z.string() }),
 });
 export type ModelWords = z.infer<typeof wordsSchema>;
@@ -449,12 +680,13 @@ export type ModelWords = z.infer<typeof wordsSchema>;
 export const REPORTER_INSTRUCTIONS = [
   "You write the words of Night Crew's morning report. Night Crew is a team of agents that fixed SonarQube findings overnight.",
   "You get the night's facts as JSON. Answer with JSON only, no markdown:",
-  '{"changed":[{"id":"NC-001","text":"..."}],"todo":[{"id":"NC-002","text":"..."}],"notes":{"scout":"...","gatekeeper":"...","builder":"..."}}',
+  '{"changed":[{"id":"NC-001","text":"..."}],"notes":{"scout":"...","gatekeeper":"...","builder":"..."}}',
   "changed: an array with exactly one {id, text} entry for EVERY id listed in answerFor.changed (the merged items), using",
   "those exact ids, saying in plain words what changed in the code (at most 12 words). Never leave it empty when ids are listed.",
-  "todo: an array with exactly one {id, text} entry for EVERY id listed in answerFor.todo (the failed items), using those",
-  "exact ids, saying what a person should do next (at most 16 words).",
-  "notes: one short sentence each, in the voice of the Scout, the Gatekeeper and the Builder, light and friendly.",
+  "notes: one short sentence each, in the voice of the Scout, the Gatekeeper and the Builder. Make them fun to read, but the",
+  "fun is only in the voice: every claim must be a fact from the JSON. Don't give advice.",
+  "The Scout looks for findings, the Gatekeeper turns changes away or lets them merge, the Builder fixes the code.",
+  "When gateRedMinutes isn't null, main's quality gate was Red for that long: the Gatekeeper must say so.",
   "Use only numbers that appear in the facts. Never invent, round or compute a number. Be honest about failures.",
 ].join("\n");
 
@@ -465,18 +697,22 @@ function failed(facts: Facts): ItemFact[] {
 /** The facts the model sees, and nothing else. */
 export function modelInput(facts: Facts): string {
   return JSON.stringify({
-    answerFor: { changed: facts.merged.map((m) => m.id), todo: failed(facts).map((f) => f.id) },
+    answerFor: { changed: facts.merged.map((m) => m.id) },
     night: { start: hm(facts.start), end: hm(facts.end), minutes: facts.durationMinutes, dryRun: facts.dryRun, restarts: facts.restarts.length },
     headline: {
       merged: facts.merged.length,
-      didntMakeIt: facts.skipped.length + facts.open.length,
+      confirmedBySonarQube: facts.mergeCheck.confirmed,
+      alreadyFixedByAnotherMerge: facts.alreadyFixed,
+      didntMakeIt: facts.skipped.length,
+      stillInFlight: facts.open.length,
       needsPerson: facts.needsPerson.length,
       openIssues: facts.openIssues,
       coverage: facts.coverage,
       gateOnMain: facts.gate,
+      gateRedMinutes: facts.redGate?.minutes ?? null,
     },
     merged: facts.merged.map((m) => ({ id: m.id, title: m.title, rule: m.rule ?? m.kind, tries: m.tries })),
-    needsAction: failed(facts).map((f) => ({ id: f.id, title: f.title, rule: f.rule ?? f.kind, state: f.state, reason: f.reason ?? "" })),
+    didntMerge: failed(facts).map((f) => ({ id: f.id, title: f.title, rule: f.rule ?? f.kind, state: f.state, reason: f.reason ?? "" })),
     crew: {
       newFindings: facts.newFindings,
       rejections: facts.rejections,
@@ -504,31 +740,24 @@ export function oneLine(text: string): string {
     .replaceAll("|", "/");
 }
 
-const TODO_HINTS: ReadonlyArray<[string, string]> = [
-  ["test", "Run the tests on the branch and decide whether the fix or the test is wrong."],
-  ["verifier", "Read the Verifier's reasons and fix it by hand if the change is still wanted."],
-  ["closed", "Nothing, unless the PR was closed by mistake."],
-  ["sonarqube", "Open the PR's SonarQube findings and fix them by hand, or add the rule to skipRules."],
-  ["check", "Look at the failing check on the PR and fix it by hand, or add the rule to skipRules."],
-];
-
-export function templateTodo(fact: ItemFact): string {
-  if (fact.state === "NEEDS_PERSON") return "Review the finding in SonarQube and decide by hand; the crew never marks it safe.";
-  if (fact.state !== "SKIPPED") return "Nothing yet: the next run picks it up where it stopped.";
-  const reason = (fact.reason ?? "").toLowerCase();
-  return TODO_HINTS.find(([key]) => reason.includes(key))?.[1] ?? "Look at the finding and fix it by hand, or add the rule to skipRules.";
+/** `Busiest hour: 02h, 9 merged.`, the first one on a tie; empty when nothing merged. */
+function busiestHour(hours: readonly HourBar[]): string {
+  const top = Math.max(0, ...hours.map((h) => h.merged));
+  const best = hours.find((h) => h.merged === top);
+  return best === undefined || top === 0 ? "" : ` Busiest hour: ${best.hour}h, ${top} merged.`;
 }
 
 function templateNotes(facts: Facts): CrewNotes {
   const issues = facts.openIssues ? ` Open issues ${num(facts.openIssues.first)} → ${num(facts.openIssues.last)}.` : "";
-  const turnedAway = facts.rejections === 1 ? "1 change" : `${facts.rejections} changes`;
+  const found = facts.newFindings === 0 ? "No new findings on my rounds tonight." : `Found ${plural(facts.newFindings, "new finding", "new findings")} tonight.`;
+  const turnedAway = facts.rejections === 0 ? "Turned nothing away tonight." : `Turned away ${plural(facts.rejections, "change", "changes")}.`;
+  const main = facts.redGate === null ? "Every change that merged had passed its gate first." : `Main still went Red for ${duration(facts.redGate.minutes)}, and I'm not proud of it.`;
   return {
-    scout: `Found ${facts.newFindings} new ${facts.newFindings === 1 ? "finding" : "findings"} tonight.${issues}`,
-    gatekeeper:
-      facts.rejections > 0 ? `Turned away ${turnedAway}. Nothing got past SonarQube.` : "Turned nothing away tonight. Nothing got past SonarQube.",
+    scout: `${found}${issues}`,
+    gatekeeper: `${turnedAway} ${main}`,
     builder:
       facts.longestFix && facts.cheapestFix
-        ? `Longest fix ${facts.longestFix.minutes} min (${facts.longestFix.id}). Cheapest fix ${money(facts.cheapestFix.usd)}.`
+        ? `Longest fix ${facts.longestFix.minutes} min (${facts.longestFix.id}). Cheapest fix ${money(facts.cheapestFix.usd)}.${busiestHour(facts.hours)}`
         : "No fix made it to main tonight. Fresh start next run.",
   };
 }
@@ -536,7 +765,6 @@ function templateNotes(facts: Facts): CrewNotes {
 export function templateWords(facts: Facts): Words {
   return {
     changed: new Map(facts.merged.map((m) => [m.id, oneLine(m.title)])),
-    todo: new Map(failed(facts).map((f) => [f.id, templateTodo(f)])),
     notes: templateNotes(facts),
     source: "template",
     rejected: 0,
@@ -556,14 +784,11 @@ export function mergeWords(facts: Facts, answer: ModelWords, allowed: ReadonlySe
     used++;
     return clean;
   };
-  const fill = (target: Map<string, string>, lines: ModelWords["changed"]): void => {
-    for (const l of lines) {
-      if (!target.has(l.id)) words.rejected++;
-      else target.set(l.id, accept(l.text) ?? (target.get(l.id) ?? ""));
-    }
-  };
-  fill(words.changed, answer.changed);
-  fill(words.todo, answer.todo);
+  for (const l of answer.changed) {
+    const template = words.changed.get(l.id);
+    if (template === undefined) words.rejected++;
+    else words.changed.set(l.id, accept(l.text) ?? template);
+  }
   for (const who of ["scout", "gatekeeper", "builder"] as const) words.notes[who] = accept(answer.notes[who]) ?? words.notes[who];
   words.source = used > 0 ? "model" : "template";
   return words;
@@ -642,21 +867,41 @@ export function runLine(facts: Facts): string {
   if (!facts.ended) parts[0] += ", no run_end yet: still running or stopped hard";
   parts.push(restartText(facts.restarts), spendText(facts));
   if (facts.quotaWaits > 0) parts.push(`waited ${duration(facts.quotaWaitMinutes)} for the Claude plan quota`);
+  if (facts.writtenLater !== null) {
+    const { month, day } = dayLabel(facts.writtenLater);
+    parts.push(`written again on ${month} ${day}, ${hm(facts.writtenLater)} from the same log`);
+  }
   return parts.join(" · ");
 }
 
 const GATE_WORDS: Record<MetricsSnapshot["qualityGate"], string> = { OK: "passed", ERROR: "failed", NONE: "no gate" };
 
+/** `44 merged (33 confirmed closed by SonarQube, 11 with findings left).`; the split only when not all are confirmed. */
+function mergedText(facts: Facts): string {
+  const { confirmed, left, unverified } = facts.mergeCheck;
+  const n = facts.merged.length;
+  if (confirmed === n) return `${n} merged.`;
+  const parts = [`${confirmed} confirmed closed by SonarQube`];
+  if (left > 0) parts.push(`${left} with findings left`);
+  if (unverified > 0) parts.push(`${unverified} not verified yet`);
+  return `${n} merged (${parts.join(", ")}).`;
+}
+
+/** `passed`, or `passed at the end; Red for 22 min during the run (<reasons>)`. */
+export function gateText(facts: Pick<Facts, "gate" | "redGate">): string {
+  const now = facts.gate === null ? "not measured" : GATE_WORDS[facts.gate];
+  if (facts.redGate === null) return now;
+  const why = facts.redGate.reasons.length > 0 ? ` (${facts.redGate.reasons.join("; ")})` : "";
+  return `${now} at the end; Red for ${duration(facts.redGate.minutes)} during the run${why}`;
+}
+
 export function headline(facts: Facts): string {
-  const parts = [`${plural(facts.merged.length, "fix", "fixes")} merged.`];
+  const parts = [mergedText(facts)];
+  if (facts.alreadyFixed > 0) parts.push(`${facts.alreadyFixed} more ${facts.alreadyFixed === 1 ? "was" : "were"} already fixed by another merge.`);
   if (facts.openIssues) parts.push(`Open issues ${num(facts.openIssues.first)} → ${num(facts.openIssues.last)}.`);
   if (facts.coverage) parts.push(`Coverage ${pct(facts.coverage.first)} → ${pct(facts.coverage.last)}.`);
-  parts.push(`Gate on main: ${facts.gate === null ? "not measured" : GATE_WORDS[facts.gate]}.`);
-  const rest = [
-    `${facts.skipped.length + facts.open.length} didn't make it`,
-    `${facts.needsPerson.length} need a person`,
-    `${facts.open.length} still open`,
-  ];
+  parts.push(`Gate on main: ${gateText(facts)}.`);
+  const rest = [`${facts.skipped.length} didn't make it`, `${facts.needsPerson.length} need a person`, `${facts.open.length} still in flight`];
   parts.push(`Of ${plural(facts.attempted, "item", "items")} tried: ${rest.join(", ")}.`);
   return parts.join(" ");
 }
@@ -675,9 +920,18 @@ export function hourBarsLine(hours: readonly HourBar[]): string {
 
 const prLink = (f: ItemFact): string => (f.prNumber === undefined ? "-" : f.prUrl ? `[#${f.prNumber}](${f.prUrl})` : `#${f.prNumber}`);
 
-/** Notes the report states once: the known runner failures and Omega's fresh runs. */
+/** `Tirion used A for 33 fixes and B for 24 (retries included).`, or null for a log that doesn't name the model. */
+export function modelsLine(models: readonly ModelUse[]): string | null {
+  const parts = models.map((m, i) => `${m.model} for ${i === 0 ? plural(m.runs, "fix", "fixes") : m.runs}`);
+  const last = parts.pop();
+  if (last === undefined) return null;
+  return `Tirion used ${parts.length > 0 ? `${parts.join(", ")} and ` : ""}${last} (retries included).`;
+}
+
+/** Notes the report states once: Tirion's models, the known runner failures and Omega's fresh runs. */
 export function housekeeping(facts: Facts): string[] {
-  const out: string[] = [];
+  const models = modelsLine(facts.tirionModels);
+  const out: string[] = models === null ? [] : [models];
   const known = facts.warnedChecks.filter((c) => KNOWN_RUNNER_CHECKS.includes(c));
   const other = facts.warnedChecks.filter((c) => !KNOWN_RUNNER_CHECKS.includes(c));
   if (known.length > 0) {
@@ -695,63 +949,265 @@ function table(header: string[], rows: string[][]): string[] {
   return [`| ${header.join(" | ")} |`, `| ${header.map(() => "---").join(" | ")} |`, ...rows.map((r) => `| ${r.join(" | ")} |`)];
 }
 
-const todoOf = (words: Words, f: ItemFact): string => words.todo.get(f.id) ?? templateTodo(f);
 /** The id, with the older item it continues: `NC-168 (retry of NC-060)`. */
 const idText = (f: ItemFact): string => (f.origin === undefined ? f.id : `${f.id} (${f.origin})`);
 const reasonText = (f: ItemFact): string => oneLine(f.reason ?? "no reason recorded");
 
-function mergedSection(facts: Facts, words: Words): string[] {
-  const head = `## Merged (${facts.merged.length})`;
-  if (facts.merged.length === 0) return [head, "Nothing merged tonight."];
-  const rows = facts.merged.map((m) => [idText(m), words.changed.get(m.id) ?? oneLine(m.title), prLink(m), String(m.tries)]);
-  return [head, ...table(["Item", "What changed", "PR", "Tries"], rows)];
+/** How a table cell is written: Markdown or HTML. The rows themselves are built once for both. */
+interface Show {
+  text(s: string): string;
+  code(s: string): string;
+  pr(f: ItemFact): string;
 }
 
-/** `Still in flight when the run ended: NC-015 at GATE_PASSED, PR #10.`, or null when no item is. */
-export function inFlightLine(open: readonly ItemFact[], link: (f: ItemFact) => string, text: (s: string) => string = (s) => s): string | null {
-  if (open.length === 0) return null;
-  const parts = open.map((f) => `${text(f.id)} at ${text(f.state)}, ${f.prNumber === undefined ? "no PR yet" : `PR ${link(f)}`}`);
-  return `Still in flight when the run ended: ${parts.join("; ")}.`;
+/** `text` cut at its backtick pairs; a backtick without a partner stays in the text. */
+function codeSpans(text: string): { text: string; code: boolean }[] {
+  const parts = text.split("`");
+  const lonely = parts.length % 2 === 0 ? parts.length - 1 : -1;
+  return parts.map((p, i) => (i === lonely ? { text: `\`${p}`, code: false } : { text: p, code: i % 2 === 1 }));
 }
 
-function didntSection(facts: Facts, words: Words): string[] {
-  const list = [...facts.skipped, ...facts.open];
-  const head = `## Didn't make it (${list.length}), and why`;
-  if (list.length === 0) return [head, "Everything the crew tried made it."];
-  const rows = list.map((f) => [idText(f), reasonText(f), todoOf(words, f)]);
-  const inFlight = inFlightLine(facts.open, prLink);
-  return [head, ...table(["Item", "What went wrong", "What a person should do"], rows), ...(inFlight ? ["", inFlight] : [])];
+/** Outside code, `__ne__` would show as a bold "ne", so its underscores are escaped. */
+const markdownText = (s: string): string =>
+  codeSpans(oneLine(s))
+    .map((p) => (p.code ? `\`${p.text}\`` : p.text.replaceAll("__", "\\_\\_")))
+    .join("");
+
+const MARKDOWN: Show = { text: markdownText, code: (s) => `\`${s}\``, pr: prLink };
+
+// ---- what a person should do: fixed text per reason, never the model's ----
+
+/** True when the word ends a sentence: `forever.` or `decide."`, before a word that doesn't start in lower case (`e.g. this`). */
+function endsSentence(word: string, next: string | undefined): boolean {
+  let last = word.length - 1;
+  while (last > 0 && `"')`.includes(word.charAt(last))) last--;
+  if (!".!?".includes(word.charAt(last))) return false;
+  const first = next?.charAt(0) ?? "";
+  return first === first.toUpperCase();
 }
 
-function needsSection(facts: Facts, words: Words): string[] {
-  const out = [`## Needs a person (${facts.needsPerson.length})`, "Security hotspots and findings that look like false alarms, with reasons. Not marked safe."];
-  if (facts.needsPerson.length > 0) {
-    out.push("", ...table(["Item", "Why", "What a person should do"], facts.needsPerson.map((f) => [idText(f), reasonText(f), todoOf(words, f)])));
+/**
+ * The start of `text` on one line, without Markdown markers: its whole sentences up to `QUOTE_CHARS` characters. When the
+ * first sentence alone is longer, it is cut at a word and ends with `…`.
+ */
+export function quote(text: string): string {
+  const words = oneLine(text.replaceAll("**", "").replaceAll("`", "")).split(" ").filter((w) => w !== "");
+  const all = words.join(" ");
+  if (all.length <= QUOTE_CHARS) return all;
+  let fits = "";
+  let sentences = "";
+  for (const [i, word] of words.entries()) {
+    const longer = fits === "" ? word : `${fits} ${word}`;
+    if (longer.length > QUOTE_CHARS) break;
+    fits = longer;
+    if (endsSentence(word, words[i + 1])) sentences = fits;
   }
-  if (facts.setAside.length > 0) {
-    out.push("", `The Scout also set aside ${facts.setAside.length} new ${facts.setAside.length === 1 ? "finding" : "findings"} for a person: ${facts.setAside.map((f) => `${f.id} (${f.origin === undefined ? "" : `${f.origin}: `}${reasonText(f)})`).join("; ")}.`);
+  return sentences || `${fits || Array.from(all).slice(0, QUOTE_CHARS).join("")}…`;
+}
+
+// ---- gate failures in plain words ----
+
+/** How a failing condition reads, for the metrics we know. */
+const CONDITION_WORDS: ReadonlyMap<string, (actual: string, threshold: string) => string> = new Map([
+  ["new_coverage <", (actual: string, threshold: string) => `tests cover ${actual}% of the new code, the gate needs ${threshold}%`],
+  ["new_duplicated_lines_density >", (actual: string, threshold: string) => `${actual}% of the new code is duplicated, the gate allows ${threshold}%`],
+]);
+
+/** One condition as `formatCondition` writes it, `new_coverage 73.3 < 80`; an unknown metric keeps that text. */
+function conditionText(condition: string): string {
+  const [metric, actual, sign, threshold] = condition.split(" ");
+  const isNumber = (v: string | undefined): v is string => v !== undefined && v !== "" && Number.isFinite(Number(v));
+  const words = CONDITION_WORDS.get(`${metric ?? ""} ${sign ?? ""}`);
+  return words && isNumber(actual) && isNumber(threshold) ? words(actual, threshold) : condition;
+}
+
+const ISSUES_PREFIX = "SonarQube issues: ";
+const CHECKS_PREFIX = "failed checks: ";
+
+/** `it has 3 new issues`; "at least" when the reason may not hold them all. */
+function issuesText(issues: string): string {
+  const n = issues.split(" | ").length;
+  const atLeast = n >= MAX_PR_ISSUES || issues.endsWith("…") ? "at least " : "";
+  return `it has ${atLeast}${plural(n, "new issue", "new issues")}`;
+}
+
+/** The Gatekeeper's reason in plain words when SonarQube's gate failed; null for any other reason. */
+export function gateFailureText(reason: string): string | null {
+  const at = reason.indexOf(ISSUES_PREFIX);
+  const parts = (at === -1 ? reason : reason.slice(0, at)).split("; ");
+  const gate = parts.find((p) => p.startsWith(GATE_FAILED));
+  if (gate === undefined) return null;
+  const conditions = gate.slice(GATE_FAILED.length + 2);
+  const why = conditions === "" ? [] : [conditions.split(", ").map(conditionText).join("; ")];
+  if (at !== -1) why.push(issuesText(reason.slice(at + ISSUES_PREFIX.length)));
+  const checks = parts.find((p) => p.startsWith(CHECKS_PREFIX))?.slice(CHECKS_PREFIX.length).split(", ") ?? [];
+  const others = checks.filter((c) => !c.toLowerCase().includes("sonar"));
+  const alsoFailed = others.length > 0 ? ` Other failed checks: ${others.join(", ")}.` : "";
+  return `SonarQube said no${why.length > 0 ? `: ${why.join(", and ")}` : ""}.${alsoFailed}`;
+}
+
+interface Advice {
+  /** Tested on the lower-case reason. */
+  when: (reason: string) => boolean;
+  /** `again` is the requeue command for the item. */
+  text: (f: ItemFact, show: Show, again: string) => string;
+}
+
+const says = (...parts: string[]) => (reason: string): boolean => parts.some((p) => reason.includes(p.toLowerCase()));
+const startsWith = (...parts: string[]) => (reason: string): boolean => parts.some((p) => reason.startsWith(p.toLowerCase()));
+
+/** First match wins. */
+const ADVICE: readonly Advice[] = [
+  { when: startsWith(ALREADY_FIXED, STALE_CLOSED), text: () => "Already fixed on main; nothing to do." },
+  {
+    // SonarQube wasn't asked, couldn't answer or still reported the finding, so the report can't promise it is fixed.
+    when: startsWith(NO_CHANGE),
+    text: (_f, _show, again) => `Tirion found nothing to change, so it may already be fixed on main. If SonarQube still reports it, try again: ${again}`,
+  },
+  { when: says("more than maxChangedLines"), text: (_f, show, again) => `Split into two PRs or raise ${show.code("maxChangedLines")}, then try again: ${again}` },
+  { when: says("closed without merging"), text: (_f, _show, again) => `Nothing, unless the PR was closed by mistake. Then try again: ${again}` },
+  { when: startsWith(TIMEOUT_REASON), text: (_f, _show, again) => `The checks didn't finish in time. Try again: ${again}` },
+  {
+    when: says(GATE_FAILED, CHECKS_PREFIX, "required check", "gate ERROR"),
+    text: (f, show, again) => `${f.prNumber === undefined ? "" : `See PR ${show.pr(f)}. `}Fix it by hand, or try again: ${again}`,
+  },
+  { when: startsWith("tests failed"), text: (_f, _show, again) => `Decide whether the old behaviour or the test is right, then fix it by hand or try again: ${again}` },
+  { when: startsWith("Tirion "), text: (_f, _show, again) => `Tirion's run didn't finish. Try again: ${again}` },
+];
+
+const inPr = (f: ItemFact, show: Show): string => (f.prNumber === undefined ? "" : ` in PR ${show.pr(f)}`);
+
+function disputeAdvice(f: ItemFact, dispute: Dispute, show: Show): string {
+  if (dispute.tirion === "") return `Tirion left no note. Compare its change with the Verifier's reason${inPr(f, show)} and decide.`;
+  return `Tirion's note: "${show.text(quote(dispute.tirion))}" Compare it with the Verifier's reason${inPr(f, show)} and decide.`;
+}
+
+/** What a person should do about an item that didn't merge. */
+export function adviceFor(f: ItemFact, show: Show = MARKDOWN): string {
+  const again = show.code(`npm run requeue -- ${f.id}`);
+  if (f.state === "NEEDS_PERSON") {
+    if (f.dispute) return `Compare both sides${inPr(f, show)}. If Tirion is right, restore the branch and reopen the PR; for a new try: ${again}`;
+    return "Review the finding in SonarQube and decide by hand; the crew never marks it safe.";
   }
-  return out;
+  if (f.state === "GATE_PASSED") return `${f.prNumber === undefined ? "It" : `PR ${show.pr(f)}`} passed the gate; the next run resumes it.`;
+  if (f.state !== "SKIPPED") return "Nothing yet: the next run picks it up where it stopped.";
+  if (f.dispute) return disputeAdvice(f, f.dispute, show);
+  const reason = (f.reason ?? "").toLowerCase();
+  const advice = ADVICE.find((a) => a.when(reason));
+  return advice?.text(f, show, again) ?? `Look at the finding and fix it by hand, or add the rule to ${show.code("skipRules")}. For a new try: ${again}`;
+}
+
+/** Why a skipped item failed. A verdict says whose it is, also when the skip reason is only that Tirion stood by its change. */
+function wrongText(f: ItemFact): string {
+  const reason = f.reason ?? "no reason recorded";
+  if (!f.dispute) return gateFailureText(reason) ?? reason;
+  const stoodBy = reason.startsWith(NO_CHANGE) ? " Tirion then stood by its change." : "";
+  return `The Verifier rejected it: ${quote(f.dispute.verifier)}${stoodBy}`;
+}
+
+// ---- sections: the same titles, headers and rows for Markdown and HTML ----
+
+interface Table {
+  intro?: string;
+  header: string[];
+  rows: string[][];
+}
+
+interface Section {
+  title: string;
+  /** Only tables with rows. */
+  tables: Table[];
+  /** A last line; shown alone when there is no table. */
+  note?: string;
+}
+
+/** A section with one table, or with `empty` instead when it has no rows. */
+const oneTable = (title: string, header: string[], rows: string[][], empty: string): Section =>
+  rows.length === 0 ? { title, tables: [], note: empty } : { title, tables: [{ header, rows }] };
+
+function mergedTable(facts: Facts, words: Words, show: Show): Section {
+  const rows = facts.merged.map((m) => [show.text(idText(m)), show.text(words.changed.get(m.id) ?? m.title), show.pr(m), String(m.tries)]);
+  return oneTable(`Merged (${rows.length})`, ["Item", "What changed", "PR", "Tries"], rows, "Nothing merged tonight.");
+}
+
+function didntTable(facts: Facts, show: Show): Section {
+  const rows = facts.skipped.map((f) => [show.text(idText(f)), show.text(wrongText(f)), adviceFor(f, show)]);
+  const empty = facts.open.length + facts.needsPerson.length > 0 ? "Nothing was given up." : "Everything the crew tried made it.";
+  return oneTable(`Didn't make it (${rows.length}), and why`, ["Item", "What went wrong", "What a person should do"], rows, empty);
+}
+
+function inFlightTable(facts: Facts, show: Show): Section {
+  const rows = facts.open.map((f) => [show.text(idText(f)), show.text(reasonText(f)), show.pr(f), adviceFor(f, show)]);
+  return oneTable(`Still in flight (${rows.length})`, ["Item", "Where it stopped", "PR", "What happens next"], rows, "");
+}
+
+function reviewTable(facts: Facts, show: Show): Table {
+  const rows = facts.needsPerson.filter((f) => !f.dispute).map((f) => [show.text(idText(f)), show.text(reasonText(f)), adviceFor(f, show)]);
+  const intro = "Security hotspots and findings that look like false alarms, with reasons. Not marked safe.";
+  return { intro, header: ["Item", "Why", "What a person should do"], rows };
+}
+
+function disputeTable(facts: Facts, show: Show): Table {
+  const rows = facts.needsPerson.flatMap((f) =>
+    f.dispute ? [[show.text(idText(f)), show.text(quote(f.dispute.verifier)), show.text(quote(f.dispute.tirion) || "(no note)"), show.pr(f), adviceFor(f, show)]] : [],
+  );
+  const intro = "Tirion and the Verifier disagree here. Every other check passed, and the PR is closed until a person picks a side.";
+  return { intro, header: ["Item", "The Verifier says", "Tirion says", "PR", "What a person should do"], rows };
+}
+
+/** `The Scout also set aside 1 new finding for a person: NC-008 (weak hash).`, or undefined when it didn't. */
+function setAsideNote(facts: Facts, show: Show): string | undefined {
+  if (facts.setAside.length === 0) return undefined;
+  const each = facts.setAside.map((f) => `${f.id} (${f.origin === undefined ? "" : `${f.origin}: `}${reasonText(f)})`);
+  const also = facts.needsPerson.length > 0 ? "also " : "";
+  return show.text(`The Scout ${also}set aside ${plural(each.length, "new finding", "new findings")} for a person: ${each.join("; ")}.`);
+}
+
+/** Hotspots and false alarms, then disagreements, then what the Scout set aside without a try. */
+function needsTables(facts: Facts, show: Show): Section {
+  const tables = [reviewTable(facts, show), disputeTable(facts, show)].filter((t) => t.rows.length > 0);
+  const count = facts.needsPerson.length > 0 ? ` (${facts.needsPerson.length})` : "";
+  const note = setAsideNote(facts, show);
+  return { title: `Needs a person${count}`, tables, ...(note === undefined ? {} : { note }) };
+}
+
+/** Every item of the night, what a person must look at first. */
+function itemSections(facts: Facts, words: Words, show: Show): Section[] {
+  return [
+    ...(facts.needsPerson.length + facts.setAside.length > 0 ? [needsTables(facts, show)] : []),
+    didntTable(facts, show),
+    ...(facts.open.length > 0 ? [inFlightTable(facts, show)] : []),
+    mergedTable(facts, words, show),
+  ];
+}
+
+function sectionMarkdown(s: Section): string[] {
+  const blocks = s.tables.map((t) => [...(t.intro === undefined ? [] : [t.intro, ""]), ...table(t.header, t.rows)]);
+  if (s.note !== undefined) blocks.push([s.note]);
+  return [`## ${s.title}`, ...blocks.flatMap((b, i) => (i === 0 ? b : ["", ...b]))];
 }
 
 function upNextSection(facts: Facts): string[] {
   const head = "## Up next tonight";
   if (facts.upNext.length === 0) return [head, "The queue is empty: the Scout looks again when the next run starts."];
-  return [head, `The next ${facts.upNext.length} items in the queue:`, ...facts.upNext.map((f) => `- ${idText(f)} · ${f.rule ?? f.kind} · ${oneLine(f.title)}`)];
+  return [head, `The next ${facts.upNext.length} items in the queue:`, ...facts.upNext.map((f) => `- ${idText(f)} · ${f.rule ?? f.kind} · ${MARKDOWN.text(f.title)}`)];
 }
+
+const SMALL_PRINT = "Small print";
 
 /** `MORNING_REPORT.md` in the layout of SPEC 8.3. */
 export function renderMarkdown(facts: Facts, words: Words): string {
   const warning = consistencyWarning(facts);
+  const { scout, gatekeeper, builder } = words.notes;
+  const small = housekeeping(facts);
   const blocks: string[][] = [
     [...(warning ? [warning, ""] : []), titleLine(facts), runLine(facts)],
     ["## Headline", headline(facts)],
-    mergedSection(facts, words),
-    didntSection(facts, words),
-    needsSection(facts, words),
+    ["## Crew notes", `Scout: ${scout}`, "", `Gatekeeper: ${gatekeeper}`, "", `Builder: ${builder}`],
     ["## Hour by hour", hourBarsLine(facts.hours)],
-    ["## Crew notes", `Scout: ${words.notes.scout}`, "", `Gatekeeper: ${words.notes.gatekeeper}`, "", `Builder: ${words.notes.builder}`, ...housekeeping(facts).flatMap((h) => ["", h])],
+    ...itemSections(facts, words, MARKDOWN).map(sectionMarkdown),
     upNextSection(facts),
+    ...(small.length > 0 ? [[`## ${SMALL_PRINT}`, small.join("\n\n")]] : []),
   ];
   return `${blocks.map((b) => b.join("\n")).join("\n\n")}\n`;
 }
@@ -767,9 +1223,13 @@ body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;backgr
 main{max-width:1100px;margin:0 auto;padding:32px 24px}
 h1{font-size:30px;margin:0 0 4px}h2{font-size:20px;margin:32px 0 10px;color:#9fb4ff}
 .sub{color:#a9b3c6;margin:0 0 20px}.warn{background:#5a2a00;border-left:6px solid #ff9f1c;padding:10px 14px;margin-bottom:16px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.tile{background:#1a2233;border-radius:12px;padding:14px 16px}.tile b{display:block;font-size:34px;line-height:1.1}
-.tile span{color:#a9b3c6;font-size:14px}.good b{color:#5be49b}.bad b{color:#ff7a7a}.mid b{color:#ffd166}
+.tiles{display:flex;gap:12px}.tile{flex:1 1 0;background:#1a2233;border-radius:12px;padding:14px 12px}
+.tile b{display:block;font-size:26px;line-height:1.2;white-space:nowrap}.tile span{display:block;color:#a9b3c6;font-size:13px;line-height:1.3}
+@media(max-width:1099px){.tiles{display:grid;grid-template-columns:repeat(4,1fr)}}
+@media(max-width:800px){main{padding:24px 16px}table{display:block;overflow-x:auto}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile:last-child:nth-child(odd){grid-column:1/-1}
+.tile.pair b{font-size:clamp(15px,4.6vw,26px)}}
+.id{white-space:nowrap}code{font:.9em ui-monospace,Menlo,Consolas,monospace;background:#0f1420;border-radius:4px;padding:1px 4px}.small{font-size:14px}
+.good b{color:#5be49b}.bad b{color:#ff7a7a}.mid b{color:#ffd166}
 .headline{font-size:19px;margin:16px 0 0}
 .bars{display:flex;align-items:flex-end;gap:8px;height:160px;padding:8px;background:#1a2233;border-radius:12px}
 .bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:13px;color:#a9b3c6}
@@ -785,16 +1245,23 @@ function tile(value: string, label: string, tone = ""): string {
 
 const arrow = (c: Change | null, fmt: (n: number | null) => string): string => (c ? `${fmt(c.first)} → ${fmt(c.last)}` : "n/a");
 
+function coverageTile(c: Change | null): string {
+  const unchanged = c !== null && c.last !== null && c.first === c.last;
+  return unchanged ? tile(pct(c.last), "coverage, unchanged") : tile(arrow(c, pct), "coverage", "pair");
+}
+
 function tilesHtml(facts: Facts): string {
-  const failedCount = facts.skipped.length + facts.open.length;
   const gate = facts.gate === null ? "n/a" : GATE_WORDS[facts.gate];
+  const wasRed = facts.redGate === null ? "" : ` (Red for ${duration(facts.redGate.minutes)})`;
+  const greenTone = facts.redGate === null ? "good" : "mid";
   return [
     tile(String(facts.merged.length), "fixes merged", "good"),
-    tile(String(failedCount), "didn't make it", failedCount > 0 ? "bad" : ""),
+    tile(String(facts.skipped.length), "didn't make it", facts.skipped.length > 0 ? "bad" : ""),
+    ...(facts.open.length > 0 ? [tile(String(facts.open.length), "still in flight", "mid")] : []),
     tile(String(facts.needsPerson.length), "need a person", facts.needsPerson.length > 0 ? "mid" : ""),
-    tile(arrow(facts.openIssues, num), "open issues"),
-    tile(arrow(facts.coverage, pct), "coverage"),
-    tile(gate, "gate on main", facts.gate === "OK" ? "good" : "bad"),
+    tile(arrow(facts.openIssues, num), "open issues", "pair"),
+    coverageTile(facts.coverage),
+    tile(gate, `gate on main${wasRed}`, facts.gate === "OK" ? greenTone : "bad"),
     tile(money(facts.spentUsd), facts.budgetUsd === null ? "Tirion estimate" : `of ${money(facts.budgetUsd)} (Tirion estimate)`),
   ].join("");
 }
@@ -815,41 +1282,41 @@ function tableHtml(header: string[], rows: string[][]): string {
 const prHtml = (f: ItemFact): string =>
   f.prNumber === undefined ? "-" : f.prUrl ? `<a href="${escapeHtml(f.prUrl)}">#${f.prNumber}</a>` : `#${f.prNumber}`;
 
-function sectionHtml(title: string, empty: string, header: string[], rows: string[][]): string {
-  return `<h2>${escapeHtml(title)}</h2>${rows.length === 0 ? `<p class="muted">${escapeHtml(empty)}</p>` : tableHtml(header, rows)}`;
-}
+/** Escaped text whose item ids never break at their hyphen. */
+const idsHtml = (text: string): string => escapeHtml(text).replace(/NC-\d+/g, '<span class="id">$&</span>');
+const codeHtml = (text: string): string => `<code>${idsHtml(text)}</code>`;
+const textHtml = (text: string): string =>
+  codeSpans(oneLine(text))
+    .map((p) => (p.code ? codeHtml(p.text) : idsHtml(p.text)))
+    .join("");
 
-function tablesHtml(facts: Facts, words: Words): string {
-  const e = escapeHtml;
-  const merged = facts.merged.map((m) => [e(idText(m)), e(words.changed.get(m.id) ?? m.title), prHtml(m), String(m.tries)]);
-  const didnt = [...facts.skipped, ...facts.open].map((f) => [e(idText(f)), e(reasonText(f)), e(todoOf(words, f))]);
-  const needs = facts.needsPerson.map((f) => [e(idText(f)), e(reasonText(f)), e(todoOf(words, f))]);
-  const inFlight = inFlightLine(facts.open, prHtml, e);
-  return [
-    sectionHtml(`Merged (${merged.length})`, "Nothing merged tonight.", ["Item", "What changed", "PR", "Tries"], merged),
-    sectionHtml(`Didn't make it (${didnt.length}), and why`, "Everything the crew tried made it.", ["Item", "What went wrong", "What a person should do"], didnt),
-    inFlight ? `<p>${inFlight}</p>` : "",
-    sectionHtml(`Needs a person (${needs.length})`, "Nobody needed tonight.", ["Item", "Why", "What a person should do"], needs),
-  ].join("");
+const HTML: Show = { text: textHtml, code: codeHtml, pr: prHtml };
+
+/** `s.note` and the intros are already HTML: the note comes from `show.text`, the rest is fixed text. */
+function sectionHtml(s: Section): string {
+  const muted = (html: string | undefined): string => (html === undefined ? "" : `<p class="muted">${html}</p>`);
+  return `<h2>${escapeHtml(s.title)}</h2>${s.tables.map((t) => `${muted(t.intro)}${tableHtml(t.header, t.rows)}`).join("")}${muted(s.note)}`;
 }
 
 /** `MORNING_REPORT.html`: one self-contained page (inline CSS, no external files) with the same facts. */
 export function renderHtml(facts: Facts, words: Words): string {
   const e = escapeHtml;
   const warning = consistencyWarning(facts);
-  const notes = [`Scout: ${words.notes.scout}`, `Gatekeeper: ${words.notes.gatekeeper}`, `Builder: ${words.notes.builder}`, ...housekeeping(facts)];
-  const next = facts.upNext.map((f) => `<li>${e(idText(f))} · ${e(f.rule ?? f.kind)} · ${e(f.title)}</li>`).join("");
+  const notes = [`Scout: ${words.notes.scout}`, `Gatekeeper: ${words.notes.gatekeeper}`, `Builder: ${words.notes.builder}`];
+  const small = housekeeping(facts).map((n) => `<p class="muted small">${textHtml(n)}</p>`);
+  const next = facts.upNext.map((f) => `<li>${textHtml(idText(f))} · ${e(f.rule ?? f.kind)} · ${textHtml(f.title)}</li>`).join("");
   return [
     "<!doctype html>",
     `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`,
     `<title>${e(titleLine(facts).slice(2))}</title><style>${CSS}</style></head><body><main>`,
-    warning ? `<div class="warn">${e(warning.slice(2))}</div>` : "",
+    warning ? `<div class="warn">${textHtml(warning.slice(2))}</div>` : "",
     `<h1>${e(titleLine(facts).slice(2))}</h1><p class="sub">${e(runLine(facts))}</p>`,
-    `<div class="tiles">${tilesHtml(facts)}</div><p class="headline">${e(headline(facts))}</p>`,
+    `<div class="tiles">${tilesHtml(facts)}</div><p class="headline">${textHtml(headline(facts))}</p>`,
+    `<h2>Crew notes</h2><div class="notes">${notes.map((n) => `<p>${textHtml(n)}</p>`).join("")}</div>`,
     `<h2>Hour by hour</h2>${barsHtml(facts.hours)}`,
-    tablesHtml(facts, words),
-    `<h2>Crew notes</h2><div class="notes">${notes.map((n) => `<p>${e(n)}</p>`).join("")}</div>`,
+    ...itemSections(facts, words, HTML).map(sectionHtml),
     `<h2>Up next tonight</h2>${next ? `<ul>${next}</ul>` : `<p class="muted">The queue is empty.</p>`}`,
+    small.length > 0 ? `<h2>${SMALL_PRINT}</h2>${small.join("")}` : "",
     "</main></body></html>",
     "",
   ].join("\n");
@@ -916,6 +1383,10 @@ function writeTextAtomic(path: string, text: string): void {
 export interface ReportOptions extends Omit<WordOptions, "model"> {
   config: CrewConfig;
   items: readonly WorkItem[];
+  /** Night Crew's `state/` folder, for Tirion's notes; without it the report uses what the log and the items kept. */
+  stateDir?: string;
+  /** Asked only when main was Red in the run; SonarQube's own API by default. */
+  sonar?: GateHistory;
   log?: EventLog;
   /** What asked for the report: `run_end`, `crash`, `npm run report`. */
   trigger?: string;
@@ -934,11 +1405,23 @@ export interface ReportResult {
 
 const defaultFetch: FetchLike = (url, init) => fetch(url, init);
 
+function notesIn(stateDir: string, id: string): string {
+  const path = tirionSummaryPath(stateDir, id);
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+}
+
 /** Write `MORNING_REPORT.md` and `.html` in `runDir`, log `report_written`, then share it where configured. */
 export async function writeReport(runDir: string, opts: ReportOptions): Promise<ReportResult> {
-  const { config } = opts;
-  const facts = buildFacts(runDir, opts.items, { budgetUsd: config.budgetUsd, timezone: config.timezone, ...(opts.now ? { now: opts.now } : {}) });
-  const { words, note } = await reportWords(facts, { ...opts, model: config.models.reporter });
+  const { config, stateDir } = opts;
+  const facts = buildFacts(runDir, opts.items, {
+    budgetUsd: config.budgetUsd,
+    timezone: config.timezone,
+    now: opts.now ?? (() => new Date()),
+    ...(stateDir === undefined ? {} : { notesOf: (id: string) => notesIn(stateDir, id) }),
+  });
+  const gateNote = await addRedReasons(facts, config, opts.sonar, opts.env ?? process.env);
+  const { words, note: wordsNote } = await reportWords(facts, { ...opts, model: config.models.reporter });
+  const note = [gateNote, wordsNote].filter((n) => n !== "").join("; ");
   mkdirSync(runDir, { recursive: true });
   const markdownPath = join(runDir, REPORT_MD);
   const htmlPath = join(runDir, REPORT_HTML);
@@ -1011,6 +1494,7 @@ export interface ReportCliDeps {
   out?: (line: string) => void;
   providerFromModel?: ProviderFromModel;
   runner?: Runner;
+  sonar?: GateHistory;
   env?: NodeJS.ProcessEnv;
   fetch?: FetchLike;
 }
@@ -1032,11 +1516,13 @@ export async function reportMain(argv: readonly string[], deps: ReportCliDeps = 
   const res = await writeReport(runDir, {
     config,
     items,
+    stateDir,
     log: new RunLog(runDir, runId, config.timezone),
     trigger: "npm run report",
     ...reporterCaps(config, new CrewStateStore(join(stateDir, "crew.json")), runId),
     providerFromModel: deps.providerFromModel ?? reporterProviderFromModel,
     ...(deps.runner ? { runner: deps.runner } : {}),
+    ...(deps.sonar ? { sonar: deps.sonar } : {}),
     ...(deps.env ? { env: deps.env } : {}),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
   });

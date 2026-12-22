@@ -158,6 +158,15 @@ describe("runFix", () => {
     });
   });
 
+  it.each([
+    ['{"final_text":"ok","effective_model":"claude-opus-5-6"}', "claude-opus-5-6"],
+    ['{"final_text":"ok"}', null],
+    ['{"final_text":"ok","effective_model":{"id":"x"}}', null],
+  ])("reads the model that answered from %s, and never fails a run over it", async (stdout, effectiveModel) => {
+    const res = await runFix(fixOpts({ runner: async () => ({ code: 0, stdout, stderr: "", timedOut: false, durationMs: 5 }) }));
+    expect(res).toMatchObject({ status: "done", effectiveModel });
+  });
+
   it("treats JSON of the wrong shape as failed", async () => {
     const runner = () =>
       Promise.resolve({ code: 0, stdout: '{"final_text":5}', stderr: "", timedOut: false, durationMs: 5 });

@@ -1441,6 +1441,7 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
     loop: { budgetWarned: false, idleMs: 0, errorStreaks: new Map(), held: new Set(), analysisWaits: new Map() },
     report: {
       config,
+      stateDir: paths.state,
       log: opened.log,
       runner,
       now,

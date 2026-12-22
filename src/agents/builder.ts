@@ -664,6 +664,7 @@ export class Builder {
       sessionId: result.sessionId,
       costUsd: result.costUsd,
       durationMs: result.durationMs,
+      ...(result.effectiveModel ? { effectiveModel: result.effectiveModel } : {}),
     });
     return result;
   }

@@ -3,37 +3,43 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { functionModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NO_CHANGE, tirionSummaryPath } from "../../src/agents/builder.js";
+import { disagreement, GATE_FAILED, TIMEOUT_REASON } from "../../src/agents/gatekeeper.js";
 import {
+  adviceFor,
   buildFacts,
   discordSummary,
   duration,
   escapeHtml,
+  gateFailureText,
+  headline,
   heartbeat,
   hourBarsLine,
   hourlyMetrics,
-  inFlightLine,
   inventsNumber,
   latestRunId,
   mergeWords,
   modelInput,
+  modelsLine,
   nightLabel,
   offsetMinutes,
   postDiscord,
+  quote,
   renderHtml,
   renderMarkdown,
   reportMain,
   REPORTER_INSTRUCTIONS,
   reporterCaps,
-  templateTodo,
   templateWords,
   writeReport,
   writeReportSafely,
   type FetchLike,
+  type GateHistory,
   type ItemFact,
   type ModelWords,
   type ReportOptions,
 } from "../../src/agents/reporter.js";
-import type { SonarReader } from "../../src/agents/scout.js";
+import { ALREADY_FIXED, STALE_CLOSED, type SonarReader } from "../../src/agents/scout.js";
 import { parseConfig, type CrewConfig } from "../../src/lib/config.js";
 import type { RunResult } from "../../src/lib/exec.js";
 import { RunLog } from "../../src/lib/log.js";
@@ -75,6 +81,19 @@ function events(): LogEvent[] {
     .map((l) => JSON.parse(l) as LogEvent);
 }
 
+/** Add events to the fixture's log, before its `run_end`. */
+function addEvents(...added: Partial<LogEvent>[]): void {
+  const log = join(runDir, "run.log.jsonl");
+  const all = readFileSync(log, "utf8").trim().split("\n");
+  const lines = added.map((e) => JSON.stringify({ ts: "2026-12-21T01:29:30+05:30", run: RUN_ID, agent: "scout", msg: "m", ...e }));
+  writeFileSync(log, `${[...all.slice(0, -1), ...lines, all.at(-1)].join("\n")}\n`);
+}
+
+const patched = (id: string, patch: Partial<WorkItem>): WorkItem[] => items.map((i) => (i.id === id ? { ...i, ...patch } : i));
+
+/** The report's `## <title>` section. */
+const sectionOf = (md: string, title: string): string => md.split("\n## ").find((s) => s.startsWith(title)) ?? "";
+
 /** A scripted reporter model that counts its calls. */
 function model(answer: string | Error) {
   const seen = { calls: 0 };
@@ -97,7 +116,6 @@ const goodAnswer = (patch: Partial<ModelWords> = {}): string =>
       { id: "NC-003", text: "One constant for the encoding name" },
       { id: "NC-004", text: "Removed a redundant jump" },
     ],
-    todo: [{ id: "NC-005", text: "Decide whether the old rounding was a bug" }],
     notes: { scout: "Found 2 new findings after midnight snacks.", gatekeeper: "Turned away 2 changes, politely.", builder: "Longest fix 68 min (NC-004)." },
     ...patch,
   });
@@ -214,12 +232,12 @@ describe("the Markdown report", () => {
       "Ran 21:58 to 01:30 (3 h 32 min) · 1 restart at 23:59, resumed in 54 s · spent $1.32 of $5.00 (Tirion's estimate, covered by the Claude plan) · waited 32 min for the Claude plan quota",
     );
     expect(md).toContain(
-      "## Headline\n4 fixes merged. Open issues 214 → 209. Coverage 58.2% → 58.9%. Gate on main: passed. Of 7 items tried: 2 didn't make it, 1 need a person, 1 still open.",
+      "## Headline\n4 merged (1 confirmed closed by SonarQube, 3 not verified yet). Open issues 214 → 209. Coverage 58.2% → 58.9%. Gate on main: passed. Of 7 items tried: 1 didn't make it, 1 need a person, 1 still in flight.",
     );
     expect(md).toContain("## Hour by hour\n21h · 0   22h ██ 2   23h █ 1   00h █ 1   01h · 0");
     expect(md).toContain("| NC-001 | Split _format_rows | [#31](https://github.com/ishan5608/boltons-nightcrew/pull/31) | 1 |");
-    expect(md).toContain("Builder: Longest fix 68 min (NC-004). Cheapest fix $0.05.");
-    expect(md).toContain("Gatekeeper: Turned away 2 changes. Nothing got past SonarQube.");
+    expect(md).toContain("Builder: Longest fix 68 min (NC-004). Cheapest fix $0.05. Busiest hour: 22h, 2 merged.");
+    expect(md).toContain("Gatekeeper: Turned away 2 changes. Every change that merged had passed its gate first.");
     expect(md).toContain("Scout: Found 2 new findings tonight. Open issues 214 → 209.");
     expect(md).toContain("The Scout also set aside 1 new finding for a person: NC-008 (weak hash needs Python 3.9).");
     expect(md).toContain("- NC-010 · python:S2589 · Fix this always-true condition");
@@ -230,26 +248,31 @@ describe("the Markdown report", () => {
     expect(md).toContain("Omega started 1 fresh item run after an indeterminate step.");
   });
 
-  it("lists every attempted item exactly once across Merged, Didn't make it and Needs a person", () => {
+  it("lists every attempted item exactly once across Merged, Didn't make it, Still in flight and Needs a person", () => {
     const f = buildFacts(runDir, items);
     const md = renderMarkdown(f, templateWords(f));
-    const section = (title: string): string => md.split("\n## ").find((s) => s.startsWith(title)) ?? "";
+    const section = (title: string): string => sectionOf(md, title);
     const rows = (s: string): string[] => s.split("\n").filter((l) => l.startsWith("| NC-")).map((l) => l.split(" | ")[0]?.slice(2) ?? "");
-    const all = [...rows(section("Merged")), ...rows(section("Didn't make it")), ...rows(section("Needs a person"))];
+    const all = [...rows(section("Merged")), ...rows(section("Didn't make it")), ...rows(section("Still in flight")), ...rows(section("Needs a person"))];
     expect(all.sort()).toEqual(["NC-001", "NC-002", "NC-003", "NC-004", "NC-005", "NC-006", "NC-007"]);
-    expect(section("Didn't make it")).toMatch(/^Didn't make it \(2\), and why/);
-    expect(section("Didn't make it")).toContain("| NC-005 | Tests failed twice: the fix changed rounding output | Run the tests on the branch");
-    expect(section("Didn't make it")).toContain(
-      "Still in flight when the run ended: NC-007 at REWORK, PR [#35](https://github.com/ishan5608/boltons-nightcrew/pull/35).",
+    expect(section("Didn't make it")).toMatch(/^Didn't make it \(1\), and why/);
+    expect(section("Didn't make it")).toContain("| NC-005 | Tests failed twice: the fix changed rounding output | Decide whether the old behaviour");
+    expect(section("Still in flight")).toMatch(/^Still in flight \(1\)/);
+    expect(section("Still in flight")).toContain(
+      "| [#35](https://github.com/ishan5608/boltons-nightcrew/pull/35) | Nothing yet: the next run picks it up where it stopped. |",
     );
     const html = renderHtml(f, templateWords(f));
-    expect(html).toContain('<p>Still in flight when the run ended: NC-007 at REWORK, PR <a href="https://github.com/ishan5608/boltons-nightcrew/pull/35">#35</a>.</p>');
+    expect(html).toContain('<td><a href="https://github.com/ishan5608/boltons-nightcrew/pull/35">#35</a></td>');
+    expect(html).toContain("<b>1</b><span>still in flight</span>");
   });
 
-  it("lists in-flight items without a PR, and nothing when no item is in flight", () => {
-    const fact: ItemFact = { id: "NC-015", title: "t", kind: "smell", state: "FIXED", tries: 1, costUsd: 0 };
-    expect(inFlightLine([fact], () => "never")).toBe("Still in flight when the run ended: NC-015 at FIXED, no PR yet.");
-    expect(inFlightLine([], () => "never")).toBeNull();
+  it("counts an item that only waits to merge as in flight, and leaves the section out when nothing is", () => {
+    const waiting = buildFacts(runDir, patched("NC-007", { state: "GATE_PASSED" }));
+    const md = renderMarkdown(waiting, templateWords(waiting));
+    expect(headline(waiting)).toContain("1 didn't make it, 1 need a person, 1 still in flight.");
+    expect(sectionOf(md, "Still in flight")).toContain("PR [#35](https://github.com/ishan5608/boltons-nightcrew/pull/35) passed the gate; the next run resumes it.");
+    const done = buildFacts(runDir, patched("NC-007", { state: "MERGED" }));
+    expect(renderMarkdown(done, templateWords(done))).not.toContain("## Still in flight");
   });
 
   it("puts a warning line at the top when the counts don't add up, and still saves", async () => {
@@ -280,7 +303,7 @@ describe("the Markdown report", () => {
     expect(md).toContain("no restarts");
   });
 
-  it("describes several restarts and picks a template action per failure", () => {
+  it("describes several restarts", () => {
     const log = join(runDir, "run.log.jsonl");
     const extra = [
       '{"ts":"2026-12-21T01:29:40+05:30","run":"r","agent":"crew","event":"restart_detected","msg":"m"}',
@@ -291,12 +314,384 @@ describe("the Markdown report", () => {
     const f = buildFacts(runDir, items);
     expect(f.restarts.map((r) => r.seconds)).toEqual([54, 180]);
     expect(renderMarkdown(f, templateWords(f))).toContain("2 restarts (at 23:59, resumed in 54 s; at 01:29, resumed in 3 min)");
-    const fact = (state: ItemFact["state"], reason?: string): ItemFact => ({ id: "X", title: "t", kind: "smell", state, tries: 1, costUsd: 0, ...(reason ? { reason } : {}) });
-    expect(templateTodo(fact("SKIPPED", "Verifier rejected the change"))).toMatch(/Verifier's reasons/);
-    expect(templateTodo(fact("SKIPPED", "PR #3 was closed without merging"))).toMatch(/closed by mistake/);
-    expect(templateTodo(fact("SKIPPED", "SonarQube issues: x"))).toMatch(/SonarQube findings/);
-    expect(templateTodo(fact("SKIPPED", "required check 3.7 failed"))).toMatch(/failing check/);
-    expect(templateTodo(fact("SKIPPED"))).toMatch(/fix it by hand/);
+  });
+});
+
+describe("what a person should do", () => {
+  const fact = (patch: Partial<ItemFact>): ItemFact => ({ id: "NC-020", title: "t", kind: "smell", state: "SKIPPED", tries: 1, costUsd: 0, ...patch });
+  const AGAIN = "`npm run requeue -- NC-020`";
+
+  it.each([
+    [ALREADY_FIXED, "Already fixed on main; nothing to do."],
+    [STALE_CLOSED, "Already fixed on main; nothing to do."],
+    [NO_CHANGE, `Tirion found nothing to change, so it may already be fixed on main. If SonarQube still reports it, try again: ${AGAIN}`],
+    ["changed 184 lines, more than maxChangedLines 150", `Split into two PRs or raise \`maxChangedLines\`, then try again: ${AGAIN}`],
+    [`failed checks: Sonar; ${GATE_FAILED}: new_coverage 73.3 < 80; SonarQube issues: x`, `See PR #9. Fix it by hand, or try again: ${AGAIN}`],
+    ["failed checks: 3.7, Linux", `See PR #9. Fix it by hand, or try again: ${AGAIN}`],
+    ["required check 3.7 failed", `See PR #9. Fix it by hand, or try again: ${AGAIN}`],
+    [TIMEOUT_REASON, `The checks didn't finish in time. Try again: ${AGAIN}`],
+    ["PR #9 was closed without merging", `Nothing, unless the PR was closed by mistake. Then try again: ${AGAIN}`],
+    ["tests failed (exit 1): boom", `Decide whether the old behaviour or the test is right, then fix it by hand or try again: ${AGAIN}`],
+    ["Tirion run cut by a restart (attempt 2)", `Tirion's run didn't finish. Try again: ${AGAIN}`],
+    ["deleted test files: tests/a.py", `Look at the finding and fix it by hand, or add the rule to \`skipRules\`. For a new try: ${AGAIN}`],
+  ])("maps the skip reason %j to its advice", (reason, advice) => {
+    expect(adviceFor(fact({ reason, prNumber: 9 }))).toBe(advice);
+  });
+
+  it("has text for an item without a reason or a PR, and for the other states", () => {
+    expect(adviceFor(fact({}))).toMatch(/^Look at the finding/);
+    expect(adviceFor(fact({ state: "GATE_PASSED" }))).toBe("It passed the gate; the next run resumes it.");
+    expect(adviceFor(fact({ state: "NEEDS_PERSON" }))).toMatch(/never marks it safe/);
+    expect(adviceFor(fact({ prNumber: 9, dispute: { verifier: "v", tirion: "" } }))).toBe(
+      "Tirion left no note. Compare its change with the Verifier's reason in PR #9 and decide.",
+    );
+    expect(adviceFor(fact({ dispute: { verifier: "v", tirion: "N." } }))).toBe("Tirion's note: \"N.\" Compare it with the Verifier's reason and decide.");
+    expect(adviceFor(fact({ reason: "failed checks: 3.7" }))).toBe(`Fix it by hand, or try again: ${AGAIN}`);
+  });
+
+  describe("when the Verifier ended the item", () => {
+    const VERDICT = "The diff uses <is False> instead of !=.";
+    const PR = { prNumber: 102, prUrl: "https://github.com/o/r/pull/102" };
+    const LINK = "[#102](https://github.com/o/r/pull/102)";
+    const reject = (msg = VERDICT): void =>
+      addEvents(
+        { agent: "gatekeeper", event: "verifier_reject", item: "NC-005", msg: `Verifier rejected the change: ${msg}` },
+        { agent: "gatekeeper", event: "gate_fail", item: "NC-005", msg: `Gate failed: ${msg}` },
+      );
+
+    it("quotes the start of Tirion's note and links the PR, whatever the model says", async () => {
+      reject();
+      const stateDir = join(root, "state");
+      mkdirSync(join(stateDir, "briefs"), { recursive: true });
+      writeFileSync(tirionSummaryPath(stateDir, "NC-005"), `Not self != other:\n\nit calls itself.${"x".repeat(300)}`);
+      const { providerFromModel } = model(JSON.stringify({ ...(JSON.parse(goodAnswer()) as object), todo: [{ id: "NC-005", text: "Use the brief's line" }] }));
+      const res = await writeReport(runDir, opts({ items: patched("NC-005", { ...PR, skipReason: VERDICT }), stateDir, providerFromModel }));
+      expect(res.words.source).toBe("model");
+      const md = readFileSync(res.markdownPath, "utf8");
+      const quoted = "Not self != other: it calls…";
+      expect(md).toContain(`| NC-005 | The Verifier rejected it: ${VERDICT} | Tirion's note: "${quoted}" Compare it with the Verifier's reason in PR ${LINK} and decide. |`);
+      expect(md).not.toContain("Use the brief's line");
+      const html = readFileSync(res.htmlPath, "utf8");
+      expect(html).toContain("The diff uses &lt;is False&gt; instead");
+      expect(html).toContain('in PR <a href="https://github.com/o/r/pull/102">#102</a> and decide.');
+    });
+
+    it("also when Tirion then stood by its change, with the note the log kept", () => {
+      reject();
+      addEvents({ agent: "builder", event: "skipped", item: "NC-005", data: { finalText: "The rejection was mistaken." } });
+      const f = buildFacts(runDir, patched("NC-005", { ...PR, skipReason: NO_CHANGE }));
+      const row = sectionOf(renderMarkdown(f, templateWords(f)), "Didn't make it");
+      expect(row).toContain(`The Verifier rejected it: ${VERDICT} Tirion then stood by its change.`);
+      expect(row).toContain('Tirion\'s note: "The rejection was mistaken."');
+    });
+
+    it("but not when an earlier verdict was followed by another failure", () => {
+      reject();
+      const gate = `${GATE_FAILED}: new_coverage 73.3 < 80`;
+      expect(buildFacts(runDir, patched("NC-005", { skipReason: gate })).skipped[0]?.dispute).toBeUndefined();
+      addEvents({ agent: "gatekeeper", event: "gate_fail", item: "NC-005", msg: `Gate failed: ${gate}` });
+      expect(buildFacts(runDir, patched("NC-005", { skipReason: NO_CHANGE })).skipped[0]?.dispute).toBeUndefined();
+    });
+  });
+
+  it("shows both sides and the PR of an item a person decides, apart from the hotspots", () => {
+    const verdict = `Adds a loop. V${"v".repeat(300)}`;
+    const person = (notes: string): WorkItem[] =>
+      patched("NC-005", {
+        state: "NEEDS_PERSON",
+        personDecides: true,
+        lastFailure: verdict,
+        needsPersonReason: disagreement(verdict, notes),
+        prNumber: 40,
+        prUrl: "https://github.com/o/r/pull/40",
+      });
+    const f = buildFacts(runDir, person(`The loop is needed. T${"t".repeat(270)}`));
+    const needs = sectionOf(renderMarkdown(f, templateWords(f)), "Needs a person");
+    expect(needs).toMatch(/^Needs a person \(2\)\nSecurity hotspots/);
+    expect(needs).toContain("Tirion and the Verifier disagree here.");
+    expect(needs).toContain(
+      `| NC-005 | Adds a loop. | The loop is needed. | [#40](https://github.com/o/r/pull/40) | Compare both sides in PR [#40](https://github.com/o/r/pull/40).`,
+    );
+    const html = renderHtml(f, templateWords(f));
+    expect(html).toContain("<th>The Verifier says</th><th>Tirion says</th><th>PR</th>");
+    expect(html).toContain('<code>npm run requeue -- <span class="id">NC-005</span></code>');
+
+    const silent = buildFacts(runDir, person(""));
+    expect(renderMarkdown(silent, templateWords(silent))).toContain("| (no note) |");
+    // Without any hotspot, their wording isn't there either.
+    const only = buildFacts(runDir, person("n").map((i) => (i.id === "NC-006" ? { ...i, state: "SKIPPED" as const } : i)));
+    expect(renderMarkdown(only, templateWords(only))).not.toContain("Security hotspots");
+  });
+});
+
+describe("quotes", () => {
+  it("keeps whole sentences up to 200 characters, without Markdown markers", () => {
+    const note =
+      "I fixed the inverted check in `OrderedMultiDict.__ne__` in `boltons/dictutils.py`, but not with the exact line the brief asked for. That line would make the method call itself forever.\n\n**Why not `self != other`:** this class defines its own `__ne__`.";
+    const text =
+      "I fixed the inverted check in OrderedMultiDict.__ne__ in boltons/dictutils.py, but not with the exact line the brief asked for. That line would make the method call itself forever.";
+    expect(quote(note)).toBe(text);
+    // In Markdown the underscores are escaped, or `__ne__` would show as a bold "ne".
+    const fact: ItemFact = { id: "NC-018", title: "t", kind: "smell", state: "SKIPPED", tries: 1, costUsd: 0, dispute: { verifier: "v", tirion: note } };
+    expect(adviceFor(fact)).toContain(`"${text.replace("__ne__", "\\_\\_ne\\_\\_")}"`);
+  });
+
+  it("returns a short text whole, and cuts a long first sentence at a word", () => {
+    expect(quote("No full stop, **bold** and `code`")).toBe("No full stop, bold and code");
+    const cut = quote(`${"word ".repeat(60)}end.`);
+    expect(cut).toBe(`${"word ".repeat(40).trim()}…`);
+    expect(quote("x".repeat(300))).toBe(`${"x".repeat(200)}…`);
+  });
+
+  it("doesn't end a sentence at an abbreviation or a file name, but does after a closing quote", () => {
+    expect(quote(`He said "stop." ${"It goes on, e.g. here in a.py ".repeat(10)}`)).toBe('He said "stop."');
+    expect(quote(`Ends (here). Then e.g. ${"more ".repeat(60)}`)).toBe("Ends (here).");
+  });
+});
+
+describe("gate failures in plain words", () => {
+  const F117 = 'python:S117 at boltons/urlutils.py:1229: Rename this; it is "F".';
+
+  it.each([
+    [`failed checks: SonarCloud Code Analysis; ${GATE_FAILED}: new_coverage 73.3 < 80`, "SonarQube said no: tests cover 73.3% of the new code, the gate needs 80%."],
+    [
+      `failed checks: SonarCloud Code Analysis; ${GATE_FAILED}: new_duplicated_lines_density 6.5 > 3; SonarQube issues: ${F117} | ${F117} | ${F117}`,
+      "SonarQube said no: 6.5% of the new code is duplicated, the gate allows 3%, and it has 3 new issues.",
+    ],
+    [`${GATE_FAILED}: new_reliability_rating 3 > 1; SonarQube issues: ${F117}`, "SonarQube said no: new_reliability_rating 3 > 1, and it has 1 new issue."],
+    [
+      `${GATE_FAILED}: new_coverage 10 < 80, new_duplicated_lines_density 5 > 3, new_coverage ? < 80`,
+      "SonarQube said no: tests cover 10% of the new code, the gate needs 80%; 5% of the new code is duplicated, the gate allows 3%; new_coverage ? < 80.",
+    ],
+    [`${GATE_FAILED}; SonarQube issues: ${F117} | python:S1…`, "SonarQube said no: it has at least 2 new issues."],
+    [`failed checks: 3.7, SonarCloud Code Analysis, Linux; ${GATE_FAILED}`, "SonarQube said no. Other failed checks: 3.7, Linux."],
+    ["failed checks: 3.7", null],
+  ])("reads %j", (reason, text) => {
+    expect(gateFailureText(reason)).toBe(text);
+  });
+
+  it("stands in the table, once", () => {
+    const f = buildFacts(runDir, patched("NC-005", { skipReason: `${GATE_FAILED}: new_coverage 73.3 < 80`, prNumber: 104 }));
+    expect(renderMarkdown(f, templateWords(f))).toContain(
+      "| NC-005 | SonarQube said no: tests cover 73.3% of the new code, the gate needs 80%. | See PR #104. Fix it by hand, or try again: `npm run requeue -- NC-005` |",
+    );
+  });
+});
+
+describe("the order of the report", () => {
+  const titles = (md: string): string[] => md.split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3));
+  const htmlTitles = (html: string): string[] => [...html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => (m[1] ?? "").replace("&#39;", "'"));
+
+  it("puts what a person needs before the merged items, in Markdown and HTML alike", () => {
+    const f = buildFacts(runDir, items);
+    const order = ["Crew notes", "Hour by hour", "Needs a person (1)", "Didn't make it (1), and why", "Still in flight (1)", "Merged (4)", "Up next tonight", "Small print"];
+    const md = renderMarkdown(f, templateWords(f));
+    expect(titles(md)).toEqual(["Headline", ...order]);
+    expect(sectionOf(md, "Crew notes")).not.toContain("Known:");
+    expect(sectionOf(md, "Small print")).toMatch(/^Small print\nKnown: checks 3\.8 and 3\.9 .*\n\nOther non-blocking checks/);
+    const html = renderHtml(f, templateWords(f));
+    expect(htmlTitles(html)).toEqual(order);
+    expect(html).toContain("The Scout also set aside 1 new finding for a person");
+  });
+
+  it("leaves out the sections nobody needs, but not what the Scout set aside", () => {
+    const done = items.map((i) => (i.id === "NC-006" || i.id === "NC-007" ? { ...i, state: "MERGED" as const } : i));
+    const aside = buildFacts(runDir, done);
+    expect(sectionOf(renderMarkdown(aside, templateWords(aside)), "Needs a person")).toBe("Needs a person\nThe Scout set aside 1 new finding for a person: NC-008 (weak hash needs Python 3.9).\n");
+    const f = { ...aside, setAside: [], warnedChecks: [], omegaNewRuns: 0 };
+    const order = ["Crew notes", "Hour by hour", "Didn't make it (1), and why", "Merged (6)", "Up next tonight"];
+    expect(titles(renderMarkdown(f, templateWords(f)))).toEqual(["Headline", ...order]);
+    expect(htmlTitles(renderHtml(f, templateWords(f)))).toEqual(order);
+  });
+});
+
+describe("a merge after the run's end", () => {
+  const LATER = "2026-12-21T08:00:00+05:30";
+  const laterMerge = (patch: Partial<WorkItem> = {}): WorkItem[] =>
+    patched("NC-007", { state: "VERIFIED", mergedAt: LATER, lastFailure: "a later problem", history: [{ ts: LATER, from: "GATE_PASSED", to: "MERGED" }], ...patch });
+
+  it("leaves the item in flight, at the state this run's log shows", () => {
+    addEvents({ agent: "gatekeeper", event: "gate_pass", item: "NC-007" });
+    const f = buildFacts(runDir, laterMerge());
+    expect(ids(f.merged)).toEqual(["NC-001", "NC-002", "NC-003", "NC-004"]);
+    expect(f.open).toEqual([expect.objectContaining({ id: "NC-007", state: "GATE_PASSED", reason: "Still at GATE_PASSED when the run ended" })]);
+    expect(f.longestFix).toEqual({ id: "NC-004", minutes: 68 });
+    expect(f.consistent).toBe(true);
+  });
+
+  it.each<[string, Partial<LogEvent>, string]>([
+    ["a heartbeat", { agent: "reporter", event: "heartbeat", data: { state: "REWORK" } }, "REWORK"],
+    ["a passed coverage check", { agent: "builder", event: "coverage_check", data: { passed: true } }, "TESTED"],
+    ["an event that says nothing", { agent: "builder", event: "cleanup" }, "PLANNED"],
+  ])("reads the state from %s", (_name, event, state) => {
+    addEvents({ ...event, item: "NC-007" });
+    expect(buildFacts(runDir, laterMerge()).open[0]?.state).toBe(state);
+  });
+
+  it("is still this run's merge when its log has it, or GitHub merged it before the end", () => {
+    expect(ids(buildFacts(runDir, laterMerge({ mergedAt: "2026-12-21T01:29:59+05:30" })).merged)).toContain("NC-007");
+    addEvents({ agent: "gatekeeper", event: "merged", item: "NC-007" });
+    expect(ids(buildFacts(runDir, laterMerge()).merged)).toContain("NC-007");
+  });
+});
+
+describe("a report written later", () => {
+  const secondLine = async (now: string): Promise<string | undefined> => {
+    const res = await writeReport(runDir, opts({ now: () => new Date(now), modelAllowed: () => false }));
+    return readFileSync(res.markdownPath, "utf8").split("\n")[1];
+  };
+
+  it("says so only more than 30 minutes after the run's end", async () => {
+    expect(await secondLine("2026-12-20T20:30:00Z")).toMatch(/for the Claude plan quota$/);
+    expect(await secondLine("2026-12-22T02:40:00Z")).toMatch(/ · written again on Dec 22, 08:10 from the same log$/);
+    expect(readFileSync(join(runDir, "MORNING_REPORT.html"), "utf8")).toContain("written again on Dec 22, 08:10 from the same log</p>");
+  });
+});
+
+describe("the HTML page", () => {
+  it("shows an unchanged coverage once, and keeps tile values on one line", () => {
+    const f = buildFacts(runDir, items);
+    const html = renderHtml(f, templateWords(f));
+    expect(html).toContain('<div class="tile pair"><b>58.2% → 58.9%</b><span>coverage</span></div>');
+    expect(html).toMatch(/\.tile b\{[^}]*white-space:nowrap/);
+    const same = { ...f, coverage: { first: 88.8, last: 88.8 } };
+    expect(renderHtml(same, templateWords(same))).toContain("<b>88.8%</b><span>coverage, unchanged</span>");
+    const none = { ...f, coverage: { first: null, last: null } };
+    expect(renderHtml(none, templateWords(none))).toContain("<b>n/a → n/a</b><span>coverage</span>");
+  });
+
+  it("turns backticks into code after escaping, and leaves a lone one", () => {
+    const titled = items.map((i) => (i.id === "NC-001" ? { ...i, title: "Use `a<b>` and `__x__` in __y__" } : i.id === "NC-010" ? { ...i, title: "Call `f()` not `g…" } : i));
+    const f = buildFacts(runDir, titled);
+    const html = renderHtml(f, templateWords(f));
+    expect(html).toContain("<td>Use <code>a&lt;b&gt;</code> and <code>__x__</code> in __y__</td>");
+    expect(html).toContain("Call <code>f()</code> not `g…</li>");
+    expect(html).toContain("<code>actions/setup-python</code>");
+    expect(renderMarkdown(f, templateWords(f))).toContain("| Use `a<b>` and `__x__` in \\_\\_y\\_\\_ |");
+  });
+
+  it("never lets an item id wrap", () => {
+    const f = buildFacts(runDir, patched("NC-001", { retryOf: "NC-000" }));
+    const html = renderHtml(f, templateWords(f));
+    expect(html).toContain('<td><span class="id">NC-001</span> (retry of <span class="id">NC-000</span>)</td>');
+    expect(html).toContain(".id{white-space:nowrap}");
+    expect(html.replaceAll(/<span class="id">NC-\d+<\/span>/g, "")).not.toMatch(/NC-\d/);
+  });
+});
+
+describe("merged, confirmed and already fixed", () => {
+  const scan = (ts: string): Partial<LogEvent> => ({ ts, event: "scout_scan" });
+  const verified = (item: string): Partial<LogEvent> => ({ event: "item_verified", item });
+
+  it("counts an older run from the log: a merge that later scans never verified left findings open", () => {
+    addEvents(verified("NC-002"), scan("2026-12-21T01:29:30+05:30"));
+    const f = buildFacts(runDir, items);
+    expect(f.mergeCheck).toEqual({ confirmed: 2, left: 2, unverified: 0 });
+    expect(headline(f)).toMatch(/^4 merged \(2 confirmed closed by SonarQube, 2 with findings left\)\. Open issues/);
+  });
+
+  it("doesn't call a merge without a later analysis unfinished", () => {
+    addEvents(scan("2026-12-21T00:45:00+05:30"));
+    expect(buildFacts(runDir, items).mergeCheck).toEqual({ confirmed: 1, left: 2, unverified: 1 });
+  });
+
+  it("counts a verified merge with a leftover item as left, until that item is closed too", () => {
+    addEvents(verified("NC-002"), verified("NC-003"), verified("NC-004"));
+    const leftover = (state: WorkItem["state"]): WorkItem[] => patched("NC-009", { leftoverFrom: "NC-001", state });
+    expect(buildFacts(runDir, leftover("QUEUED")).mergeCheck).toEqual({ confirmed: 3, left: 1, unverified: 0 });
+    const closed = buildFacts(runDir, leftover("VERIFIED"));
+    expect(closed.mergeCheck).toEqual({ confirmed: 4, left: 0, unverified: 0 });
+    // Nothing to tell apart: only the count.
+    expect(headline(closed)).toMatch(/^4 merged\. Open issues/);
+  });
+
+  it("counts items another merge fixed once each, and not the ones the crew worked on", () => {
+    const skip = (item: string): Partial<LogEvent> => ({ event: "skipped", item, data: { reason: ALREADY_FIXED } });
+    addEvents(skip("NC-010"));
+    expect(headline(buildFacts(runDir, items))).toContain(" 1 more was already fixed by another merge.");
+    addEvents(skip("NC-010"), skip("NC-011"), skip("NC-005"));
+    const f = buildFacts(runDir, items);
+    expect(f.alreadyFixed).toBe(2);
+    expect(headline(f)).toContain(" 2 more were already fixed by another merge.");
+    expect(f.attempted).toBe(7);
+  });
+});
+
+describe("a Red gate during the run", () => {
+  const gate = (ts: string, qualityGate: string): Partial<LogEvent> => ({ ts, event: "metrics", data: { qualityGate } });
+  const analysis = (date: string, name: string, description: string) => ({ date, events: [{ category: "QUALITY_GATE", name, description }] });
+  const DUPLICATED = "Duplicated Lines (%) on New Code > 3";
+
+  /** SonarQube's answer, parsed with the schema the Reporter passes. */
+  function history(...analyses: unknown[]): { sonar: GateHistory; asked: unknown[] } {
+    const asked: unknown[] = [];
+    const sonar: GateHistory = {
+      get: async (path, params, schema) => {
+        asked.push([path, params]);
+        return schema.parse({ analyses });
+      },
+    };
+    return { sonar, asked };
+  }
+
+  it("shows the Red minutes and SonarQube's reasons in the headline", async () => {
+    addEvents(
+      gate("2026-12-20T22:00:00+05:30", "OK"),
+      gate("2026-12-20T22:30:00+05:30", "ERROR"),
+      gate("2026-12-20T22:40:00+05:30", "ERROR"),
+      gate("2026-12-20T22:46:30+05:30", "OK"),
+      gate("2026-12-20T23:10:00+05:30", "ERROR"),
+      gate("2026-12-20T23:15:30+05:30", "OK"),
+    );
+    const { sonar, asked } = history(
+      analysis("2026-12-20T17:39:00+0000", "Red (was Green)", DUPLICATED),
+      analysis("2026-12-20T17:16:00+0000", "Green (was Red)", ""),
+      analysis("2026-12-20T16:59:00+0000", "Red (was Green)", DUPLICATED),
+      analysis("2026-12-19T10:00:00+0000", "Red (was Green)", "Coverage on New Code < 80"),
+      analysis("2026-12-22T10:00:00+0000", "Red (was Green)", "Later"),
+    );
+    const res = await writeReport(runDir, opts({ sonar, modelAllowed: () => false }));
+    const md = readFileSync(res.markdownPath, "utf8");
+    expect(md).toContain(`Gate on main: passed at the end; Red for 22 min during the run (${DUPLICATED}).`);
+    expect(md).toContain("Main still went Red for 22 min");
+    expect(readFileSync(res.htmlPath, "utf8")).toContain("gate on main (Red for 22 min)");
+    expect(asked).toEqual([["/api/project_analyses/search", { project: config().sonar.targetProjectKey, category: "QUALITY_GATE", ps: 100 }]]);
+    expect(JSON.parse(modelInput(res.facts))).toMatchObject({ headline: { gateRedMinutes: 22 } });
+  });
+
+  it("takes the reason from before the run when main was Red from its start, and counts Red up to its end", async () => {
+    addEvents(gate("2026-12-21T01:00:00+05:30", "ERROR"));
+    const { sonar } = history(analysis("2026-12-19T10:00:00+0000", "Red (was Green)", "Coverage on New Code < 80"), analysis("2026-12-18T10:00:00+0000", "Red (was Green)", "Older"));
+    const { facts } = await writeReport(runDir, opts({ sonar, modelAllowed: () => false }));
+    expect(facts.redGate).toEqual({ minutes: 30, fromStart: true, reasons: ["Coverage on New Code < 80"] });
+  });
+
+  it("still writes the minutes when SonarQube doesn't answer, and never asks when main stayed Green", async () => {
+    const down: GateHistory = { get: async () => Promise.reject(new Error("sonar down")) };
+    await writeReport(runDir, opts({ sonar: down, modelAllowed: () => false }));
+    expect(events().at(-1)?.data?.note).toBe("model call cap reached");
+    addEvents(gate("2026-12-21T01:29:50+05:30", "ERROR"));
+    const res = await writeReport(runDir, opts({ sonar: down, modelAllowed: () => false }));
+    expect(headline(res.facts)).toContain("Red for 1 min during the run.");
+    expect(events().at(-1)?.data?.note).toBe("could not read why the gate was Red: sonar down; model call cap reached");
+  });
+});
+
+describe("the models Tirion used", () => {
+  it("counts the runs per model, and has no line for a log that doesn't name them", () => {
+    const old = buildFacts(runDir, items);
+    expect(renderMarkdown(old, templateWords(old))).not.toContain("Tirion used");
+    const run = (effectiveModel: string): Partial<LogEvent> => ({ agent: "builder", event: "tirion_end", item: "NC-001", data: { effectiveModel } });
+    addEvents(run("claude-opus-5-5"), run("claude-opus-5-5"), run("claude-opus-5-6"));
+    const f = buildFacts(runDir, items);
+    const text = "Tirion used claude-opus-5-5 for 2 fixes and claude-opus-5-6 for 1 (retries included).";
+    expect(renderMarkdown(f, templateWords(f))).toContain(text);
+    expect(renderHtml(f, templateWords(f))).toContain(text);
+  });
+
+  it("names one model or three", () => {
+    expect(modelsLine([{ model: "a", runs: 1 }])).toBe("Tirion used a for 1 fix (retries included).");
+    expect(modelsLine([{ model: "a", runs: 3 }, { model: "b", runs: 2 }, { model: "c", runs: 1 }])).toBe("Tirion used a for 3 fixes, b for 2 and c for 1 (retries included).");
   });
 });
 
@@ -310,7 +705,7 @@ describe("words from the model", () => {
     expect(res.words.source).toBe("model");
     const md = readFileSync(res.markdownPath, "utf8");
     expect(md).toContain("| NC-001 | Split _format_rows into two small helpers |");
-    expect(md).toContain("| NC-005 | Tests failed twice: the fix changed rounding output | Decide whether the old rounding was a bug |");
+    expect(md).toContain("| NC-005 | Tests failed twice: the fix changed rounding output | Decide whether the old behaviour or the test is right");
     expect(md).toContain("Gatekeeper: Turned away 2 changes, politely.");
     // Items the model skipped keep their template text.
     expect(md).toContain("| NC-007 | Still at REWORK");
@@ -332,21 +727,19 @@ describe("words from the model", () => {
     expect(real.options).toEqual([expect.objectContaining({ timeoutMs: 240_000, reasoningEffort: "low", retry: expect.objectContaining({ maxRetries: 2 }) })]);
   });
 
-  it("accepts an id → text object for changed and todo", async () => {
+  it("accepts an id → text object for changed", async () => {
     const answer = JSON.stringify({
       changed: { "NC-002": "Dropped an unused variable" },
-      todo: { "NC-005": "Decide whether the old rounding was a bug" },
       notes: { scout: "Hi.", gatekeeper: "Hi.", builder: "Hi." },
     });
     const { providerFromModel } = model(answer);
     const res = await writeReport(runDir, opts({ providerFromModel }));
     expect(res.words.changed.get("NC-002")).toBe("Dropped an unused variable");
     expect(res.words.changed.get("NC-001")).toBe("Split _format_rows");
-    expect(res.words.todo.get("NC-005")).toBe("Decide whether the old rounding was a bug");
   });
 
   it("keeps template text for every merged item when the model sends changed: {}", async () => {
-    const answer = JSON.stringify({ changed: {}, todo: [], notes: { scout: "All quiet.", gatekeeper: "Gate held.", builder: "Tools down." } });
+    const answer = JSON.stringify({ changed: {}, notes: { scout: "All quiet.", gatekeeper: "Gate held.", builder: "Tools down." } });
     const { providerFromModel } = model(answer);
     const res = await writeReport(runDir, opts({ providerFromModel }));
     expect(res.words.source).toBe("model");
@@ -354,19 +747,19 @@ describe("words from the model", () => {
     expect([...res.words.changed.values()]).toEqual(["Split _format_rows", 'Remove unused local variable "tmp"', 'Define a constant instead of duplicating "utf-8"', "Remove redundant jump in iter_find"]);
   });
 
-  it("asks for one entry per merged and per failed item id", () => {
+  it("asks for one entry per merged item id, and for no advice", () => {
     expect(REPORTER_INSTRUCTIONS).toMatch(/exactly one \{id, text\} entry for EVERY id listed in answerFor\.changed/);
-    expect(REPORTER_INSTRUCTIONS).toMatch(/EVERY id listed in answerFor\.todo/);
+    expect(REPORTER_INSTRUCTIONS).not.toContain("todo");
     const f = buildFacts(runDir, items);
     const input = JSON.parse(modelInput(f)) as { answerFor: unknown };
-    expect(input.answerFor).toEqual({ changed: ["NC-001", "NC-002", "NC-003", "NC-004"], todo: ["NC-005", "NC-007", "NC-006"] });
+    expect(input.answerFor).toEqual({ changed: ["NC-001", "NC-002", "NC-003", "NC-004"] });
   });
 
   it("gives the model only the facts", () => {
     const f = buildFacts(runDir, items);
-    const input = JSON.parse(modelInput(f)) as { merged: unknown[]; needsAction: { id: string }[]; crew: Record<string, unknown> };
+    const input = JSON.parse(modelInput(f)) as { merged: unknown[]; didntMerge: { id: string }[]; crew: Record<string, unknown> };
     expect(input.merged).toHaveLength(4);
-    expect(input.needsAction.map((n) => n.id)).toEqual(["NC-005", "NC-007", "NC-006"]);
+    expect(input.didntMerge.map((n) => n.id)).toEqual(["NC-005", "NC-007", "NC-006"]);
     expect(input.crew).toMatchObject({ newFindings: 2, rejections: 2, cheapestFixUsd: "$0.05" });
   });
 
@@ -391,7 +784,7 @@ describe("words from the model", () => {
     expect(inventsNumber("2 changes in 68 min", allowed)).toBe(false);
     expect(inventsNumber("2 changes in 6 min", allowed)).toBe(true);
     const f = buildFacts(runDir, items);
-    const words = mergeWords(f, { changed: [{ id: "NC-999", text: "ghost" }], todo: [], notes: { scout: " ", gatekeeper: "ok", builder: "ok" } }, allowed);
+    const words = mergeWords(f, { changed: [{ id: "NC-999", text: "ghost" }], notes: { scout: " ", gatekeeper: "ok", builder: "ok" } }, allowed);
     expect(words.rejected).toBe(2);
     expect(words.changed.has("NC-999")).toBe(false);
   });
@@ -443,7 +836,7 @@ describe("sharing", () => {
     expect(posts).toHaveLength(1);
     expect(posts[0]?.url).toBe(HOOK);
     const content = (JSON.parse(posts[0]?.body ?? "{}") as { content: string }).content;
-    expect(content).toContain("4 fixes merged.");
+    expect(content).toContain("4 merged (1 confirmed");
     expect(content.split("\n").filter((l) => l.startsWith("•"))).toHaveLength(3);
     expect(events().at(-1)?.event).toBe("discord_posted");
 
