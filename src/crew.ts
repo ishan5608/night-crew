@@ -31,7 +31,7 @@ import { Gatekeeper, type GateSonar, type GitHubPort } from "./agents/gatekeeper
 import { computeFanIn, Planner, prioritize } from "./agents/planner.js";
 import {
   ALREADY_FIXED,
-  analysedSince,
+  analysisCovers,
   isStaleSkip,
   lastMergeOnFile,
   mergesOf,
@@ -619,6 +619,8 @@ interface LoopState {
   held: Set<string>;
   /** `waitKey` → clock ms when the item started waiting for SonarQube to analyse that merge to its file. */
   analysisWaits: Map<string, number>;
+  /** The analysed commit the crew last fetched for, so that waiting for it doesn't fetch on every poll. */
+  fetchedFor?: string;
 }
 
 interface Team {
@@ -1278,7 +1280,7 @@ function builderRefresh(sonar: CrewSonar): { refresh?: (item: WorkItem) => Promi
  * open → its lines and message are updated for the brief. A SonarQube error lets the item go on as it is.
  */
 export async function freshen(
-  ctx: Pick<Ctx, "config" | "sonar" | "items" | "log" | "now" | "loop">,
+  ctx: Pick<Ctx, "config" | "sonar" | "items" | "log" | "now" | "loop"> & { git: AncestryGit },
   item: WorkItem,
 ): Promise<Freshness> {
   const sonar = freshnessOf(ctx.sonar);
@@ -1302,15 +1304,42 @@ function waitKey(item: WorkItem, merge: MergeRef): string {
   return `${item.id}@${merge.mergeSha ?? merge.mergedAt}`;
 }
 
+/** What the freshness check asks git. */
+type AncestryGit = Pick<Git, "fetch" | "mergeBase">;
+
+/**
+ * Whether SonarQube's last analysis of main includes `merge`. When git doesn't know the analysed commit (a person merged
+ * it after the last fetch), fetch once per commit and ask again; false when git still can't tell.
+ */
+async function mergeAnalysed(
+  ctx: Pick<Ctx, "config" | "loop"> & { git: AncestryGit },
+  sonar: FreshnessSonar,
+  merge: MergeRef,
+  merges: readonly MergeRef[],
+): Promise<boolean> {
+  const analysis = await sonar.lastAnalysis(ctx.config.sonar.targetProjectKey);
+  if (analysis === null) return false;
+  const covers = await analysisCovers(analysis, merge, merges, ctx.git);
+  if (covers !== undefined || analysis.revision === undefined || ctx.loop.fetchedFor === analysis.revision) return covers === true;
+  try {
+    await ctx.git.fetch();
+  } catch {
+    // The item waits as if git didn't know the commit; the next poll fetches again.
+    return false;
+  }
+  ctx.loop.fetchedFor = analysis.revision;
+  return (await analysisCovers(analysis, merge, merges, ctx.git)) === true;
+}
+
 /** True while SonarQube's last analysis of main doesn't include `merge` and the item hasn't waited `gateWaitMinutes` for it. */
 async function mustWaitForAnalysis(
-  ctx: Pick<Ctx, "config" | "log" | "now" | "loop">,
+  ctx: Pick<Ctx, "config" | "log" | "now" | "loop"> & { git: AncestryGit },
   sonar: FreshnessSonar,
   item: WorkItem,
   merge: MergeRef,
   merges: readonly MergeRef[],
 ): Promise<boolean> {
-  if (await analysedSince(sonar, ctx.config.sonar.targetProjectKey, merge, merges)) return false;
+  if (await mergeAnalysed(ctx, sonar, merge, merges)) return false;
   const { mergedAt } = merge;
   const nowMs = ctx.now().getTime();
   const since = ctx.loop.analysisWaits.get(waitKey(item, merge));

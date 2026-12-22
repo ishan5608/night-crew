@@ -257,7 +257,7 @@ describe("a new dry run", () => {
     expect(state?.restarts).toBe(0);
   });
 
-  it("writes the morning report after run_end, with template text when the model fails", async () => {
+  it("writes the morning report after run_end, without a model call when nothing merged", async () => {
     new ItemStore(paths().items).load().upsert(item("NC-001", "PLANNED"));
     world.tirion.push(goodFix());
     const posts: string[] = [];
@@ -271,7 +271,9 @@ describe("a new dry run", () => {
     expect(md).toContain("| NC-001 |");
     expect(existsSync(join(root, "runs", RUN_ID, "MORNING_REPORT.html"))).toBe(true);
     expect(posts).toEqual([]);
-    expect(new CrewStateStore(paths().crew).load()?.reporterCallsUsed).toBe(1);
+    // Nothing merged, so there is nothing to ask a model.
+    expect(new CrewStateStore(paths().crew).load()?.reporterCallsUsed).toBeUndefined();
+    expect(md).toContain("Builder: This was a dry run, so nothing was meant to merge.");
   });
 
   it("writes a best-effort report from the crash handler and rethrows", async () => {
@@ -1250,7 +1252,8 @@ describe("stale items after an earlier merge to the same file", () => {
     const old: CrewSonar = { ...fresh([AFTER]), lastAnalysis: async () => ({ key: "A", date: AFTER, revision: "sha0" }) };
     const log = new RunLog(join(root, "runs", "w"), "w", "Asia/Kolkata", { now });
     const loop = { budgetWarned: false, idleMs: 0, errorStreaks: new Map(), held: new Set<string>(), analysisWaits: new Map() };
-    const look = () => freshen({ config: config(), sonar: old, items: store, log, now, loop }, target);
+    const git = { fetch: async () => undefined, mergeBase: async () => "sha0" };
+    const look = () => freshen({ config: config(), git, sonar: old, items: store, log, now, loop }, target);
     const minutes = (n: number) => (clock += n * 60_000);
 
     expect(await look()).toBe("wait");
@@ -1263,6 +1266,69 @@ describe("stale items after an earlier merge to the same file", () => {
     minutes(1);
     expect(await look()).toBe("go");
     expect(events("w").find((e) => e.event === "analysis_wait_timeout")?.data).toMatchObject({ mergeSha: "sha3" });
+  });
+
+  describe("when a person merged the analysed commit", () => {
+    const person: CrewSonar = { ...sonar, lastAnalysis: async () => ({ key: "A", date: AFTER, revision: "person" }), refreshIssue: async (key) => (refreshes.push(key), { key, open, line: 30 }) };
+    const ASK = "git merge-base sha3 person";
+    const asked = (): string[] => world.commands.filter((c) => c === ASK || c.startsWith("git fetch"));
+    /** What git answers for `ASK`, one per call; the last one repeats. */
+    const answers = (...list: Partial<RunResult>[]): void => {
+      world.overrides.unshift((cmd) => (cmd.join(" ") === ASK ? (list.length > 1 ? list.shift() : list[0]) : undefined));
+    };
+    const UNKNOWN = { code: 128, stderr: "fatal: Not a valid object name person" };
+
+    beforeEach(() => {
+      const store = new ItemStore(paths().items).load();
+      store.upsert(item("NC-001", "MERGED", { mergeSha: "sha1", mergedAt: "2026-12-20T21:20:00+05:30" }));
+      store.upsert(item("NC-003", "MERGED", { mergeSha: "sha3", mergedAt: MERGED_AT }));
+      store.upsert(queued("NC-004", { retryOf: "NC-090" }));
+      store.upsert(queued("NC-005", { retryOf: "NC-091" }));
+      world.tirion.push(goodFix(), goodFix());
+    });
+
+    it("starts both requeued items at once when that commit contains the merges", async () => {
+      answers({ stdout: "sha3\n" });
+      expect(await runCrew(flags(), deps({ sonar: person, now, sleep }))).toBe(0);
+      expect(names(RUN_ID)).not.toContain("analysis_wait");
+      expect(refreshes).toEqual(["key-NC-004", "key-NC-005"]);
+      expect(fixesAt).toEqual(["NC-004.md", "NC-005.md"]);
+      expect(clock).toBe(NOW.getTime());
+      const items = new ItemStore(paths().items).load();
+      for (const id of ["NC-004", "NC-005"]) expect(items.get(id)?.refreshedAt).toBeDefined();
+    });
+
+    it("waits as before when that commit doesn't contain the merge", async () => {
+      answers({ stdout: "base\n" });
+      expect(await runCrew(flags(), deps({ sonar: person, now, sleep }))).toBe(0);
+      expect(count(names(RUN_ID), "analysis_wait")).toBe(2);
+      expect(count(names(RUN_ID), "analysis_wait_timeout")).toBe(2);
+      expect(clock - NOW.getTime()).toBeGreaterThanOrEqual(config().gateWaitMinutes * 60_000);
+    });
+
+    it("fetches once when git doesn't know the commit, and asks again", async () => {
+      answers(UNKNOWN, { stdout: "sha3\n" });
+      expect(await runCrew(flags(), deps({ sonar: person, now, sleep }))).toBe(0);
+      const from = asked().indexOf(ASK);
+      expect(asked().slice(from, from + 3)).toEqual([ASK, "git fetch --prune origin", ASK]);
+      expect(names(RUN_ID)).not.toContain("analysis_wait");
+    });
+
+    it("waits when git still can't tell, without fetching on every poll", async () => {
+      const store = new ItemStore(paths().items).load();
+      const log = new RunLog(join(root, "runs", "w"), "w", "Asia/Kolkata", { now });
+      const loop = { budgetWarned: false, idleMs: 0, errorStreaks: new Map(), held: new Set<string>(), analysisWaits: new Map() };
+      let fetches = 0;
+      let online = false;
+      const git = { fetch: async () => (fetches++, online ? undefined : Promise.reject(new Error("offline"))), mergeBase: async () => Promise.reject(new Error("bad object")) };
+      const look = () => freshen({ config: config(), git, sonar: person, items: store, log, now, loop }, store.get("NC-004") as WorkItem);
+      expect(await look()).toBe("wait");
+      online = true;
+      for (let i = 0; i < 3; i++) expect(await look()).toBe("wait");
+      // The failed fetch is tried again; the one that worked isn't.
+      expect(fetches).toBe(2);
+      expect(names("w")).toEqual(["analysis_wait"]);
+    });
   });
 
   it("goes on unchanged when SonarQube can't be asked, or the item was scanned after the merge", async () => {

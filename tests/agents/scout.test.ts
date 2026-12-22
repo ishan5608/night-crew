@@ -6,7 +6,7 @@ import {
   ALREADY_FIXED,
   MemoryCrew,
   MemoryItems,
-  analysedSince,
+  analysisCovers,
   isStaleSkip,
   lastMergeOnFile,
   mergedAtOf,
@@ -531,32 +531,36 @@ describe("freshness", () => {
     expect(needsFreshness(item("D", "PLANNED", { sonarKeys: ["K"] }))).toBe(false);
   });
 
-  describe("analysedSince", () => {
-    const at = (date: string | null, revision?: string) => ({
-      lastAnalysis: async () => (date === null ? null : revision === undefined ? { key: "a", date } : { key: "a", date, revision }),
-    });
+  describe("analysisCovers", () => {
+    const at = (date: string, revision?: string) => (revision === undefined ? { key: "a", date } : { key: "a", date, revision });
     const A = { id: "NC-036", mergedAt: "2026-12-18T19:00:00+05:30", mergeSha: "shaA" };
     const B = { id: "NC-037", mergedAt: "2026-12-18T19:20:00+05:30", mergeSha: "shaB" };
     const C = { id: "NC-038", mergedAt: "2026-12-18T19:40:00+05:30", mergeSha: "shaC" };
     const merges = [A, B, C];
     const LATER = "2026-12-18T14:30:00+0000";
+    const git = (mergeBase: () => Promise<string>) => ({ mergeBase });
 
-    it("waits for an analysis of an older revision even when it is dated after the merge", async () => {
-      expect(await analysedSince(at(LATER, "shaA"), "p", B, merges)).toBe(false);
-      expect(await analysedSince(at(LATER, "unknown"), "p", B, merges)).toBe(false);
+    it("doesn't accept an older revision even when it is dated after the merge", async () => {
+      expect(await analysisCovers(at(LATER, "shaA"), B, merges, git(async () => "shaA"))).toBe(false);
+      expect(await analysisCovers(at(LATER, "unknown"), B, merges)).toBeUndefined();
     });
 
-    it("accepts the merge's own revision or a later merge's", async () => {
-      expect(await analysedSince(at("2026-12-18T13:00:00+0000", "shaB"), "p", B, merges)).toBe(true);
-      expect(await analysedSince(at(LATER, "shaC"), "p", B, merges)).toBe(true);
+    it("accepts the merge's own revision or a later merge's, without asking git", async () => {
+      const never = git(async () => Promise.reject(new Error("asked")));
+      expect(await analysisCovers(at("2026-12-18T13:00:00+0000", "shaB"), B, merges, never)).toBe(true);
+      expect(await analysisCovers(at(LATER, "shaC"), B, merges, never)).toBe(true);
+    });
+
+    it("asks git about any other revision, and can't tell when git doesn't know it", async () => {
+      expect(await analysisCovers(at(LATER, "person"), B, merges, git(async () => "shaB"))).toBe(true);
+      expect(await analysisCovers(at(LATER, "person"), B, merges, git(async () => Promise.reject(new Error("bad object"))))).toBeUndefined();
     });
 
     it("falls back to the date when the merge SHA or the revision is missing", async () => {
       const noSha = { id: B.id, mergedAt: B.mergedAt };
-      expect(await analysedSince(at("2026-12-18T14:00:00+0000", "shaA"), "p", noSha, merges)).toBe(true);
-      expect(await analysedSince(at("2026-12-18T13:40:00+0000", "shaA"), "p", noSha, merges)).toBe(false);
-      expect(await analysedSince(at("2026-12-18T14:00:00+0000"), "p", B, merges)).toBe(true);
-      expect(await analysedSince(at(null), "p", B, merges)).toBe(false);
+      expect(await analysisCovers(at("2026-12-18T14:00:00+0000", "shaA"), noSha, merges)).toBe(true);
+      expect(await analysisCovers(at("2026-12-18T13:40:00+0000", "shaA"), noSha, merges)).toBe(false);
+      expect(await analysisCovers(at("2026-12-18T14:00:00+0000"), B, merges)).toBe(true);
     });
   });
 

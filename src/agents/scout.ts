@@ -488,20 +488,10 @@ function leftoversOf(all: readonly WorkItem[], openKeys: ReadonlySet<string>): L
     .filter((l) => l.keys.size > 0);
 }
 
-/**
- * Whether `analysis` covers `item`'s merge. A commit the crew didn't merge (a person's PR) isn't in `merges`, so git
- * then says whether it contains the merge.
- */
+/** Whether `analysis` covers `item`'s merge. The caller has already fetched, where it may. */
 async function coversMerge(opts: ScanOptions, analysis: AnalysisInfo, item: WorkItem, merges: readonly MergeRef[]): Promise<boolean> {
   const merge = merges.find((m) => m.id === item.id);
-  if (merge === undefined) return false;
-  if (await analysedSince({ lastAnalysis: async () => analysis }, opts.config.sonar.targetProjectKey, merge, merges)) return true;
-  if (merge.mergeSha === undefined || analysis.revision === undefined || opts.git?.mergeBase === undefined) return false;
-  try {
-    return (await opts.git.mergeBase(merge.mergeSha, analysis.revision)) === merge.mergeSha;
-  } catch {
-    return false;
-  }
+  return merge !== undefined && (await analysisCovers(analysis, merge, merges, opts.git)) === true;
 }
 
 /**
@@ -725,23 +715,28 @@ export function lastMergeOnFile(item: WorkItem, all: readonly WorkItem[]): Merge
 }
 
 /**
- * Whether SonarQube's last analysis of main includes `merge`. With both a merge SHA and an analysis revision, the
- * revision must be that merge's commit or the commit of a merge after it (`merges`, e.g. from `mergesOf`): an
- * analysis dated later can still come from a CI run an earlier merge started. Without either, it falls back to
- * comparing the analysis date with the merge time.
+ * Whether `analysis` of main includes `merge`. With both a merge SHA and an analysis revision, the revision must be that
+ * merge's commit, the commit of a merge after it (`merges`, e.g. from `mergesOf`), or a commit that git says contains
+ * the merge (a person's PR): an analysis dated later can still come from a CI run an earlier merge started. Without
+ * either, it falls back to comparing the analysis date with the merge time. Undefined when git can't tell, for example
+ * because it doesn't know the analysed commit yet. Never fetches.
  */
-export async function analysedSince(
-  sonar: Pick<FreshnessSonar, "lastAnalysis">,
-  projectKey: string,
+export async function analysisCovers(
+  analysis: AnalysisInfo,
   merge: MergeRef,
   merges: readonly MergeRef[],
-): Promise<boolean> {
-  const analysis = await sonar.lastAnalysis(projectKey);
-  if (analysis === null) return false;
-  if (merge.mergeSha === undefined || analysis.revision === undefined) return Date.parse(analysis.date) >= Date.parse(merge.mergedAt);
+  git?: Partial<Pick<Git, "mergeBase">>,
+): Promise<boolean | undefined> {
   const since = Date.parse(merge.mergedAt);
+  if (merge.mergeSha === undefined || analysis.revision === undefined) return Date.parse(analysis.date) >= since;
   const accepted = new Set([merge.mergeSha, ...merges.filter((m) => Date.parse(m.mergedAt) >= since).map((m) => m.mergeSha)]);
-  return accepted.has(analysis.revision);
+  if (accepted.has(analysis.revision)) return true;
+  if (git?.mergeBase === undefined) return undefined;
+  try {
+    return (await git.mergeBase(merge.mergeSha, analysis.revision)) === merge.mergeSha;
+  } catch {
+    return undefined;
+  }
 }
 
 /** What the item's open findings (at least one) say now. */

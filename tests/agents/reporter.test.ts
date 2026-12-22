@@ -1,6 +1,7 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ModelProviderHttpError } from "@future-agi/omega-core";
 import { functionModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NO_CHANGE, tirionSummaryPath } from "../../src/agents/builder.js";
@@ -8,6 +9,7 @@ import { disagreement, GATE_FAILED, TIMEOUT_REASON } from "../../src/agents/gate
 import {
   adviceFor,
   buildFacts,
+  crewNotes,
   discordSummary,
   duration,
   escapeHtml,
@@ -21,7 +23,9 @@ import {
   mergeWords,
   modelInput,
   modelsLine,
+  money,
   nightLabel,
+  noteFacts,
   offsetMinutes,
   postDiscord,
   quote,
@@ -30,9 +34,11 @@ import {
   reportMain,
   REPORTER_INSTRUCTIONS,
   reporterCaps,
+  templateSentence,
   templateWords,
   writeReport,
   writeReportSafely,
+  type Facts,
   type FetchLike,
   type GateHistory,
   type ItemFact,
@@ -116,7 +122,6 @@ const goodAnswer = (patch: Partial<ModelWords> = {}): string =>
       { id: "NC-003", text: "One constant for the encoding name" },
       { id: "NC-004", text: "Removed a redundant jump" },
     ],
-    notes: { scout: "Found 2 new findings after midnight snacks.", gatekeeper: "Turned away 2 changes, politely.", builder: "Longest fix 68 min (NC-004)." },
     ...patch,
   });
 
@@ -236,9 +241,11 @@ describe("the Markdown report", () => {
     );
     expect(md).toContain("## Hour by hour\n21h · 0   22h ██ 2   23h █ 1   00h █ 1   01h · 0");
     expect(md).toContain("| NC-001 | Split _format_rows | [#31](https://github.com/ishan5608/boltons-nightcrew/pull/31) | 1 |");
-    expect(md).toContain("Builder: Longest fix 68 min (NC-004). Cheapest fix $0.05. Busiest hour: 22h, 2 merged.");
-    expect(md).toContain("Gatekeeper: Turned away 2 changes. Every change that merged had passed its gate first.");
-    expect(md).toContain("Scout: Found 2 new findings tonight. Open issues 214 → 209.");
+    expect(sectionOf(md, "Crew notes").trim().split("\n\n")).toEqual([
+      "Crew notes\nScout: 214 open issues at bedtime, 209 at breakfast. 2 new ones crept in, so I wrote them down.",
+      "Gatekeeper: 2 changes came without the right papers: 2 stopped by SonarQube or a failed check.",
+      "Builder: 2 merges between 22:00 and 23:00. That was my best hour. The cheapest fix cost $0.05, the slowest took 1 h 8 min (NC-004). 2 needed a second try.",
+    ]);
     expect(md).toContain("The Scout also set aside 1 new finding for a person: NC-008 (weak hash needs Python 3.9).");
     expect(md).toContain("- NC-010 · python:S2589 · Fix this always-true condition");
     expect(md).not.toContain("Counts don't add up");
@@ -299,7 +306,7 @@ describe("the Markdown report", () => {
     expect(md).toContain("Nothing merged tonight.");
     expect(md).toContain("Everything the crew tried made it.");
     expect(md).toContain("The queue is empty");
-    expect(md).toContain("Builder: No fix made it to main tonight.");
+    expect(md).toContain("Builder: Nothing merged tonight. I don't want to talk about it.");
     expect(md).toContain("no restarts");
   });
 
@@ -414,7 +421,7 @@ describe("what a person should do", () => {
     );
     const html = renderHtml(f, templateWords(f));
     expect(html).toContain("<th>The Verifier says</th><th>Tirion says</th><th>PR</th>");
-    expect(html).toContain('<code>npm run requeue -- <span class="id">NC-005</span></code>');
+    expect(html).toContain('<code class="cmd">npm run requeue -- <span class="id">NC-005</span></code>');
 
     const silent = buildFacts(runDir, person(""));
     expect(renderMarkdown(silent, templateWords(silent))).toContain("| (no note) |");
@@ -570,6 +577,22 @@ describe("the HTML page", () => {
     expect(renderMarkdown(f, templateWords(f))).toContain("| Use `a<b>` and `__x__` in \\_\\_y\\_\\_ |");
   });
 
+  it("gives the bars a box of their own, so 9, 8 and 7 merges differ in height", () => {
+    const f = { ...buildFacts(runDir, items), hours: [9, 8, 7, 0].map((merged, i) => ({ hour: `0${i}`, merged })) };
+    const html = renderHtml(f, templateWords(f));
+    expect(html).toContain('<div class="bar"><div class="col"><span>9</span><i style="height:100%"></i></div>00h</div>');
+    expect([...html.matchAll(/<i style="height:([\d.]+)%">/g)].map((m) => Number(m[1]))).toEqual([100, 88.89, 77.78, 0]);
+    expect(html).toMatch(/\.col\{height:120px;/);
+    expect(html).toContain(".col>*{flex:none}");
+  });
+
+  it("keeps a command on one line", () => {
+    const f = buildFacts(runDir, items);
+    const html = renderHtml(f, templateWords(f));
+    expect(html).toContain('<code class="cmd">npm run requeue -- <span class="id">NC-005</span></code>');
+    expect(html).toContain(".cmd{white-space:nowrap}");
+  });
+
   it("never lets an item id wrap", () => {
     const f = buildFacts(runDir, patched("NC-001", { retryOf: "NC-000" }));
     const html = renderHtml(f, templateWords(f));
@@ -653,10 +676,9 @@ describe("a Red gate during the run", () => {
     const res = await writeReport(runDir, opts({ sonar, modelAllowed: () => false }));
     const md = readFileSync(res.markdownPath, "utf8");
     expect(md).toContain(`Gate on main: passed at the end; Red for 22 min during the run (${DUPLICATED}).`);
-    expect(md).toContain("Main still went Red for 22 min");
+    expect(md).toContain("Main still went Red for 22 min, and I'm not proud of it.");
     expect(readFileSync(res.htmlPath, "utf8")).toContain("gate on main (Red for 22 min)");
     expect(asked).toEqual([["/api/project_analyses/search", { project: config().sonar.targetProjectKey, category: "QUALITY_GATE", ps: 100 }]]);
-    expect(JSON.parse(modelInput(res.facts))).toMatchObject({ headline: { gateRedMinutes: 22 } });
   });
 
   it("takes the reason from before the run when main was Red from its start, and counts Red up to its end", async () => {
@@ -695,6 +717,182 @@ describe("the models Tirion used", () => {
   });
 });
 
+describe("Tirion's note on a merged item", () => {
+  const did = (note: string): string | undefined => noteFacts(note).tirionDid;
+
+  it("tells what was really done, not what SonarQube asked for", async () => {
+    const stateDir = join(root, "state");
+    mkdirSync(join(stateDir, "briefs"), { recursive: true });
+    writeFileSync(tirionSummaryPath(stateDir, "NC-001"), "I removed the `try`/`except` wrapper from `F.__call__`. The tests pass.\n");
+    const res = await writeReport(runDir, opts({ stateDir, items: patched("NC-001", { title: "Add logic to this except clause" }), modelAllowed: () => false }));
+    const md = readFileSync(res.markdownPath, "utf8");
+    expect(md).toContain("| NC-001 | I removed the try/except wrapper from F.\\_\\_call\\_\\_. |");
+    expect(md).toContain('| NC-002 | Remove unused local variable "tmp" |');
+  });
+
+  it.each([
+    ["NC-081 is done. In `_cull`, the line reads `_`.", "In _cull, the line reads _."],
+    ["NC-082 is fixed. It returns `x`.", "It returns x."],
+    ["Done.\n\nI removed it.", "I removed it."],
+    ["The finding is now fixed. I removed it.", "I removed it."],
+    ["I fixed the S1940 finding in `a.py` at line 198. `D.__ne__` now uses `!=`.", "D.__ne__ now uses !=."],
+    ["I fixed the S1940 finding in `a.py`. The test suite passes.", "I fixed the S1940 finding in a.py."],
+    ["I fixed the finding in `a.py` with one line, and the tests pass. No scan.", "I fixed the finding in a.py with one line, and the tests pass."],
+    ["NC-157 is done: the loop is one statement. More.", "NC-157 is done: the loop is one statement."],
+    ["I dropped the loop, line 9. `compile()` now runs.", "I dropped the loop, line 9."],
+    ["I renamed it (e.g. `E`) there. More.", "I renamed it (e.g. E) there."],
+  ])("starts %j at its first useful sentence", (note, text) => {
+    expect(did(note)).toBe(text);
+  });
+
+  it("drops code blocks and Markdown markers, but not the stars of **kwargs", () => {
+    const note = "## Summary\n\nI changed **one** thing in `f(**kwargs)`:\n\n```python\nreturn 42\n```\n\n- **Tests:** 7 passed\n1. No scan";
+    expect(noteFacts(note).tirionSaid).toBe("Summary. I changed one thing in f(**kwargs). Tests: 7 passed. No scan.");
+  });
+
+  it("keeps whole sentences up to 300 characters, and cuts a longer one at a word", () => {
+    const sentence = `I ${"moved it ".repeat(14)}here.`;
+    expect(noteFacts(`${sentence} ${sentence} ${sentence}`).tirionSaid).toBe(`${sentence} ${sentence}`);
+    const long = noteFacts("word ".repeat(100));
+    expect(long.tirionSaid?.length).toBeLessThanOrEqual(300);
+    expect(long.tirionSaid).toMatch(/word…$/);
+    expect(long.tirionDid).toBe(`${"word ".repeat(28).trim()}…`);
+  });
+
+  it("masks a secret in the note, in the report and for the model", async () => {
+    const stateDir = join(root, "state");
+    mkdirSync(join(stateDir, "briefs"), { recursive: true });
+    const secret = `ghp_${"A1b2C3d4".repeat(4)}`;
+    writeFileSync(tirionSummaryPath(stateDir, "NC-001"), `I used ${secret} there.`);
+    const res = await writeReport(runDir, opts({ stateDir, modelAllowed: () => false }));
+    for (const text of [readFileSync(res.markdownPath, "utf8"), readFileSync(res.htmlPath, "utf8"), modelInput(res.facts)]) {
+      expect(text).toContain("I used ");
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it("gives nothing for a note that says nothing", () => {
+    for (const note of ["", "\n \n", "NC-081 is done.", "```\ncode\n```"]) expect(noteFacts(note)).toEqual({});
+  });
+});
+
+describe("the crew notes", () => {
+  const facts = (patch: Partial<Facts>): Facts => ({ ...buildFacts(runDir, items), ...patch });
+  /** A role's note in both variants: these two run ids pick different ones. */
+  const both = (who: "scout" | "gatekeeper" | "builder", patch: Partial<Facts>): string[] =>
+    ["a", "b"].map((runId) => crewNotes(facts({ ...patch, runId }))[who]).sort((x, y) => x.localeCompare(y));
+  const issues = (first: number | null, last: number | null): Partial<Facts> => ({ openIssues: { first, last }, newFindings: 0 });
+
+  it("always reads the same for one run", () => {
+    for (const runId of ["a", "b"]) expect(crewNotes(facts({ runId }))).toEqual(crewNotes(facts({ runId })));
+  });
+
+  it("Scout: counts the issues that went away", () => {
+    expect(both("scout", issues(260, 187))).toEqual([
+      "260 open issues at bedtime, 187 at breakfast. Nothing new crept in.",
+      "I counted 260 open issues when you left and 187 when you came back. Nothing new crept in.",
+    ]);
+    expect(both("scout", issues(1, 0))[0]).toBe("1 open issue at bedtime, 0 at breakfast. Nothing new crept in.");
+  });
+
+  it("Scout: the same or more issues, and what crept in", () => {
+    const scout = (patch: Partial<Facts>): string => crewNotes(facts(patch)).scout;
+    expect(scout({ ...issues(260, 262), newFindings: 2 })).toBe("260 open issues before, 262 after. I only count them. 2 new ones crept in, so I wrote them down.");
+    expect(scout({ ...issues(5, 5), newFindings: 1 })).toBe("5 open issues before, 5 after. I only count them. 1 new one crept in, so I wrote it down.");
+    // More issues than before, yet no new item: neither sentence would be true.
+    expect(scout(issues(260, 262))).toBe("260 open issues before, 262 after. I only count them.");
+  });
+
+  it("Scout: leaves the count out without metrics", () => {
+    for (const openIssues of [null, { first: null, last: 3 }, { first: 3, last: null }]) {
+      expect(crewNotes(facts({ openIssues, newFindings: 0 })).scout).toBe("Nothing new crept in.");
+    }
+  });
+
+  it("Scout: says when the queue ran empty for good, not when work followed", () => {
+    const idle = "From 01:20 on I had nothing left to find, and I kept looking anyway.";
+    const at = (ts: string, event: string): Partial<LogEvent> => ({ ts: `2026-12-21T01:${ts}:00+05:30`, agent: "crew", event, item: "NC-004" });
+    addEvents(at("20", "queue_empty"));
+    expect(crewNotes(buildFacts(runDir, items)).scout).toContain(idle);
+    for (const event of ["merged", "tirion_start", "item_added"]) {
+      addEvents(at("20", "queue_empty"), at("25", event));
+      expect(buildFacts(runDir, items).queueEmptyAt).toBeNull();
+    }
+  });
+
+  it("Gatekeeper: says no, by whom, and leaves out a part that is 0", () => {
+    const no = (rejections: number, verifierRejections: number): string[] => both("gatekeeper", { rejections, verifierRejections });
+    expect(no(14, 9)).toEqual([
+      "14 changes came without the right papers: 5 stopped by SonarQube or a failed check, 9 by the Verifier.",
+      "I said no 14 times: 5 for SonarQube or a failed check, 9 for the Verifier. It's nothing personal.",
+    ]);
+    expect(no(1, 1)).toEqual(["1 change came without the right papers: 1 stopped by the Verifier.", "I said no 1 time: 1 for the Verifier. It's nothing personal."]);
+    expect(no(2, 0)).toEqual([
+      "2 changes came without the right papers: 2 stopped by SonarQube or a failed check.",
+      "I said no 2 times: 2 for SonarQube or a failed check. It's nothing personal.",
+    ]);
+  });
+
+  it("Gatekeeper: nobody turned away, and a Red gate", () => {
+    const nobody = "Nobody got turned away tonight. I'm almost disappointed.";
+    expect(crewNotes(facts({ rejections: 0 })).gatekeeper).toBe(nobody);
+    const redGate = { minutes: 22, fromStart: false, reasons: [] };
+    expect(crewNotes(facts({ rejections: 0, redGate })).gatekeeper).toBe(`${nobody} Main still went Red for 22 min, and I'm not proud of it.`);
+  });
+
+  it("counts a failed gate as the Verifier's only right after its verdict", () => {
+    const e = (event: string, item: string): Partial<LogEvent> => ({ agent: "gatekeeper", event, item });
+    addEvents(e("verifier_reject", "NC-005"), e("gate_warning", "NC-004"), e("gate_fail", "NC-005"), e("pushed", "NC-005"), e("gate_fail", "NC-005"));
+    // A verdict a crash cut off, then another: one failed gate.
+    addEvents(e("verifier_reject", "NC-007"), e("verifier_reject", "NC-007"), e("gate_fail", "NC-007"));
+    expect(buildFacts(runDir, items)).toMatchObject({ rejections: 5, verifierRejections: 2 });
+  });
+
+  describe("Builder", () => {
+    const plain: Partial<Facts> = { cheapestFix: null, longestFix: null, secondTries: 0 };
+    const hour = (h: string, merged: number): string[] => both("builder", { ...plain, hours: [{ hour: "12", merged: 0 }, { hour: h, merged }] });
+
+    it("names the best hour, asleep only from 23h to 05h", () => {
+      expect(hour("02", 9)).toEqual(["9 merges between 02:00 and 03:00. That was my best hour.", "My best hour was 02h, with 9 merges while you were asleep."]);
+      expect(hour("23", 1)).toEqual(["1 merge between 23:00 and 00:00. That was my best hour.", "My best hour was 23h, with 1 merge while you were asleep."]);
+      expect(hour("05", 2)[1]).toMatch(/while you were asleep\.$/);
+      expect(hour("06", 2)[1]).toBe("My best hour was 06h, with 2 merges.");
+      expect(hour("22", 2)[1]).toBe("My best hour was 22h, with 2 merges.");
+    });
+
+    it("names the cheapest and the slowest fix and the second tries, each only when known", () => {
+      const cheapestFix = { id: "NC-001", usd: 0.08 };
+      const longestFix = { id: "NC-013", minutes: 3 };
+      const note = (patch: Partial<Facts>): string => crewNotes(facts({ ...plain, hours: [], ...patch })).builder;
+      expect(note({ cheapestFix, longestFix, secondTries: 4 })).toBe("The cheapest fix cost $0.08, the slowest took 3 min (NC-013). 4 needed a second try.");
+      expect(note({ cheapestFix, secondTries: 1 })).toBe("The cheapest fix cost $0.08. 1 needed a second try.");
+      expect(note({ longestFix })).toBe("The slowest fix took 3 min (NC-013).");
+      expect(buildFacts(runDir, items.map((i) => ({ ...i, costUsd: 0 }))).cheapestFix).toBeNull();
+    });
+
+    it("claims no merges when nothing merged or in a dry run", () => {
+      expect(crewNotes(facts({ merged: [] })).builder).toBe("Nothing merged tonight. I don't want to talk about it.");
+      expect(crewNotes(facts({ dryRun: true })).builder).toBe("This was a dry run, so nothing was meant to merge.");
+    });
+  });
+
+  it("holds no number that isn't in the facts, for every fixture run and both variants", () => {
+    const runs = join(FIXTURE, "..");
+    for (const name of readdirSync(runs)) {
+      const own = (JSON.parse(readFileSync(join(runs, name, "items.json"), "utf8")) as { items: WorkItem[] }).items;
+      const real = buildFacts(join(runs, name), own);
+      for (const f of [real, { ...real, runId: "a" }, { ...real, runId: "b" }]) {
+        const shown = [money(f.cheapestFix?.usd ?? 0), duration(f.longestFix?.minutes ?? 0), duration(f.redGate?.minutes ?? 0)];
+        const allowed = new Set(`${JSON.stringify(f)} ${shown.join(" ")}`.match(/\d+/g));
+        for (const note of Object.values(crewNotes(f))) {
+          expect(inventsNumber(note, allowed), note).toBe(false);
+          expect(note).not.toMatch(/n\/a|null|undefined|NaN/);
+        }
+      }
+    }
+  });
+});
+
 describe("words from the model", () => {
   it("makes exactly one model call per report and uses its text", async () => {
     const { seen, providerFromModel } = model(goodAnswer());
@@ -706,7 +904,6 @@ describe("words from the model", () => {
     const md = readFileSync(res.markdownPath, "utf8");
     expect(md).toContain("| NC-001 | Split _format_rows into two small helpers |");
     expect(md).toContain("| NC-005 | Tests failed twice: the fix changed rounding output | Decide whether the old behaviour or the test is right");
-    expect(md).toContain("Gatekeeper: Turned away 2 changes, politely.");
     // Items the model skipped keep their template text.
     expect(md).toContain("| NC-007 | Still at REWORK");
     const html = readFileSync(res.htmlPath, "utf8");
@@ -730,7 +927,6 @@ describe("words from the model", () => {
   it("accepts an id → text object for changed", async () => {
     const answer = JSON.stringify({
       changed: { "NC-002": "Dropped an unused variable" },
-      notes: { scout: "Hi.", gatekeeper: "Hi.", builder: "Hi." },
     });
     const { providerFromModel } = model(answer);
     const res = await writeReport(runDir, opts({ providerFromModel }));
@@ -738,13 +934,21 @@ describe("words from the model", () => {
     expect(res.words.changed.get("NC-001")).toBe("Split _format_rows");
   });
 
-  it("keeps template text for every merged item when the model sends changed: {}", async () => {
-    const answer = JSON.stringify({ changed: {}, notes: { scout: "All quiet.", gatekeeper: "Gate held.", builder: "Tools down." } });
-    const { providerFromModel } = model(answer);
+  it("keeps template text for every merged item when the model sends changed: {}, and ignores notes it still sends", async () => {
+    const { seen, providerFromModel } = model(JSON.stringify({ changed: {}, notes: { scout: "All quiet.", gatekeeper: "Gate held.", builder: "Tools down." } }));
     const res = await writeReport(runDir, opts({ providerFromModel }));
-    expect(res.words.source).toBe("model");
-    expect(res.words.notes.scout).toBe("All quiet.");
+    expect(seen.calls).toBe(2);
+    expect(res.words).toMatchObject({ source: "template", templateReason: "unusable", notes: crewNotes(res.facts) });
     expect([...res.words.changed.values()]).toEqual(["Split _format_rows", 'Remove unused local variable "tmp"', 'Define a constant instead of duplicating "utf-8"', "Remove redundant jump in iter_find"]);
+  });
+
+  it("asks no model when nothing merged, and gives no reason for template text", async () => {
+    const { seen, providerFromModel } = model(goodAnswer());
+    const none = items.map((i) => (i.state === "MERGED" || i.state === "VERIFIED" ? { ...i, state: "SKIPPED" as const } : i));
+    const res = await writeReport(runDir, opts({ items: none, providerFromModel }));
+    expect(res.facts.merged).toEqual([]);
+    expect(seen.calls).toBe(0);
+    expect(templateSentence(res.words)).toBeNull();
   });
 
   it("asks for one entry per merged item id, and for no advice", () => {
@@ -755,28 +959,37 @@ describe("words from the model", () => {
     expect(input.answerFor).toEqual({ changed: ["NC-001", "NC-002", "NC-003", "NC-004"] });
   });
 
-  it("gives the model only the facts", () => {
-    const f = buildFacts(runDir, items);
-    const input = JSON.parse(modelInput(f)) as { merged: unknown[]; didntMerge: { id: string }[]; crew: Record<string, unknown> };
+  it("gives the model only the merged items, each with what Tirion said about it", async () => {
+    const stateDir = join(root, "state");
+    mkdirSync(join(stateDir, "briefs"), { recursive: true });
+    writeFileSync(tirionSummaryPath(stateDir, "NC-001"), "I removed the `try`/`except` wrapper, 3 lines in all.\n");
+    const answer = goodAnswer({ changed: [{ id: "NC-001", text: "Removed 3 lines of try/except" }] });
+    const res = await writeReport(runDir, opts({ stateDir, providerFromModel: model(answer).providerFromModel }));
+    const input = JSON.parse(modelInput(res.facts)) as { merged: unknown[] };
+    expect(Object.keys(input)).toEqual(["answerFor", "merged"]);
     expect(input.merged).toHaveLength(4);
-    expect(input.didntMerge.map((n) => n.id)).toEqual(["NC-005", "NC-007", "NC-006"]);
-    expect(input.crew).toMatchObject({ newFindings: 2, rejections: 2, cheapestFixUsd: "$0.05" });
+    expect(input.merged[0]).toMatchObject({ id: "NC-001", tirionSaid: "I removed the try/except wrapper, 3 lines in all." });
+    expect(input.merged[1]).not.toHaveProperty("tirionSaid");
+    // The note's number is a fact.
+    expect(res.words.changed.get("NC-001")).toBe("Removed 3 lines of try/except");
+    expect(REPORTER_INSTRUCTIONS).toContain("Write what changed from tirionSaid only");
+    expect(REPORTER_INSTRUCTIONS).not.toContain("notes");
   });
 
   it("falls back to template text for any text with an invented number", async () => {
     const answer = goodAnswer({
-      changed: [{ id: "NC-001", text: "Cut complexity from 23 to 11" }],
-      notes: { scout: "Found 99 new issues!", gatekeeper: "All calm at the gate.", builder: "Fixed one in 45 min." },
+      changed: [
+        { id: "NC-001", text: "Cut complexity from 23 to 11" },
+        { id: "NC-002", text: "Dropped a variable" },
+      ],
     });
     const { providerFromModel } = model(answer);
     const res = await writeReport(runDir, opts({ providerFromModel }));
     const md = readFileSync(res.markdownPath, "utf8");
     expect(md).toContain("| NC-001 | Split _format_rows | [#31]");
-    expect(md).toContain("Scout: Found 2 new findings tonight.");
-    expect(md).toContain("Builder: Longest fix 68 min (NC-004).");
-    expect(md).toContain("Gatekeeper: All calm at the gate.");
-    expect(res.words.rejected).toBe(3);
-    expect(events().at(-1)?.data).toMatchObject({ note: "3 model text(s) replaced by template text" });
+    expect(md).toContain("| NC-002 | Dropped a variable |");
+    expect(res.words.rejected).toBe(1);
+    expect(events().at(-1)?.data).toMatchObject({ note: "1 model text(s) replaced by template text" });
   });
 
   it("checks numbers digit run by digit run, and ignores unknown ids", () => {
@@ -784,7 +997,7 @@ describe("words from the model", () => {
     expect(inventsNumber("2 changes in 68 min", allowed)).toBe(false);
     expect(inventsNumber("2 changes in 6 min", allowed)).toBe(true);
     const f = buildFacts(runDir, items);
-    const words = mergeWords(f, { changed: [{ id: "NC-999", text: "ghost" }], notes: { scout: " ", gatekeeper: "ok", builder: "ok" } }, allowed);
+    const words = mergeWords(f, { changed: [{ id: "NC-999", text: "ghost" }, { id: "NC-001", text: " " }] }, allowed);
     expect(words.rejected).toBe(2);
     expect(words.changed.has("NC-999")).toBe(false);
   });
@@ -792,7 +1005,7 @@ describe("words from the model", () => {
   it("uses template text when the model fails or the call cap is reached", async () => {
     const failing = model(new Error("429 rate limited"));
     const res = await writeReport(runDir, opts({ providerFromModel: failing.providerFromModel }));
-    expect(failing.seen.calls).toBe(1);
+    expect(failing.seen.calls).toBe(2);
     expect(res.words.source).toBe("template");
     expect(events().at(-1)?.data?.note).toMatch(/model error/);
 
@@ -801,6 +1014,71 @@ describe("words from the model", () => {
     expect(capped.seen.calls).toBe(0);
     expect(again.words.source).toBe("template");
     expect(events().at(-1)?.data?.note).toBe("model call cap reached");
+  });
+
+  describe("when the first model fails", () => {
+    const LIMIT = "The wording in this report comes from templates, because the model's daily limit was used up.";
+    const CAP = "The wording in this report comes from templates, because the model call limit of this run was reached.";
+    const UNUSABLE = "The wording in this report comes from templates, because the model gave no usable answer.";
+    const http = (status: number) => new ModelProviderHttpError(`Model provider failed: ${status} see https://ai.example/quota`, status);
+    const { reporter, planner } = config().models;
+
+    /** One answer per model id; records the ids asked. */
+    function models(answers: Record<string, string | Error>) {
+      const asked: string[] = [];
+      const providerFromModel: ProviderFromModel = (id) => functionModel({ id, respond: () => (asked.push(id), answers[id] ?? new Error("no answer")) });
+      return { asked, providerFromModel };
+    }
+
+    const texts = (res: { markdownPath: string; htmlPath: string }): string[] => [
+      sectionOf(readFileSync(res.markdownPath, "utf8"), "Small print"),
+      readFileSync(res.htmlPath, "utf8").replaceAll("&#39;", "'"),
+    ];
+
+    it.each<[string, string | Error]>([
+      ["its daily limit is used up", http(429)],
+      ["its answer isn't JSON", "Good morning!"],
+      ["none of its texts is valid", JSON.stringify({ changed: [{ id: "NC-001", text: "Cut 99 lines" }] })],
+    ])("asks the Planner's model once when %s, and counts both calls", async (_name, answer) => {
+      const { asked, providerFromModel } = models({ [reporter]: answer, [planner]: goodAnswer() });
+      let counted = 0;
+      const res = await writeReport(runDir, opts({ providerFromModel, onModelCall: () => counted++ }));
+      expect(asked).toEqual([reporter, planner]);
+      expect(counted).toBe(2);
+      expect(res.words.source).toBe("model");
+      expect(events().at(-1)?.data?.note).toContain(`${planner}: used instead`);
+      for (const text of texts(res)) expect(text).not.toContain("comes from templates");
+    });
+
+    it.each<[string, string | Error, string]>([
+      ["the daily limit", http(429), LIMIT],
+      // Not 503: Omega sends that again after real waits.
+      ["another error", http(400), UNUSABLE],
+      ["a useless answer", "Good morning!", UNUSABLE],
+    ])("names %s in the small print, never the raw error", async (_name, answer, sentence) => {
+      const { asked, providerFromModel } = models({ [reporter]: answer, [planner]: answer });
+      const res = await writeReport(runDir, opts({ providerFromModel }));
+      expect(asked).toEqual([reporter, planner]);
+      for (const text of texts(res)) {
+        expect(text).toContain(sentence);
+        expect(text).not.toContain("ai.example");
+      }
+    });
+
+    it("names the call cap, and doesn't ask the second model past it", async () => {
+      const none = await writeReport(runDir, opts({ modelAllowed: () => false }));
+      for (const text of texts(none)) expect(text).toContain(CAP);
+      const { asked, providerFromModel } = models({ [reporter]: http(429), [planner]: goodAnswer() });
+      const one = await writeReport(runDir, opts({ providerFromModel, modelAllowed: () => asked.length < 1 }));
+      expect(asked).toEqual([reporter]);
+      expect(templateSentence(one.words)).toBe(LIMIT);
+    });
+
+    it("doesn't ask the same model twice", async () => {
+      const { asked, providerFromModel } = models({});
+      await writeReport(runDir, opts({ config: config({ models: { ...config().models, planner: reporter } }), providerFromModel }));
+      expect(asked).toEqual([reporter]);
+    });
   });
 
   it("counts reporter calls in crew.json for the same run, else per process", () => {
@@ -977,6 +1255,7 @@ describe("npm run report", () => {
     const base = { root, loadConfig: () => config({ maxReporterCalls: 0 }), out: (l: string) => lines.push(l), env: {} };
     writeFileSync(join(root, "state", "items.json"), JSON.stringify({ items: items.slice(0, 3) }));
     expect(await reportMain(["2026-12-19-2200"], base)).toBe(0);
+    expect(lines[1]).toBe("The wording in this report comes from templates, because the model call limit of this run was reached.");
     expect(lines.at(-1)).toMatch(/counts don't add up/);
     expect(await reportMain(["2026-01-01-0000"], base)).toBe(1);
     expect(lines.at(-1)).toBe("No run log for 2026-01-01-0000 in runs/.");

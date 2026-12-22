@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ModelProviderHttpError } from "@future-agi/omega-core";
 import { scriptedModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -69,6 +70,9 @@ describe("callStructured", () => {
     const res = await callStructured(spec, "q", schema, () => failing);
     expect(res.ok).toBe(false);
     expect(!res.ok && res.error).toContain("model error: 429");
+    expect(res).not.toHaveProperty("status");
+    const refused = scriptedModel({ id: "google:test", turns: [new ModelProviderHttpError("quota", 429)] });
+    expect(await callStructured(spec, "q", schema, () => refused)).toMatchObject({ ok: false, status: 429 });
     const throwing = await callStructured(spec, "q", schema, () => {
       throw "boom";
     });

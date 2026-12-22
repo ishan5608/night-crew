@@ -2,7 +2,7 @@
  * Shared Omega plumbing for the model-backed roles (Planner, Verifier): one structured call with a zod schema,
  * plus counting model calls and tokens on the item and the crew (Gemini free tier costs $0, so calls are the budget).
  */
-import { createProviderFromModel, runAgent, withRefusedRetry, type ModelProvider } from "@future-agi/omega-core";
+import { createProviderFromModel, modelErrorHttpStatus, runAgent, withRefusedRetry, type ModelProvider } from "@future-agi/omega-core";
 import type { z } from "zod";
 import type { CrewState, WorkItem } from "./types.js";
 
@@ -30,7 +30,8 @@ export interface AgentSpec {
   model: string;
 }
 
-export type CallResult<T> = { ok: true; value: T; tokens: number } | { ok: false; error: string; tokens: number };
+/** `status` is the HTTP status of a refused call, when the provider answered with one. */
+export type CallResult<T> = { ok: true; value: T; tokens: number } | { ok: false; error: string; tokens: number; status?: number };
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -90,7 +91,8 @@ export async function callStructured<T>(
     const parsed = parseOutput(contentText(out.content), schema);
     return parsed.ok ? { ok: true, value: parsed.value, tokens } : { ok: false, error: parsed.error, tokens };
   } catch (err) {
-    return { ok: false, error: `model error: ${errorText(err)}`, tokens: 0 };
+    const status = modelErrorHttpStatus(err);
+    return { ok: false, error: `model error: ${errorText(err)}`, tokens: 0, ...(status === undefined ? {} : { status }) };
   }
 }
 
