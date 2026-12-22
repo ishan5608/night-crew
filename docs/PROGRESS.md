@@ -93,7 +93,7 @@ Never put a token or key in this table.
 - [ ] [YOU] Backup run
 
 ### Day 6 · Tue Dec 22
-- [ ] [FILM] Small feature built live in Tirion for the video
+- [x] [FILM] Small feature built live in Tirion for the video (Dec 23, 00:38 IST: "What it fixed, by rule" in the morning report, session `sess_5505d2893385dcfb`, ~$0.81 est., Tirion 0.6.0.998; commit `41b7648`, gate passed)
 - [ ] [YOU] Record, edit and upload the demo video
 - [x] [CC] Finish the README (Dec 22)
 - [ ] [CC] Draft posts (done: `docs/SOCIAL_POSTS.md`) · [YOU] post on X and LinkedIn

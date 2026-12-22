@@ -56,6 +56,13 @@ npm run requeue -- NC-018 NC-036 NC-072 NC-076 NC-083 NC-097 NC-098 NC-116
 Keep about 10 items for the judges, who run this test with the finalists. The free Gemini quota (500 calls a day) resets at
 1:30 PM IST.
 
+On WSL with Tirion 0.6, first run this in every new terminal. Otherwise `tirion doctor` walks the Windows folders on PATH,
+takes 43 to 63 s (1 s without them), and the crew's 60 s limit can stop the start:
+
+```bash
+export PATH=$(echo "$PATH" | tr ':' '\n' | grep -v '^/mnt/' | paste -sd:)
+```
+
 1. Start `npm run crew`.
 2. Wait until the log shows `tirion_start` (Tirion is mid-fix).
 3. Close the terminal window (don't press Ctrl+C politely).
@@ -96,7 +103,8 @@ part of the screen.
 
 ```bash
 cd ~/hackathon/nightshift-2026/video
-uv run --with imageio-ffmpeg build.py --tirion clips/tirion.mp4 --plug clips/plug.mp4
+uv run --with imageio-ffmpeg cut.py      # cuts the recordings to the moments that matter; edit the times in it for new recordings
+uv run --with imageio-ffmpeg build.py --tirion clips/tirion-cut.mp4 --plug clips/plug-cut.mp4
 ```
 
 This writes `night-crew-demo.mp4`. Without the options it builds a draft with placeholders. `--audio voice.mp3` adds a voice-over;
