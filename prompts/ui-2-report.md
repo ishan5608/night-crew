@@ -29,6 +29,12 @@ Markdown report don't change. Move the HTML rendering out of `reporter.ts` into 
 
 The merged items need their time and rule in the page: take them from the facts. Every attempted item still appears exactly once outside "Look at these first". Mask as today. The replay's Content-Security-Policy applies here too.
 
+## Also, from the review of UI 1
+- The replay that the Reporter writes gets the `1:shell` link too: pass `home` in `replaySafely`.
+- New optional config values `siteLinks.video` and `siteLinks.code` (URLs, default ""), used by the status bar of the replay and the report. Set them in `config/crew.config.json`: `https://youtu.be/DqeYinEVyM8` and
+  `https://github.com/ishan5608/night-crew`.
+- In the replay's `now` panel: a space between a pipeline mark and its word, and the pipeline at 18px where there is room (it must still fit at 1280×640).
+
 ## Tests
 Move and update the HTML tests. New: every case type with its choices, progress and command from choices (none, some, all, undo), storage missing or broken, copy allowed and refused, filters alone and together, clear, empty result, `Show all`, no-JavaScript state, nothing to decide, texts set with `textContent`, `COLOURS` and its last uses gone.
 
