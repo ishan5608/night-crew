@@ -13,7 +13,9 @@ Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nig
 ## One night, nobody watching
 
 On the night of December 21, the crew worked on a copy of [boltons](https://github.com/mahmoud/boltons), a real Python
-library, from 22:01 to 05:01.
+library, from 22:01 to 05:01. This is the real log of that night, sped up:
+
+![The night of December 21, replayed from the log: 44 merges, 8 items given up](docs/img/replay.gif)
 
 | | |
 | --- | --- |
@@ -26,6 +28,7 @@ library, from 22:01 to 05:01.
 | Tirion cost | $7.02 (Tirion's own estimate) |
 
 [Morning report](runs/2026-12-21-2201/MORNING_REPORT.md) ·
+[Replay](runs/2026-12-21-2201/REPLAY.html) (download it and open it in a browser) ·
 [Readable log](runs/2026-12-21-2201/run.log) ·
 [Merged pull requests](https://github.com/ishan5608/boltons-nightcrew/pulls?q=is%3Apr+is%3Amerged)
 
@@ -35,6 +38,9 @@ Over the whole hackathon, with the shorter runs and restart drills, the crew mer
 from 315 to 187, and test coverage from 75.4% to 88.8%.
 
 ![The morning report](docs/img/morning-report.png)
+
+This report was written again the next day from the same log, after we improved the Reporter. The
+[original](runs/2026-12-21-2201/original-report/MORNING_REPORT.md) is next to it.
 
 ## How it works
 
@@ -65,6 +71,7 @@ We read the log the next morning. The run was clean, but the crew had made mista
 | --- | --- |
 | Two merged fixes renamed a public parameter, so `update({}, other=1)` started to fail. All 765 tests still passed. Tirion had warned about it, but no other agent read its notes | A script now compares the public API before and after every fix. On all 129 merges so far it flags exactly these two. [PR #146](https://github.com/ishan5608/boltons-nightcrew/pull/146) restores both names |
 | The Verifier had turned down 10 fixes so far, and 8 of them were correct. In most cases the brief was wrong: Tirion said so and did the safe version, but the Verifier went by the brief | It now reads the finding and Tirion's notes, and asks whether the code still behaves the same. On [29 test cases](docs/eval) asked three times each, it went from 46 to 70 right answers out of 87, and wrong rejections fell from 22 to 3. If the two still disagree, a person decides |
+| The morning report said PR #100 "handled empty except clause properly". In fact Tirion had removed a useless `try`/`except`. The Reporter only knew SonarQube's titles, not what Tirion did | "What changed" now comes from Tirion's own note about each fix, and what went wrong comes right after the headline |
 | 11 of the 44 merged items closed only some of their findings | The brief now lists every finding, and whatever is still open after a merge goes back in the queue once |
 
 ## Pull the plug
@@ -106,6 +113,7 @@ In `config/crew.config.json`:
 | `npm run crew -- --hours 8` | Starts a night, or resumes one that was cut short |
 | `touch STOP` | Finishes the current step, writes the report and stops |
 | `npm run requeue -- NC-018` | Gives an item that was given up another try |
+| `npm run replay -- <run-id>` | Writes the night as a page that plays the log |
 | `npm run log:check -- runs/<run-id>` | Checks a run: hours, gaps, nothing merged twice |
 
 ## Guardrails

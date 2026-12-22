@@ -348,9 +348,10 @@ Hotspots are never marked "safe" in SonarQube by the crew. A person decides; the
 - Heartbeat event every 60 seconds with the current item and state.
 - Metrics snapshot every hour (section 8.1).
 - `MORNING_REPORT.md` at `run_end`, on STOP, from the crash handler (best effort), and via `npm run report`.
-- Every number is computed in code. The model (`models.reporter`) only writes two kinds of text: "what changed" per
-  merged item, and the crew notes. It receives only facts; any digit in its text that isn't in the facts makes the
-  Reporter use template text instead.
+- Every number is computed in code, and so are the crew notes. The model (`models.reporter`, then `models.planner` when the
+  first one fails) writes only "what changed" per merged item, from Tirion's own note about the fix, not from SonarQube's title.
+  Any digit in its text that isn't in the facts makes the Reporter use the first sentence of Tirion's note instead.
+- The report is on disk before any model is asked, so a kill or a silent model can't lose it.
 - "What a person should do" is never model text. It comes from the skip reason, and for a Verifier rejection it quotes
   Tirion's own note next to the Verifier's reason.
 - Optional: post the report as an issue in the target repo (`report.postIssue`).
@@ -486,6 +487,11 @@ Known failing checks, warnings, and which models Tirion used.
 - The merged count is split unless SonarQube confirmed every one: confirmed closed, findings left, not verified yet.
 - A merge that a later run made isn't this run's merge: the item was still in flight.
 - A report written again later says so in its second line. It uses the same log.
+
+**Replay.** `runs/<run-id>/REPLAY.html` plays the night from the same log: the five agents, the item being worked on, four
+counters and a timeline with every merge and every item given up. One file, no external requests. The Reporter writes it with
+the morning report, and `npm run replay -- <run-id>` writes it for an older run. `#at=02:20` opens it at that time, and
+`#seconds=40&play` plays the whole night in 40 seconds.
 
 ### 8.4 Log checker (`npm run log:check -- runs/<run-id>`)
 
@@ -705,6 +711,7 @@ most 1 MiB of JSON; the runtime does not resume agent processes by itself. Hence
 | `npm run report -- [run-id]` | (re)write the morning report |
 | `npm run log:check -- runs/<run-id>` | section 8.4 |
 | `npm run plug-test -- [--kills 3] [--minutes 30]` | restart drill (step 11); makes real PRs |
+| `npm run replay -- <run-id>` | write `REPLAY.html`, the night as a page that plays the log (section 8.3) |
 | `npm run secret-scan` | fail if `runs/` contains anything token-like |
 | `npm run requeue -- <id>...` | another try for SKIPPED or NEEDS_PERSON items (section 5.1); all ids or none |
 | `npm run verifier:eval -- [--repeat n] [--group name] [--rpm n] [--json file]` | score the real Verifier model on `docs/eval/verifier-cases.json` (costs model calls, nothing else) |

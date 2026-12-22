@@ -82,41 +82,41 @@ Practise this until it's boring, and film one good take for the video.
 ## Demo video (target 2:45, hard limit 3:00)
 
 The rules ask for three things in the video: Tirion building the project, the agents at work, and the pull-the-plug test.
-Record each shot on its own and join them later. Every line works as a voice-over or as a caption, so captions alone are
-fine too.
+Claude Code rendered every part that shows a web page or the replay. They are in `~/hackathon/nightshift-2026/video/parts/`, with
+captions. Two parts have to be recorded live:
 
-| Shot | Time | Show | Say or caption |
-| --- | --- | --- | --- |
-| 1 | 0:00 to 0:12 | The morning report page, slowly scrolling | I went to sleep. Seven hours later, five AI agents had merged 44 fixes into a real Python library. |
-| 2 | 0:12 to 0:45 | Tirion building a feature, then the green quality gate | Tirion wrote every line of Night Crew. Here it adds a table to the morning report. SonarQube checks the change, and it passes. |
-| 3 | 0:45 to 1:25 | The night, sped up; then PR #140 (merged) and PR #112 (blocked) | Scout reads SonarQube. Planner writes a brief. Builder has Tirion fix it. Gatekeeper merges only when SonarQube passes. This one didn't, so it got one more try, and then the crew moved on. |
-| 4 | 1:25 to 2:05 | Pull the plug, in one take | Now I kill it in the middle of a fix. Same command again. It knows where it was, and skips everything already merged. |
-| 5 | 2:05 to 2:35 | PR #97's one-line rename, then PR #146 | It wasn't perfect. Two fixes renamed a public parameter. All 765 tests passed, and it still broke callers. So the crew got a new check. On all 129 merges, it flags exactly those two. |
-| 6 | 2:35 to 2:45 | SonarQube 260 → 187, then the repo link | Built with Tirion, checked by SonarQube, running on Omega. |
+| Clip | What to record | Length |
+| --- | --- | --- |
+| `clips/tirion.mp4` | Run `tirion` in `night-crew` and paste `prompts/film-rule-summary.md`. Record the prompt, an edit and the passing tests. Tell Claude Code when it's done: it reviews, commits and pushes. Then record the green check on GitHub | up to 10 min |
+| `clips/plug.mp4` | The pull-the-plug test above with `npm run crew -- --max-items 2`, in one take, from the start to the resume line and the next few steps | up to 6 min |
 
-### How to record each shot
+Don't cut either clip. The build script plays a long clip faster and writes "played 5x faster" on it. A cut would look staged.
+Use a terminal font of at least 18 pt, hide notifications, and never open `.env` on screen. On Windows, `Win+Shift+R` records a
+part of the screen.
 
-Use 1080p and a terminal font of at least 18 pt. Hide notifications, and never open `.env` on screen.
+```bash
+cd ~/hackathon/nightshift-2026/video
+uv run --with imageio-ffmpeg build.py --tirion clips/tirion.mp4 --plug clips/plug.mp4
+```
 
-1. **Report:** open `runs/2026-12-21-2201/MORNING_REPORT.html` in the browser, full screen.
-2. **Tirion:** run `tirion` in `night-crew` and paste `prompts/film-rule-summary.md`. Record the prompt, an edit and the
-   passing tests; cut the waiting. Tell Claude Code when it's done: it reviews, commits and pushes. Then record the green
-   check on GitHub and the SonarQube page.
-3. **The night:** replay the real log at speed and write "replay of the real log" on the shot. For the pull requests, open
-   [#140](https://github.com/ishan5608/boltons-nightcrew/pull/140) and
-   [#112](https://github.com/ishan5608/boltons-nightcrew/pull/112).
-4. **Pull the plug:** follow the section above with `npm run crew -- --max-items 2`. Record from the start of the crew to the
-   resume line without a cut. A cut here looks staged.
-5. **What went wrong:** the diff of [#97](https://github.com/ishan5608/boltons-nightcrew/pull/97), then
-   [#146](https://github.com/ishan5608/boltons-nightcrew/pull/146).
-6. **Result:** the SonarQube overview of `boltons-nightcrew`, then the top of the README.
+This writes `night-crew-demo.mp4`. Without the options it builds a draft with placeholders. `--audio voice.mp3` adds a voice-over;
+the captions are enough without one.
+
+| Part | Seconds | Shows |
+| --- | --- | --- |
+| 1 | 12 | The morning report |
+| 2 | 34 | **Your clip:** Tirion adds a table to the report |
+| 3 | 40 | The replay of the real log, then PR #140 (merged) and PR #112 (given up) |
+| 4 | 40 | **Your clip:** pull the plug |
+| 5 | 27 | What went wrong: PR #97, the new check, PR #146 |
+| 6 | 10 | SonarQube after the night, and the repo link |
 
 Upload it to YouTube as unlisted, and open the link once in a private window.
 
 ## Social posts
 
 The drafts are in `docs/SOCIAL_POSTS.md`. For the prize, post on both X and LinkedIn before submissions close, tag Sonar,
-Future AGI and WeMakeDevs, and say it's for the Night Shift hackathon. Shot 4 makes the best clip.
+Future AGI and WeMakeDevs, and say it's for the Night Shift hackathon. The pull-the-plug clip works best, or the replay.
 
 ## Submission checklist (by 6 PM IST, Dec 23)
 
