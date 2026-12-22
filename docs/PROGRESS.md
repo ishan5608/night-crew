@@ -89,6 +89,7 @@ Never put a token or key in this table.
 - [x] 13 [TIRION] `prompts/13-replay.md`: a page that plays the night from the real log (Dec 22: session `sess_327788885b59e7b6` + 1 fix round, ~$10.10 est., 896 tests, gate **Passed**. The fix round closed 11 points of the review of F4 and F9: the report is on disk before any model is asked, and it counts restarts right)
 - [x] F10 [TIRION] `prompts/fix-2026-12-22-report-keeps-log.md`: `npm run report` no longer writes to the run's log (Dec 22: session `sess_9affce5e840140a5`, ~$0.74 est., 902 tests. Found when I wrote the official report again: `log:check` then saw a 6.5-hour gap. The log was restored from git and is unchanged)
 - [x] F11 [TIRION] `prompts/fix-2026-12-23-report-handover.md`: the morning report as a real handover: a greeting with "Your turn", merged fixes that changed the public API first, disagreements in one table, merged fixes folded (Dec 23: session `sess_3008de25ca580298`, ~$3.72 est., 929 tests). The official report was written again from the same log; the original is kept
+- [x] F12 [TIRION] `prompts/fix-2026-12-23-pages.md`: front page and links for GitHub Pages, https://ishan5608.github.io/night-crew/ (Dec 23: session `sess_4507aa7fc9e59dee`, ~$0.40 est.; Pages turned on with the user's OK)
 - [x] [TIRION] Morning report polish (F4)
 - [x] [CC] README draft
 - [ ] [YOU] Backup run
