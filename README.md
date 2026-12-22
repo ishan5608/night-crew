@@ -1,0 +1,135 @@
+# Night Crew
+
+[![Quality gate](https://sonarcloud.io/api/project_badges/measure?project=ishan5608_night-crew&metric=alert_status)](https://sonarcloud.io/summary/overall?id=ishan5608_night-crew)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=ishan5608_night-crew&metric=coverage)](https://sonarcloud.io/summary/overall?id=ishan5608_night-crew)
+[![CI](https://github.com/ishan5608/night-crew/actions/workflows/ci.yml/badge.svg)](https://github.com/ishan5608/night-crew/actions/workflows/ci.yml)
+
+**Five AI agents that fix SonarQube findings while you sleep, one small pull request at a time.** Every change is written
+by [Tirion](https://www.tirioncode.com/docs/), and nothing merges until SonarQube passes. The team runs on
+[Omega](https://github.com/future-agi/omega).
+
+Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nightshift) hackathon, December 2026.
+
+## One night, nobody watching
+
+On the night of December 21, the crew worked on a copy of [boltons](https://github.com/mahmoud/boltons), a real Python
+library, from 22:01 to 05:01.
+
+| | |
+| --- | --- |
+| Pull requests merged | **44** |
+| Open SonarQube issues | 260 → **187** |
+| Quality gate on `main` | passed |
+| Items it gave up on | 8 |
+| Restarts, human input | none |
+| Longest gap in the log | 1 minute |
+| Tirion cost | $7.02 (Tirion's own estimate) |
+
+[Morning report](runs/2026-12-21-2201/MORNING_REPORT.md) ·
+[Readable log](runs/2026-12-21-2201/run.log) ·
+[Merged pull requests](https://github.com/ishan5608/boltons-nightcrew/pulls?q=is%3Apr+is%3Amerged)
+
+Fixing took the first 6 hours. The queue was then empty, so the crew rescanned for an hour and stopped by itself.
+
+![The morning report](docs/img/morning-report.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+  SQ[(SonarQube)] -->|findings| S[Scout]
+  S -->|queue| P[Planner]
+  P -->|brief| B[Builder]
+  B <-->|prompt, code| T{{Tirion}}
+  B -->|tested commit| G[Gatekeeper]
+  G <-->|checks and quality gate| PR[Pull request]
+  G -->|failed: one more try| B
+  G -->|passed: merge| S
+  R[Reporter] -.->|reads the log| M[/Morning report/]
+```
+
+| Agent | Its job |
+| --- | --- |
+| **Scout** | Reads SonarQube, queues the findings, and checks after each merge that they are really gone |
+| **Planner** | Picks the next item and writes a short brief: what to fix, what not to touch, when it's done |
+| **Builder** | Makes a branch, has Tirion write the fix, and runs the full test suite |
+| **Gatekeeper** | Opens the PR, waits for the tests and the SonarQube gate, has a Verifier model read the diff, and merges |
+| **Reporter** | Writes the morning report, including what went wrong |
+
+Each item gets two tries. After that the crew writes down why it failed and moves on.
+
+## Pull the plug
+
+Kill it in the middle of a fix and start it again: `npm run crew` continues from the last saved step.
+
+```text
+Resuming NC-139 at BRANCHED: continuing (attempt 2). Skipping 51 items already merged. Stopped at 16:53:12, down for 0 min.
+```
+
+`npm run plug-test` does this three times in a row while the crew works on the real repo. We ran it five times in a row
+before the official night: **15 kills, 15 clean restarts, 41 pull requests merged, none of them twice.**
+
+It works because every step asks git and GitHub what already happened before it acts. State files are written atomically,
+and each item has its own Omega checkpoint.
+
+## Run it yourself
+
+You need Node.js 22.18 or newer, Python 3, the [GitHub CLI](https://cli.github.com) and Tirion, both logged in, and a
+repo of your own that SonarQube Cloud analyses in CI. Protect its `main` branch so the tests and the SonarQube check are
+required.
+
+```bash
+git clone https://github.com/ishan5608/night-crew && cd night-crew
+npm ci
+cp .env.example .env     # SONAR_TOKEN and GEMINI_API_KEY
+```
+
+In `config/crew.config.json`, set `targetRepo`, `targetDir`, `pythonCmd`, `testCmd` and `sonar` to your repo. Then:
+
+| Command | What it does |
+| --- | --- |
+| `npm run scout` | Shows what the crew would work on. Changes nothing |
+| `npm run crew:dry` | Fixes and tests up to 3 items, without pushing anything |
+| `npm run crew -- --hours 8` | Starts a night, or resumes one that was cut short |
+| `touch STOP` | Finishes the current step, writes the report and stops |
+| `npm run log:check -- runs/<run-id>` | Checks a run: hours, gaps, nothing merged twice |
+
+## Guardrails
+
+| Risk | What stops it |
+| --- | --- |
+| Bad code reaches `main` | Branch protection: the tests and the SonarQube gate must pass. The crew can't push to `main` |
+| A fix grows too big | At most 150 changed lines, only in the files the brief allows. Tests can't be deleted |
+| It waits for a person all night | Approval requests are refused at once, and every external command has a timeout |
+| It burns money | A budget that stops new work at 90% |
+| It keeps failing | Pauses after 5 failures in a row and stops after 10 |
+| It touches the original project | Every GitHub call names the target repo, and the original is blocked in code |
+| Secrets leak | Tokens are masked in every log line, and `npm run secret-scan` checks the run folder |
+
+## How the three tools are used
+
+- **Tirion** wrote all the code in this repo, step by step. The prompts are in [`prompts/`](prompts), and each commit
+  names its Tirion session. Every night it writes the fixes too.
+- **SonarQube** checks this repo on every push and the target on every pull request. While we built the crew it caught
+  problems that Tirion then fixed, such as an unsafe `PATH` lookup (S4036) and slow regular expressions (S8786). It also
+  gives the crew its work.
+- **Omega** runs the agents: the five roles, one checkpointed workflow per item, structured answers from the Planner,
+  Verifier and Reporter models, an approval policy that always refuses, and a trace of the night in
+  [`omega-trace.jsonl`](runs/2026-12-21-2201/omega-trace.jsonl).
+
+**Models:** Tirion used Claude Opus. We asked for 5.5, and from 01:25 on the service answered with 5.6. The Planner,
+Verifier and Reporter use Gemini 3.5 Flash and Flash-Lite.
+
+**Other AI tools:** Claude Code planned the steps, ran Tirion, reviewed its changes, and wrote the prompts and docs,
+including this README. It wrote none of the code.
+
+## License
+
+[MIT](LICENSE).
+
+## Credits
+
+The crew practises on a copy of [boltons](https://github.com/mahmoud/boltons) by Mahmoud Hashemi and contributors
+(BSD license). It never touches the original project.
+
+The design is in [`docs/SPEC.md`](docs/SPEC.md), and the build diary is in [`docs/PROGRESS.md`](docs/PROGRESS.md).
