@@ -5,7 +5,7 @@ Read `AGENTS.md` and `docs/SPEC.md` section 8.3 first. Small step: `src/agents/r
 The morning report lists 44 merged fixes one by one. A reader first wants to know what kind of work the crew did.
 
 ## Change
-Add a section "What it fixed, by rule" right after "Hour by hour", in both the Markdown and the HTML report:
+Add a section "What it fixed, by rule" right before "Merged", in both the Markdown and the HTML report:
 
 | Rule | Merged | Didn't make it |
 | --- | --- | --- |
