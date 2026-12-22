@@ -72,7 +72,7 @@ Never put a token or key in this table.
 - [x] F1 [TIRION] `prompts/fix-2026-12-18-1906-gh-transient.md`: retry network blips; don't drop an item mid-flight (NC-015, PR #10) **(would stop a 6 h run)** (Dec 18: session `sess_257bcfbc277b53f4` + fix1 after review (merge-after-lost-response, createPr reuse, strict transient check, STOP in ≤60 s, 20-min clock), Opus 5.5 medium, ~$4.55 est., 394 tests, gate **Passed**, new coverage 94.6%)
 - [x] F2 [TIRION] `prompts/fix-2026-12-18-1906-stale-items.md`: re-check the SonarQube issue after a same-file merge (NC-039, NC-019, NC-033; 8 wasted Tirion calls) (Dec 18: session `sess_6b7e2d9db5e25468` + fix1 after review (REWORK not refreshed, unchanged = normal failure, analysis matched by merge SHA, gh `mergedAt`, `--max-items` counts worked items). Fix1 hit the Claude plan's 5-hour quota near the end; all 5 fixes landed and passed; **missing: a test for `--max-items 1` with a held first item**. Opus 5.5 medium, ~$5.12 est., 418 tests, gate **Passed**, new coverage 94.7%)
 - [x] F3 [TIRION] `prompts/fix-2026-12-18-1906-rework-briefs.md`: gate reason + line budget + no-duplication in briefs; tests allowed on a coverage failure (NC-022, NC-011, NC-056; main Red twice) (Dec 19 00:48 IST: session `sess_1684dc317016beef`, no fix round, Opus 5.5 medium, ~$1.81 est., 429 tests, gate **Passed**, new coverage 94.7%. Real SonarQube PR-gate response checked against the code. Reviewer nits, to add to step 12: write the rework brief atomically in `allowTestsInBrief`; log a warn with the item id when `prConditions`/`prIssues` fail; cap testDir lines on non-coverage items)
-- [ ] F4 [TIRION] `prompts/fix-2026-12-18-1906-report.md`: report main's Red periods, correct advice per skip reason
+- [x] F4 [TIRION] `prompts/fix-2026-12-18-1906-report.md`: report main's Red periods, correct advice per skip reason (Dec 22: session `sess_14d5436489d7139d` + 1 fix round, ~$9.31 est., 784 tests. Failures now come right after the headline; the merged count says how many SonarQube confirmed; advice comes from code and quotes Tirion's note. The fix round also closed the three points of the F8 review)
 - [x] 11 [TIRION] Restart drill (Dec 19 01:17 IST: session `sess_a0f6427c17d34350` + fix1 (attempt cap on cut runs, onStderr can't crash run(), plug-test cleans up on Ctrl+C and refuses a live lock, exec.ts group-kill tests), Opus 5.5 medium, ~$7.63 est., 475 tests, gate **Passed**, new coverage 94.5%, 0 hotspots. Also fixed M1's two gaps: "Stopped at" before the first heartbeat, killed Tirion session id recorded. Note: a kill during a REWORK skips the item, same as a failed rework)
 - [x] 12 [TIRION] Guardrails and log checker (Dec 19 ~01:35 IST: session `sess_740e36358df6e8d4`, no fix round, Opus 5.5 medium, ~$3.96 est., 521 tests, reviewer READY. `log:check` PASS on R1 with `--min-hours 1`; `secret-scan` clean. CI first failed at checkout (GitHub 503 outage, 01:37 IST); green on the next push efdb582, gate **Passed**, new coverage 94.8%, 0 hotspots. Minor follow-ups from review: log:check should count the crew's cut-attempt `skipped` and sort by time; retry `gh auth status` in preflight; count the queue after reconcile)
 - [x] PT [YOU] `npm run plug-test` passes 5 times in a row (Dec 21, Opus 5.5 medium: runs 2026-12-21-1628, -1655, -1726, -1755, -1821; all PASS, 3 kills each, every resume within ~1 min)
@@ -85,15 +85,17 @@ Never put a token or key in this table.
 - [x] F6 [TIRION] `prompts/fix-2026-12-21-2201-public-api-guard.md`: block any fix that changes a public signature (Dec 22: session `sess_9bae390eb4538bc1` + 2 fix rounds, ~$6.24 est., 624 tests, gate **Passed**. Checked: the replay of 129 merges flags only #97 and #122; 490 of 490 renamed public parameters are caught, 0 false alarms on 170 private ones. CI failed once because a test used this laptop's config; `AGENTS.md` now forbids that)
 - [x] F7 [TIRION] `prompts/fix-2026-12-21-2201-verifier-context.md`: the Verifier reads the finding and Tirion's notes (Dec 22: session `sess_323a6432859366cf` + 1 fix round, ~$8.96 est., 693 tests. **Measured with `npm run verifier:eval`, 29 cases × 3: 46 → 70 of 87 right, wrong rejections 22 → 3**; results in `docs/eval/`. Killed before each of 25 operations: always NEEDS_PERSON with one closed PR)
 - [x] F8 [TIRION] `prompts/fix-2026-12-21-2201-partial-groups.md`: fix every finding of a group, requeue leftovers (11 items, 18 findings), new `npm run requeue` (Dec 22: session `sess_a5d29ac66579bd07`, ~$4.53 est., 725 tests. Checked on a copy of the real state with live SonarQube: 19 merged items and 26 open findings → 17 queued, 3 for a person; the 8 wrongly rejected fixes can be requeued. **The queue was empty after the official run**; with `coverage.fileThreshold` 95 it has 28 items)
-- [ ] [TIRION] Morning report polish
-- [ ] [CC] README draft
+- [ ] F9 [TIRION] `prompts/fix-2026-12-22-waits-and-report.md`: no needless 20-minute waits after a person merges a PR, true bar heights in the report, a second model for the report's wording
+- [ ] 13 [TIRION] `prompts/13-replay.md`: a page that plays the night from the real log
+- [x] [TIRION] Morning report polish (F4)
+- [x] [CC] README draft
 - [ ] [YOU] Backup run
 
 ### Day 6 · Tue Dec 22
 - [ ] [FILM] Small feature built live in Tirion for the video
 - [ ] [YOU] Record, edit and upload the demo video
-- [ ] [CC] Finish the README
-- [ ] [CC] Draft posts · [YOU] post on X and LinkedIn
+- [x] [CC] Finish the README (Dec 22)
+- [ ] [CC] Draft posts (done: `docs/SOCIAL_POSTS.md`) · [YOU] post on X and LinkedIn
 
 ### Day 7 · Wed Dec 23
 - [ ] [CC] Final checks
