@@ -202,7 +202,7 @@ export interface NowText {
 export function nowText(state: NightState): NowText {
   const { item, end, phase } = state;
   if (phase === "over") return { id: "Good morning", title: `The night is over: ${state.merged} merged, ${state.givenUp} given up.`, file: "", result: "" };
-  if (phase === "idle") return { id: "All quiet", title: "Nothing left to fix. Scout looks again every few minutes.", file: "", result: "" };
+  if (phase === "idle") return { id: "All quiet", title: "Nothing left to fix. Scout keeps checking.", file: "", result: "" };
   if (item === undefined) return { id: "Good evening", title: "The crew is getting ready.", file: "", result: "" };
   const words = { merged: "Merged", skipped: "Given up", person: "Needs a person", fixed: "Already fixed" };
   return { id: item.id, title: item.title, file: item.file, result: end === undefined ? "" : `${words[end.kind]}: ${end.text}` };

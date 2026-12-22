@@ -443,6 +443,17 @@ describe("quotes", () => {
     expect(adviceFor(fact)).toContain(`"${text.replace("__ne__", "\\_\\_ne\\_\\_")}"`);
   });
 
+  it.each([
+    ["It calls `f(**kwargs)` now.", "It calls f(**kwargs) now."],
+    ["It calls f(**kwargs) and g(**kw) now.", "It calls f(**kwargs) and g(**kw) now."],
+    ["**Bold `f(**kw)` text** and 2**3.", "Bold f(**kw) text and 2**3."],
+    ["Uses *** here, **not** there.", "Uses *** here, not there."],
+    ["A **lone marker.", "A **lone marker."],
+  ])("removes the stars around bold text only: %j", (text, plain) => {
+    expect(quote(text)).toBe(plain);
+    expect(noteFacts(text).tirionDid).toBe(plain);
+  });
+
   it("returns a short text whole, and cuts a long first sentence at a word", () => {
     expect(quote("No full stop, **bold** and `code`")).toBe("No full stop, bold and code");
     const cut = quote(`${"word ".repeat(60)}end.`);
@@ -552,6 +563,155 @@ describe("a report written later", () => {
     expect(await secondLine("2026-12-20T20:30:00Z")).toMatch(/for the Claude plan quota$/);
     expect(await secondLine("2026-12-22T02:40:00Z")).toMatch(/ · written again on Dec 22, 08:10 from the same log$/);
     expect(readFileSync(join(runDir, "MORNING_REPORT.html"), "utf8")).toContain("written again on Dec 22, 08:10 from the same log</p>");
+  });
+});
+
+describe("a report after a kill", () => {
+  const LOG = "run.log.jsonl";
+  const logLines = (): string[] => readFileSync(join(runDir, LOG), "utf8").trim().split("\n");
+  const saveLog = (lines: string[]): void => writeFileSync(join(runDir, LOG), `${lines.join("\n")}\n`);
+  const line = (ts: string, event: string, rest: object = {}): string => JSON.stringify({ ts, run: RUN_ID, agent: "crew", event, msg: "m", ...rest });
+  const markdown = (): string => readFileSync(join(runDir, "MORNING_REPORT.md"), "utf8");
+  const html = (): string => readFileSync(join(runDir, "MORNING_REPORT.html"), "utf8");
+  /** The fixture's restart, its `resume` with these data, as the real crew logs it. */
+  const resumeWith = (restart: boolean): string[] =>
+    logLines().map((l) => (l.includes('"event":"resume"') ? JSON.stringify({ ...(JSON.parse(l) as object), data: { restart } }) : l));
+
+  it("is on disk, complete, before any model is asked", async () => {
+    const onDisk: string[] = [];
+    const providerFromModel: ProviderFromModel = (id) =>
+      functionModel({
+        id,
+        respond: () => {
+          onDisk.push(...["MORNING_REPORT.md", "MORNING_REPORT.html", "REPLAY.html"].filter((f) => existsSync(join(runDir, f))));
+          expect(markdown()).toContain("| NC-001 | Split _format_rows | [#31]");
+          return goodAnswer();
+        },
+      });
+    await writeReport(runDir, opts({ providerFromModel }));
+    expect(onDisk).toEqual(["MORNING_REPORT.md", "MORNING_REPORT.html", "REPLAY.html"]);
+    expect(markdown()).toContain("| NC-001 | Split _format_rows into two small helpers |");
+  });
+
+  it("gives two silent models 180 s in all", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const asked: string[] = [];
+      const providerFromModel: ProviderFromModel = (id) => functionModel({ id, respond: () => (asked.push(id), new Promise<string>(() => undefined)) });
+      let done = false;
+      const report = writeReport(runDir, opts({ providerFromModel })).finally(() => (done = true));
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(asked).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(asked).toHaveLength(2);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(done).toBe(true);
+      expect((await report).words).toMatchObject({ source: "template", templateReason: "unusable" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats an unreadable note as no note", async () => {
+    const stateDir = join(root, "state");
+    mkdirSync(tirionSummaryPath(stateDir, "NC-001"), { recursive: true });
+    await writeReport(runDir, opts({ stateDir, modelAllowed: () => false }));
+    expect(markdown()).toContain("| NC-001 | Split _format_rows |");
+  });
+
+  const TEXT = "1 restart at 23:59, resumed in 54 s";
+
+  it("counts a restart after a crash, which logs no restart_detected", async () => {
+    saveLog(resumeWith(true).filter((l) => !l.includes("restart_detected")));
+    await writeReport(runDir, opts({ modelAllowed: () => false }));
+    expect(markdown().split("\n")[1]).toContain(TEXT);
+    expect(html()).toContain(TEXT);
+    expect(readFileSync(join(runDir, "REPLAY.html"), "utf8")).toContain('<i class="restart" data-t=');
+  });
+
+  it("counts a restart whose first event was glued to a cut line, from the last whole line on", () => {
+    const glued = resumeWith(true).map((l) => (l.includes("restart_detected") ? `{"ts":"2026-12-20T23:5${l}` : l));
+    saveLog(glued.flatMap((l) => (l.includes('"event":"resume"') ? [line("2026-12-21T00:00:11+05:30", "preflight_ok"), l] : [l])));
+    const f = buildFacts(runDir, items);
+    expect(f.restarts).toEqual([{ stoppedAt: "2026-12-20T23:59:18+05:30", resumedAt: "2026-12-21T00:00:12+05:30", seconds: 54 }]);
+  });
+
+  it("doesn't take a resume after an error for a restart, and names one that never went on", () => {
+    saveLog(resumeWith(false).filter((l) => !l.includes("restart_detected")));
+    expect(buildFacts(runDir, items).restarts).toEqual([]);
+    saveLog([...logLines().slice(0, -1), line("2026-12-21T02:00:00+05:30", "restart_detected")]);
+    const f = buildFacts(runDir, items);
+    expect(renderMarkdown(f, templateWords(f))).toContain(" · 1 restart at 01:29 · ");
+  });
+
+  it("says 'written', not 'written again', when it is the run's first report", async () => {
+    await writeReport(runDir, opts({ now: () => new Date("2026-12-22T02:40:00Z"), modelAllowed: () => false }));
+    expect(markdown().split("\n")[1]).toMatch(/ · written on Dec 22, 08:10$/);
+    expect(html()).toContain(" · written on Dec 22, 08:10</p>");
+  });
+
+  it("leaves the time the crew was down out of the Red minutes", () => {
+    addEvents(
+      { ts: "2026-12-20T23:55:12+05:30", event: "metrics", data: { qualityGate: "ERROR" } },
+      { ts: "2026-12-21T00:05:12+05:30", event: "metrics", data: { qualityGate: "OK" } },
+    );
+    // 10 minutes, less the 54 s of the restart.
+    expect(buildFacts(runDir, items).redGate?.minutes).toBe(9);
+  });
+
+  it("masks the skip reason, the stored verdict and titles, also where a page cuts or escapes them", async () => {
+    const secret = "pa<ss&wo|rd-1234567890";
+    const env = { MY_TOKEN: secret };
+    const list = items.map((i): WorkItem => {
+      if (i.id === "NC-005") return { ...i, skipReason: `${"x".repeat(125)} ${secret}` };
+      if (i.id === "NC-006") return { ...i, personDecides: true, lastFailure: `No: ${secret}`, needsPersonReason: disagreement(`No: ${secret}`, "n") };
+      return i.id === "NC-001" ? { ...i, title: `Drop ${secret}`, message: `Drop ${secret}` } : i;
+    });
+    await writeReport(runDir, opts({ items: list, env, modelAllowed: () => false }));
+    for (const f of ["MORNING_REPORT.md", "MORNING_REPORT.html", "REPLAY.html"]) {
+      const text = readFileSync(join(runDir, f), "utf8");
+      expect(text, f).toContain("Drop ***");
+      expect(text, f).not.toMatch(/pa(?:<|&amp;?lt;|\\u003c)ss/);
+    }
+  });
+});
+
+describe("what belongs to this run", () => {
+  const LATER = "2026-12-21T08:00:00+05:30";
+
+  it("counts a leftover that was skipped as already fixed as closed", () => {
+    addEvents({ event: "item_verified", item: "NC-002" }, { event: "item_verified", item: "NC-003" }, { event: "item_verified", item: "NC-004" });
+    const leftover = (skipReason: string): WorkItem[] => patched("NC-009", { leftoverFrom: "NC-001", state: "SKIPPED", skipReason });
+    for (const reason of [ALREADY_FIXED, STALE_CLOSED]) expect(buildFacts(runDir, leftover(reason)).mergeCheck).toEqual({ confirmed: 4, left: 0, unverified: 0 });
+    expect(buildFacts(runDir, leftover("tests failed")).mergeCheck.left).toBe(1);
+  });
+
+  it("doesn't call the first night's backlog new", () => {
+    const log = join(runDir, "run.log.jsonl");
+    const [first = "", ...rest] = readFileSync(log, "utf8").trim().split("\n");
+    const backlog = JSON.stringify({ ts: "2026-12-20T21:58:02+05:30", run: RUN_ID, agent: "scout", event: "item_added", item: "NC-001", msg: "m" });
+    writeFileSync(log, [first, backlog, ...rest].join("\n"));
+    expect(buildFacts(runDir, items).newFindings).toBe(2);
+  });
+
+  it.each(["SKIPPED", "NEEDS_PERSON"] as const)("leaves an item that a later run moved to %s in flight", (state) => {
+    const later = patched("NC-007", { state, skipReason: "later", needsPersonReason: "later", history: [{ ts: LATER, from: "PR_OPEN", to: state }] });
+    addEvents({ agent: "gatekeeper", event: "rework", item: "NC-007" });
+    const f = buildFacts(runDir, later);
+    expect(f.open).toEqual([expect.objectContaining({ id: "NC-007", state: "REWORK", reason: "Still at REWORK when the run ended" })]);
+    expect([ids(f.skipped), ids(f.needsPerson)]).toEqual([["NC-005"], ["NC-006"]]);
+    addEvents({ agent: "gatekeeper", event: state.toLowerCase(), item: "NC-007" });
+    expect(buildFacts(runDir, later).open).toEqual([]);
+  });
+
+  it("doesn't count a PR that a person merged before the run", async () => {
+    addEvents({ agent: "crew", event: "reconciled", item: "NC-010", msg: "NC-010 moved from PR_OPEN to MERGED: PR #30 is merged." });
+    const list = patched("NC-010", { state: "MERGED", mergedAt: "2026-12-20T20:00:00+05:30", history: [{ ts: "2026-12-20T21:59:00+05:30", from: "PR_OPEN", to: "MERGED" }] });
+    const { facts } = await writeReport(runDir, opts({ items: list, modelAllowed: () => false }));
+    expect(facts).toMatchObject({ attempted: 7, consistent: true });
+    expect(ids(facts.merged)).not.toContain("NC-010");
+    expect(readFileSync(join(runDir, "REPLAY.html"), "utf8")).not.toMatch(/title="NC-010/);
   });
 });
 
@@ -916,12 +1076,17 @@ describe("words from the model", () => {
     expect(written).toMatchObject({ agent: "reporter", event: "report_written", data: { trigger: "run_end", words: "model", consistent: true } });
   });
 
-  it("uses the Reporter's own provider by default: 240 s idle limit, 2 retries, low reasoning effort", async () => {
+  it("uses the Reporter's own providers by default: 120 s in all for the first model, 60 s for the second", async () => {
     real.options.length = 0;
     real.answer = goodAnswer();
     const res = await writeReport(runDir, opts());
     expect(res.words.source).toBe("model");
-    expect(real.options).toEqual([expect.objectContaining({ timeoutMs: 240_000, reasoningEffort: "low", retry: expect.objectContaining({ maxRetries: 2 }) })]);
+    const first = expect.objectContaining({ totalTimeoutMs: 120_000, reasoningEffort: "low", retry: expect.objectContaining({ maxRetries: 2 }) });
+    expect(real.options).toEqual([first]);
+    real.options.length = 0;
+    real.answer = "no JSON";
+    await writeReport(runDir, opts());
+    expect(real.options).toEqual([first, expect.objectContaining({ totalTimeoutMs: 60_000 })]);
   });
 
   it("accepts an id → text object for changed", async () => {

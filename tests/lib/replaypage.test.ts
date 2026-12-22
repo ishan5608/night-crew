@@ -72,7 +72,7 @@ describe("stateAt", () => {
     expect(now("23:13")).toMatchObject({ id: "NC-001", result: expect.stringContaining("Merged: ") });
     // The Scout's look at NC-003 is not the crew's work.
     expect(now("23:35")).toMatchObject({ id: "NC-002", result: "Given up: </script><b>not</b> this" });
-    expect(now("23:45").title).toBe("Nothing left to fix. Scout looks again every few minutes.");
+    expect(now("23:45").title).toBe("Nothing left to fix. Scout keeps checking.");
     expect(now("00:30").title).toBe("The night is over: 1 merged, 1 given up.");
   });
 });

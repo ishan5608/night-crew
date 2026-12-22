@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelProviderHttpError } from "@future-agi/omega-core";
-import { scriptedModel } from "@future-agi/omega-core/testing";
+import { functionModel, scriptedModel } from "@future-agi/omega-core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -12,8 +12,10 @@ import {
   MODEL_TIMEOUT_MS,
   parseOutput,
   recordUsage,
+  REPORTER_FALLBACK_TOTAL_MS,
   REPORTER_RETRIES,
-  REPORTER_TIMEOUT_MS,
+  REPORTER_TOTAL_MS,
+  reporterFallbackProviderFromModel,
   reporterProviderFromModel,
   stripFence,
 } from "../../src/lib/omega.js";
@@ -82,7 +84,17 @@ describe("callStructured", () => {
   it("builds a real provider without calling it", () => {
     expect(defaultProviderFromModel("google:gemini-3.5-flash-lite").id).toBe("google:gemini-3.5-flash-lite");
     expect(reporterProviderFromModel("google:gemini-3.5-flash").id).toBe("google:gemini-3.5-flash");
-    expect([REPORTER_TIMEOUT_MS, REPORTER_RETRIES, MODEL_TIMEOUT_MS]).toEqual([240_000, 2, 60_000]);
+    expect(reporterFallbackProviderFromModel("google:gemini-3.5-flash-lite").id).toBe("google:gemini-3.5-flash-lite");
+    expect([REPORTER_TOTAL_MS, REPORTER_FALLBACK_TOTAL_MS, REPORTER_RETRIES, MODEL_TIMEOUT_MS]).toEqual([120_000, 60_000, 2, 60_000]);
+  });
+
+  it("ends a silent model at the limit", async () => {
+    const silent = functionModel({ id: "google:test", respond: () => new Promise<string>(() => undefined) });
+    const from = Date.now();
+    const res = await callStructured(spec, "q", schema, () => silent, 50);
+    expect(res.ok).toBe(false);
+    expect(!res.ok && res.error).toContain("no answer within 0.05 s");
+    expect(Date.now() - from).toBeLessThan(2000);
   });
 });
 

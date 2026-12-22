@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { MASK, mask } from "../../src/lib/mask.js";
+import { MASK, mask, maskItems } from "../../src/lib/mask.js";
+import type { WorkItem } from "../../src/lib/types.js";
+
+describe("maskItems", () => {
+  it("masks the free texts of copies and leaves the rest alone", () => {
+    const value = "not-a-real-one";
+    const item: WorkItem = {
+      id: "NC-001", kind: "smell", title: `t ${value}`, message: `m ${value}`, skipReason: `s ${value}`, lastFailure: `l ${value}`, sonarKeys: [], file: "a.py",
+      priority: 1, state: "SKIPPED", attempts: 0, tirionSessionIds: [], costUsd: 0, omegaRunIds: [], createdAt: "x", updatedAt: "x", history: [],
+    };
+    const [masked] = maskItems([item], { FAKE_TOKEN: value });
+    expect(masked).toEqual({ ...item, title: `t ${MASK}`, message: `m ${MASK}`, skipReason: `s ${MASK}`, lastFailure: `l ${MASK}` });
+    expect(item.title).toContain(value);
+  });
+});
 
 describe("mask", () => {
   it("masks exact values of TOKEN, KEY and SECRET variables", () => {

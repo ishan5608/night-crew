@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildFacts, notesIn, RUN_ID, writeRunReplay } from "./agents/reporter.js";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
+import { maskItems } from "./lib/mask.js";
 import { readJson } from "./lib/state.js";
 import type { WorkItem } from "./lib/types.js";
 
@@ -29,9 +30,10 @@ export async function replayMain(argv: readonly string[], deps: ReplayCliDeps = 
   }
   const { timezone } = (deps.loadConfig ?? loadConfig)(resolve(root, DEFAULT_CONFIG_PATH));
   const stateDir = join(root, "state");
-  const { items } = readJson<{ items: WorkItem[] }>(join(stateDir, "items.json"), { items: [] });
-  const facts = buildFacts(runDir, items, { timezone, notesOf: (id) => notesIn(stateDir, id, deps.env ?? process.env) });
-  const path = writeRunReplay(runDir, facts, items, timezone);
+  const env = deps.env ?? process.env;
+  const items = maskItems(readJson<{ items: WorkItem[] }>(join(stateDir, "items.json"), { items: [] }).items, env);
+  const facts = buildFacts(runDir, items, { timezone, notesOf: (id) => notesIn(stateDir, id, env) });
+  const path = writeRunReplay(runDir, facts, { items, timezone, env });
   out(`Wrote ${path} (${Math.round(statSync(path).size / 1024)} KB).`);
   return 0;
 }

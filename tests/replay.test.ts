@@ -32,8 +32,7 @@ describe("npm run replay", () => {
     expect(await replay([REPLAY_RUN], { MY_TOKEN: "hunter2secret" })).toBe(0);
     expect(lines[0]).toMatch(/^Wrote .*REPLAY\.html \(\d+ KB\)\.$/);
     const html = readFileSync(join(runDir, "REPLAY.html"), "utf8");
-    // The mask is `***`; the report's words drop Markdown's `**` from a note.
-    expect(html).toContain("NC-001 · PR #7 · I removed the return and kept * out of it.");
+    expect(html).toContain("NC-001 · PR #7 · I removed the return and kept *** out of it.");
     expect(html).not.toContain("hunter2secret");
     expect(logs()).toEqual(before);
   });

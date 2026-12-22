@@ -12,9 +12,18 @@ import { run } from "../lib/exec.js";
 import { GitHub } from "../lib/github.js";
 import { COLOURS, escapeHtml } from "../lib/html.js";
 import { readEvents, readMetrics, RunLog } from "../lib/log.js";
-import { mask } from "../lib/mask.js";
-import { callStructured, defaultProviderFromModel, reporterProviderFromModel, type AgentSpec, type ProviderFromModel } from "../lib/omega.js";
-import { REPLAY_HTML, writeReplay } from "../lib/replay.js";
+import { mask, maskItems } from "../lib/mask.js";
+import { mergedBefore, outagesOf, type Outage } from "../lib/night.js";
+import {
+  callStructured,
+  REPORTER_FALLBACK_TOTAL_MS,
+  REPORTER_TOTAL_MS,
+  reporterFallbackProviderFromModel,
+  reporterProviderFromModel,
+  type AgentSpec,
+  type ProviderFromModel,
+} from "../lib/omega.js";
+import { REPLAY_HTML, writeReplay, type ReplayOptions } from "../lib/replay.js";
 import { CrewStateStore, readJson } from "../lib/state.js";
 import { hms, localDate, minutesBetween, nowIso } from "../lib/time.js";
 import { SonarClient } from "../lib/sonar.js";
@@ -22,7 +31,7 @@ import type { Runner } from "../lib/tirion.js";
 import type { CrewState, ItemState, LogEvent, MetricsSnapshot, WorkItem } from "../lib/types.js";
 import { NO_CHANGE, tirionSummaryPath } from "./builder.js";
 import { disagreement, GATE_FAILED, MAX_PR_ISSUES, TIMEOUT_REASON } from "./gatekeeper.js";
-import { ALREADY_FIXED, mergedAtOf, originOf, recordMetrics, STALE_CLOSED, type ScanOptions } from "./scout.js";
+import { ALREADY_FIXED, isStaleSkip, mergedAtOf, originOf, recordMetrics, STALE_CLOSED, type ScanOptions } from "./scout.js";
 
 export { escapeHtml, readEvents, readMetrics };
 
@@ -145,8 +154,9 @@ export interface ModelUse {
 
 export interface Restart {
   stoppedAt: string;
-  resumedAt: string;
-  seconds: number;
+  /** Null when the crew died again before it could go on. */
+  resumedAt: string | null;
+  seconds: number | null;
 }
 
 export interface HourBar {
@@ -168,6 +178,8 @@ export interface Facts {
   durationMinutes: number;
   /** When this report was written, if that was long after the run's end; else null. */
   writtenLater: string | null;
+  /** The run's log has a `report_written` already, so this one replaces an older report. */
+  writtenBefore: boolean;
   restarts: Restart[];
   spentUsd: number;
   budgetUsd: number | null;
@@ -247,10 +259,20 @@ function lastOf<T>(list: readonly T[], pred: (v: T) => boolean): T | undefined {
 
 const mergeEvent = (item: WorkItem, events: readonly LogEvent[]): LogEvent | undefined => lastOf(events, (e) => e.item === item.id && e.event === "merged");
 
-/** This run's log has the merge, or it is not after the run's end. An item that doesn't say when it merged counts. */
-function mergedInRun(item: WorkItem, events: readonly LogEvent[], end: string): boolean {
-  const times = [item.mergedAt, lastOf(item.history, (h) => h.to === "MERGED")?.ts].filter((t) => t !== undefined);
-  return times.length === 0 || times.some((t) => Date.parse(t) <= Date.parse(end)) || mergeEvent(item, events) !== undefined;
+/** The event of a final state, and the state the item's history has for it. */
+const ENDINGS: Partial<Record<ItemState, { event: string; to: ItemState }>> = {
+  MERGED: { event: "merged", to: "MERGED" },
+  VERIFIED: { event: "merged", to: "MERGED" },
+  SKIPPED: { event: "skipped", to: "SKIPPED" },
+  NEEDS_PERSON: { event: "needs_person", to: "NEEDS_PERSON" },
+};
+
+/** The item ended after this run: neither its times nor this run's log have the end. One without any time counts as this run's. */
+function endedLater(item: WorkItem, events: readonly LogEvent[], end: string): boolean {
+  const ending = ENDINGS[item.state];
+  if (ending === undefined || events.some((e) => e.item === item.id && e.event === ending.event)) return false;
+  const times = [isMerged(item.state) ? item.mergedAt : undefined, lastOf(item.history, (h) => h.to === ending.to)?.ts].filter((t) => t !== undefined);
+  return times.length > 0 && times.every((t) => Date.parse(t) > Date.parse(end));
 }
 
 const IN_PROGRESS: readonly ItemState[] = ["QUEUED", "PLANNED", "BRANCHED", "FIXED", "TESTED", "PR_OPEN", "GATE_PASSED", "REWORK"];
@@ -275,9 +297,9 @@ function stateIn(e: LogEvent): ItemState | undefined {
   return e.event === "coverage_check" && e.data?.passed === true ? "TESTED" : STATE_AFTER.get(e.event);
 }
 
-/** The item as this run left it: one that a later run merged goes back to the last state this run's log shows. */
+/** The item as this run left it: one that a later run merged, skipped or handed to a person goes back to the last state this run's log shows. */
 function atRunEnd(item: WorkItem, events: readonly LogEvent[], end: string): WorkItem {
-  if (!isMerged(item.state) || mergedInRun(item, events, end)) return item;
+  if (!endedLater(item, events, end)) return item;
   const states = events.flatMap((e) => (e.item === item.id ? (stateIn(e) ?? []) : []));
   // Its last failure may be the later run's.
   return { ...item, state: states.at(-1) ?? "QUEUED", lastFailure: undefined };
@@ -359,10 +381,10 @@ function disputeOf(item: WorkItem, events: readonly LogEvent[], notesOf: (id: st
   return verifier === undefined ? undefined : { verifier, tirion: notesOf(item.id).trim() || loggedNotes(own) };
 }
 
-/** Every finding of a merged item is closed: its own, and those it left to a later item. */
+/** Every finding of a merged item is closed: its own, and those it left to a later item, also when another merge fixed that one. */
 function allClosed(item: WorkItem, leftovers: ReadonlyMap<string, WorkItem[]>): boolean {
   const kids = leftovers.get(item.id) ?? [];
-  return kids.length > 0 ? kids.every((k) => allClosed(k, leftovers)) : item.state === "VERIFIED";
+  return kids.length > 0 ? kids.every((k) => allClosed(k, leftovers)) : item.state === "VERIFIED" || isStaleSkip(item);
 }
 
 /**
@@ -394,14 +416,21 @@ function alreadyFixedOf(events: readonly LogEvent[], attempted: ReadonlyMap<stri
   return new Set(skips.flatMap((e) => (e.item === undefined || attempted.has(e.item) ? [] : [e.item]))).size;
 }
 
-/** Red from each snapshot that saw ERROR until the next one that didn't, or the run's end. */
-function redGateOf(events: readonly LogEvent[], end: string): RedGate | null {
+/** Minutes from `from` to `to` in which the crew was up. */
+function minutesUp(from: string, to: string, outages: readonly Outage[]): number {
+  const [a, b] = [Date.parse(from), Date.parse(to)];
+  const down = outages.map((o) => Math.min(b, Date.parse(o.resumedAt ?? o.backAt)) - Math.max(a, Date.parse(o.stoppedAt)));
+  return Math.max(0, b - a - down.reduce((sum, ms) => sum + Math.max(0, ms), 0)) / 60_000;
+}
+
+/** Red from each snapshot that saw ERROR until the next one that didn't, or the run's end; nobody looked while the crew was down. */
+function redGateOf(events: readonly LogEvent[], end: string, outages: readonly Outage[]): RedGate | null {
   const seen = events.filter((e) => e.event === "metrics" && typeof e.data?.qualityGate === "string");
   const isRed = (e: LogEvent | undefined): boolean => e?.data?.qualityGate === "ERROR";
   if (!seen.some(isRed)) return null;
   let minutes = 0;
   seen.forEach((e, i) => {
-    if (isRed(e)) minutes += Math.max(0, minutesBetween(e.ts, seen[i + 1]?.ts ?? end));
+    if (isRed(e)) minutes += minutesUp(e.ts, seen[i + 1]?.ts ?? end, outages);
   });
   return { minutes: Math.max(1, Math.round(minutes)), fromStart: isRed(seen[0]), reasons: [] };
 }
@@ -415,18 +444,15 @@ function tirionModelsOf(events: readonly LogEvent[]): ModelUse[] {
   return [...runs].map(([model, n]) => ({ model, runs: n }));
 }
 
-function restartsOf(events: readonly LogEvent[]): Restart[] {
-  const out: Restart[] = [];
-  events.forEach((e, i) => {
-    if (e.event !== "restart_detected") return;
-    const stoppedAt = events[i - 1]?.ts ?? e.ts;
-    const later = events.slice(i + 1);
-    const nextRestart = later.findIndex((x) => x.event === "restart_detected");
-    const window = nextRestart === -1 ? later : later.slice(0, nextRestart);
-    const resumedAt = window.find((x) => x.event === "resume")?.ts ?? e.ts;
-    out.push({ stoppedAt, resumedAt, seconds: Math.max(0, Math.round(minutesBetween(stoppedAt, resumedAt) * 60)) });
-  });
-  return out;
+function toRestart({ stoppedAt, resumedAt }: Outage): Restart {
+  if (resumedAt === undefined) return { stoppedAt, resumedAt: null, seconds: null };
+  return { stoppedAt, resumedAt, seconds: Math.max(0, Math.round(minutesBetween(stoppedAt, resumedAt) * 60)) };
+}
+
+/** New items since the crew began to work. What the scan of the first preflight adds was there before. A leftover isn't new either. */
+function newFindingsOf(events: readonly LogEvent[]): number {
+  const ready = events.findIndex((e) => e.event === "preflight_ok");
+  return ready === -1 ? 0 : events.slice(ready).filter((e) => e.event === "item_added" && e.data?.leftoverFrom === undefined).length;
 }
 
 /** Minutes spent waiting for the Claude plan quota, counted up to the run's end. */
@@ -568,7 +594,8 @@ function sortAttempted(
 
 /** Every number in the morning report, from the run's log and metrics plus the work items. */
 export function buildFacts(runDir: string, items: readonly WorkItem[], opts: FactOptions = {}): Facts {
-  const events = readEvents(runDir).filter((e) => !REPORT_EVENTS.has(e.event));
+  const all = readEvents(runDir);
+  const events = all.filter((e) => !REPORT_EVENTS.has(e.event));
   const snaps = readMetrics(runDir);
   const written = nowIso(opts.timezone, (opts.now ?? (() => new Date()))());
   const runStart = events.find((e) => e.event === "run_start");
@@ -576,7 +603,8 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
   const start = runStart?.ts ?? events[0]?.ts ?? written;
   const end = runEnd?.ts ?? events.at(-1)?.ts ?? start;
   const byId = new Map(items.map((i) => [i.id, i]));
-  const attempted = attemptedIds(events);
+  const attempted = new Map([...attemptedIds(events)].filter(([id]) => !mergedBefore(byId.get(id), start)));
+  const outages = outagesOf(events);
   const sorted = sortAttempted(events, byId, attempted, end, opts.notesOf ?? (() => ""));
   const spent = events.filter((e) => e.event === "tirion_end").reduce((sum, e) => sum + numberIn(e.data, "costUsd"), 0);
   const bucketed = sorted.merged.length + sorted.skipped.length + sorted.needsPerson.length + sorted.open.length;
@@ -588,7 +616,8 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
     end,
     durationMinutes: Math.max(0, Math.round(minutesBetween(start, end))),
     writtenLater: opts.now !== undefined && minutesBetween(end, written) > WRITTEN_LATER_MINUTES ? written : null,
-    restarts: restartsOf(events),
+    writtenBefore: all.some((e) => e.event === "report_written"),
+    restarts: outages.map(toRestart),
     spentUsd: Math.round(spent * 100) / 100,
     budgetUsd: opts.budgetUsd !== undefined && opts.budgetUsd > 0 ? opts.budgetUsd : null,
     quotaWaits: countOf(events, "tirion_quota"),
@@ -600,7 +629,7 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
     openIssues: changeOf(snaps, (s) => s.openIssues),
     coverage: changeOf(snaps, (s) => s.coverage),
     gate: snaps.at(-1)?.qualityGate ?? null,
-    redGate: redGateOf(events, end),
+    redGate: redGateOf(events, end, outages),
     mergeCheck: mergeCheckOf(sorted.merged, items, events),
     alreadyFixed: alreadyFixedOf(events, attempted),
     tirionModels: tirionModelsOf(events),
@@ -609,8 +638,7 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
     secondTries: sorted.merged.filter((m) => m.tries > 1).length,
     rejections: countOf(events, "gate_fail"),
     verifierRejections: verifierRejectionsOf(events),
-    // A leftover isn't a new finding: a merged item already had it.
-    newFindings: events.filter((e) => e.event === "item_added" && e.data?.leftoverFrom === undefined).length,
+    newFindings: newFindingsOf(events),
     queueEmptyAt: queueEmptyAtOf(events),
     omegaNewRuns: countOf(events, "omega_new_run"),
     gateWarnings: countOf(events, "gate_warning"),
@@ -877,11 +905,11 @@ export interface WordOptions {
 type Attempt = { ok: true; words: Words; note: string } | { ok: false; reason: TemplateReason; note: string };
 
 /** One model call for the whole report, when the caps allow it. An answer without a single valid text is a failure. */
-async function askModel(facts: Facts, opts: WordOptions, model: string, provider: ProviderFromModel): Promise<Attempt> {
+async function askModel(facts: Facts, opts: WordOptions, model: string, provider: ProviderFromModel, limitMs: number): Promise<Attempt> {
   if (opts.modelAllowed && !opts.modelAllowed()) return { ok: false, reason: "cap", note: "model call cap reached" };
   const input = modelInput(facts);
   const spec: AgentSpec = { id: "reporter", description: "Heartbeats, hourly metrics, morning report", instructions: REPORTER_INSTRUCTIONS, model };
-  const res = await callStructured(spec, input, wordsSchema, opts.providerFromModel ?? provider);
+  const res = await callStructured(spec, input, wordsSchema, opts.providerFromModel ?? provider, limitMs);
   opts.onModelCall?.(res.tokens);
   if (!res.ok) return { ok: false, reason: res.status === 429 ? "limit" : "unusable", note: res.error };
   const words = mergeWords(facts, res.value, new Set(digitRuns(input)));
@@ -896,12 +924,12 @@ async function askModel(facts: Facts, opts: WordOptions, model: string, provider
  */
 export async function reportWords(facts: Facts, opts: WordOptions): Promise<{ words: Words; note: string }> {
   if (facts.merged.length === 0) return { words: templateWords(facts), note: "" };
-  const first = await askModel(facts, opts, opts.model, reporterProviderFromModel);
+  const first = await askModel(facts, opts, opts.model, reporterProviderFromModel, REPORTER_TOTAL_MS);
   if (first.ok) return { words: first.words, note: first.note };
   const template: Words = { ...templateWords(facts), templateReason: first.reason };
   const { fallbackModel } = opts;
   if (first.reason === "cap" || fallbackModel === undefined || fallbackModel === opts.model) return { words: template, note: first.note };
-  const second = await askModel(facts, opts, fallbackModel, defaultProviderFromModel);
+  const second = await askModel(facts, opts, fallbackModel, reporterFallbackProviderFromModel, REPORTER_FALLBACK_TOTAL_MS);
   const note = `${opts.model}: ${first.note}; ${fallbackModel}: ${second.note || "used instead"}`;
   return { words: second.ok ? second.words : template, note };
 }
@@ -940,7 +968,7 @@ const seconds = (s: number): string => (s < 120 ? `${s} s` : duration(Math.round
 
 function restartText(restarts: readonly Restart[]): string {
   if (restarts.length === 0) return "no restarts";
-  const each = restarts.map((r) => `${hm(r.stoppedAt)}, resumed in ${seconds(r.seconds)}`);
+  const each = restarts.map((r) => `${hm(r.stoppedAt)}${r.seconds === null ? "" : `, resumed in ${seconds(r.seconds)}`}`);
   return restarts.length === 1 ? `1 restart at ${each[0] ?? ""}` : `${restarts.length} restarts (at ${each.join("; at ")})`;
 }
 
@@ -960,7 +988,8 @@ export function runLine(facts: Facts): string {
   if (facts.quotaWaits > 0) parts.push(`waited ${duration(facts.quotaWaitMinutes)} for the Claude plan quota`);
   if (facts.writtenLater !== null) {
     const { month, day } = dayLabel(facts.writtenLater);
-    parts.push(`written again on ${month} ${day}, ${hm(facts.writtenLater)} from the same log`);
+    const when = `on ${month} ${day}, ${hm(facts.writtenLater)}`;
+    parts.push(facts.writtenBefore ? `written again ${when} from the same log` : `written ${when}`);
   }
   return parts.join(" · ");
 }
@@ -1060,6 +1089,37 @@ function codeSpans(text: string): { text: string; code: boolean }[] {
   return parts.map((p, i) => (i === lonely ? { text: `\`${p}`, code: false } : { text: p, code: i % 2 === 1 }));
 }
 
+/** `**` alone, not a part of the `***` that hides a secret. */
+const DOUBLE_STAR = /(?<!\*)\*\*(?!\*)/g;
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+const canOpen = (before: string, after: string): boolean => after.trim() !== "" && !WORD_CHAR.test(before);
+const canClose = (before: string, after: string): boolean => before.trim() !== "" && !WORD_CHAR.test(after);
+
+/** Where each `**` outside code starts. */
+function starsIn(text: string): number[] {
+  const code: [number, number][] = [];
+  let at = 0;
+  for (const p of codeSpans(text)) {
+    if (p.code) code.push([at, at + p.text.length]);
+    at += p.text.length + 1;
+  }
+  return [...text.matchAll(DOUBLE_STAR)].map((m) => m.index).filter((i) => !code.some(([from, to]) => i >= from && i < to));
+}
+
+/** `text` without the `**` around bold text. Code keeps its stars, and so does `f(**kwargs)` written without backticks. */
+function unbold(text: string): string {
+  const open: number[] = [];
+  const drop: number[] = [];
+  for (const at of starsIn(text)) {
+    const [before, after] = [text.charAt(at - 1), text.charAt(at + 2)];
+    const from = canClose(before, after) ? open.pop() : undefined;
+    if (from !== undefined) drop.push(from, at);
+    else if (canOpen(before, after)) open.push(at);
+  }
+  const cuts = drop.sort((a, b) => a - b);
+  return [0, ...cuts.map((i) => i + 2)].map((from, i) => text.slice(from, cuts[i])).join("");
+}
+
 /** Outside code, `__ne__` would show as a bold "ne", so its underscores are escaped. */
 const markdownText = (s: string): string =>
   codeSpans(oneLine(s))
@@ -1120,7 +1180,7 @@ const wordsOf = (text: string): string[] => text.split(" ").filter((w) => w !== 
  * first sentence alone is longer, it is cut at a word and ends with `…`.
  */
 export function quote(text: string): string {
-  return fitSentences(sentencesOf(wordsOf(oneLine(text.replaceAll("**", "").replaceAll("`", "")))), QUOTE_CHARS);
+  return fitSentences(sentencesOf(wordsOf(unbold(oneLine(text)).replaceAll("`", ""))), QUOTE_CHARS);
 }
 
 // ---- Tirion's note on a merged item ----
@@ -1135,8 +1195,8 @@ const SAYS_ONLY_WHERE = /^I fixed (?:the )?(?:\S+ )?finding (?:in|at) [^,]+\.$/;
 
 /** A line of a note, only its code still marked, that ends like a sentence. Inside code, `**kwargs` keeps its stars. */
 function markedLine(line: string): string {
-  const text = codeSpans(oneLine(line).replace(LINE_MARKER, ""))
-    .map((p) => (p.code ? `\`${p.text}\`` : p.text.replaceAll("**", "").replaceAll("`", "")))
+  const text = codeSpans(unbold(oneLine(line).replace(LINE_MARKER, "")))
+    .map((p) => (p.code ? `\`${p.text}\`` : p.text.replaceAll("`", "")))
     .join("")
     .trim();
   if (text === "" || endsSentence(text, undefined)) return text;
@@ -1586,14 +1646,14 @@ function replayWords(facts: Facts): Map<string, string> {
 }
 
 /** Write the run's `REPLAY.html` with the same words as its report, and return its path. */
-export function writeRunReplay(runDir: string, facts: Facts, items: readonly WorkItem[], timezone: string): string {
-  return writeReplay(runDir, { items, words: replayWords(facts), timezone });
+export function writeRunReplay(runDir: string, facts: Facts, opts: Omit<ReplayOptions, "words">): string {
+  return writeReplay(runDir, { ...opts, words: replayWords(facts) });
 }
 
 /** The replay is an extra: when it fails, the report goes on without it. */
-function replaySafely(runDir: string, facts: Facts, opts: ReportOptions): boolean {
+function replaySafely(runDir: string, facts: Facts, opts: ReportOptions, items: readonly WorkItem[]): boolean {
   try {
-    writeRunReplay(runDir, facts, opts.items, opts.config.timezone);
+    writeRunReplay(runDir, facts, { items, timezone: opts.config.timezone, env: opts.env ?? process.env });
     return true;
   } catch (err) {
     opts.log?.event("reporter", "warn", `Could not write the replay: ${errorText(err)}`, { data: { level: "warn" } });
@@ -1601,39 +1661,51 @@ function replaySafely(runDir: string, facts: Facts, opts: ReportOptions): boolea
   }
 }
 
-/** Tirion's note, masked like the log: it goes into the report and to the model. */
+/** Tirion's note, masked like the log: it goes into the report and to the model. Empty when it is missing or unreadable. */
 export function notesIn(stateDir: string, id: string, env: NodeJS.ProcessEnv): string {
-  const path = tirionSummaryPath(stateDir, id);
-  return existsSync(path) ? mask(readFileSync(path, "utf8"), env) : "";
+  try {
+    return mask(readFileSync(tirionSummaryPath(stateDir, id), "utf8"), env);
+  } catch {
+    return "";
+  }
 }
 
-/** Write `MORNING_REPORT.md` and `.html` in `runDir`, log `report_written`, then share it where configured. */
+/**
+ * Write `MORNING_REPORT.md` and `.html` in `runDir`, log `report_written`, then share it where configured. The run is
+ * already over here, so a complete report with template text is on disk before anything waits for SonarQube or a model.
+ */
 export async function writeReport(runDir: string, opts: ReportOptions): Promise<ReportResult> {
   const { config, stateDir } = opts;
-  const facts = buildFacts(runDir, opts.items, {
+  const env = opts.env ?? process.env;
+  const items = maskItems(opts.items, env);
+  const facts = buildFacts(runDir, items, {
     budgetUsd: config.budgetUsd,
     timezone: config.timezone,
     now: opts.now ?? (() => new Date()),
-    ...(stateDir === undefined ? {} : { notesOf: (id: string) => notesIn(stateDir, id, opts.env ?? process.env) }),
+    ...(stateDir === undefined ? {} : { notesOf: (id: string) => notesIn(stateDir, id, env) }),
   });
-  const gateNote = await addRedReasons(facts, config, opts.sonar, opts.env ?? process.env);
-  const { words, note: wordsNote } = await reportWords(facts, { ...opts, model: config.models.reporter, fallbackModel: config.models.planner });
-  const note = [gateNote, wordsNote].filter((n) => n !== "").join("; ");
   mkdirSync(runDir, { recursive: true });
   const markdownPath = join(runDir, REPORT_MD);
   const htmlPath = join(runDir, REPORT_HTML);
-  const replay = replaySafely(runDir, facts, opts);
-  writeTextAtomic(markdownPath, renderMarkdown(facts, words, replay));
-  writeTextAtomic(htmlPath, renderHtml(facts, words, replay));
+  const replay = replaySafely(runDir, facts, opts, items);
+  const save = (w: Words): void => {
+    writeTextAtomic(markdownPath, mask(renderMarkdown(facts, w, replay), env));
+    writeTextAtomic(htmlPath, mask(renderHtml(facts, w, replay), env));
+  };
+  save(templateWords(facts));
+  const gateNote = await addRedReasons(facts, config, opts.sonar, env);
+  const { words, note: wordsNote } = await reportWords(facts, { ...opts, model: config.models.reporter, fallbackModel: config.models.planner });
+  const note = [gateNote, wordsNote].filter((n) => n !== "").join("; ");
+  save(words);
   const trigger = opts.trigger ?? "run_end";
   const counts = `${facts.merged.length} merged, ${facts.skipped.length} skipped, ${facts.needsPerson.length} need a person, ${facts.open.length} still open`;
   opts.log?.event("reporter", "report_written", `Morning report written (${trigger}): ${counts}; ${words.source} text.`, {
     data: { trigger, markdown: markdownPath, html: htmlPath, words: words.source, consistent: facts.consistent, ...(note ? { note } : {}) },
   });
   // Once more, now that the log has the night's last scene: the Reporter's own work.
-  if (replay) replaySafely(runDir, facts, opts);
+  if (replay) replaySafely(runDir, facts, opts, items);
   if (config.report.postIssue) await postIssue(config, facts, markdownPath, opts.runner ?? run, opts.log);
-  await postDiscord(discordSummary(facts, words), opts.env ?? process.env, opts.fetch ?? defaultFetch, opts.log);
+  await postDiscord(mask(discordSummary(facts, words), env), env, opts.fetch ?? defaultFetch, opts.log);
   return { markdownPath, htmlPath, facts, words };
 }
 

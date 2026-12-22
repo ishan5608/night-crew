@@ -1,4 +1,5 @@
 /** Hides secrets in text before it reaches any log (SPEC section 10, Secrets row). */
+import type { WorkItem } from "./types.js";
 
 const SECRET_NAME = /TOKEN|KEY|SECRET|WEBHOOK/i;
 
@@ -20,6 +21,22 @@ function secretValues(env: NodeJS.ProcessEnv): string[] {
     .map(([, value]) => value as string);
   // Longest first, so a secret that contains another is replaced whole.
   return [...new Set(values)].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * The items with their free texts masked. Pages for people cut and escape these texts, after which a secret could no
+ * longer be recognised whole.
+ */
+export function maskItems(items: readonly WorkItem[], env: NodeJS.ProcessEnv = process.env): WorkItem[] {
+  const hide = (text: string | undefined): string | undefined => (text === undefined ? undefined : mask(text, env));
+  return items.map((i) => ({
+    ...i,
+    title: mask(i.title, env),
+    message: hide(i.message),
+    lastFailure: hide(i.lastFailure),
+    skipReason: hide(i.skipReason),
+    needsPersonReason: hide(i.needsPersonReason),
+  }));
 }
 
 /** Replace secret env values and known token shapes in `text` with `***`. */

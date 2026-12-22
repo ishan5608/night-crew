@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { GATE_FAILED } from "../agents/gatekeeper.js";
 import { COLOURS, escapeHtml } from "./html.js";
 import { readEvents, readMetrics } from "./log.js";
+import { mask } from "./mask.js";
+import { mergedBefore, outagesOf } from "./night.js";
 import { PAGE_FUNCTIONS, type EndKind, type Point, type ReplayData, type ReplayEnd, type ReplayEvent, type ReplayItem } from "./replaypage.js";
 import { writeTextAtomic } from "./state.js";
 import type { LogEvent, WorkItem } from "./types.js";
@@ -22,6 +24,8 @@ export interface ReplayOptions {
   words?: ReadonlyMap<string, string>;
   /** The time zone's name; without it the page shows the log's offset. */
   timezone?: string;
+  /** Where the secrets to mask come from. */
+  env?: NodeJS.ProcessEnv;
 }
 
 // ---- texts ----
@@ -217,7 +221,7 @@ function costPoints(events: readonly LogEvent[], at: (ts: string) => number): Po
   });
 }
 
-const WORK: ReadonlySet<string> = new Set(["tirion_start", "item_added", "merged", "run_end", "restart_detected"]);
+const WORK: ReadonlySet<string> = new Set(["tirion_start", "item_added", "merged", "run_end", "restart_detected", "resume"]);
 
 /** From each `queue_empty` to the next sign of work, or the end. */
 function idleSpans(night: Night, at: (ts: string) => number): Point[] {
@@ -234,13 +238,15 @@ function idleSpans(night: Night, at: (ts: string) => number): Point[] {
   return spans;
 }
 
-function endsOf(events: readonly LogEvent[], opts: ReplayOptions, at: (ts: string) => number): Map<string, ReplayEnd> {
+function endsOf({ events, start }: Night, opts: ReplayOptions, at: (ts: string) => number): Map<string, ReplayEnd> {
   const byId = new Map((opts.items ?? []).map((i) => [i.id, i]));
   const tried = new Set(events.filter((e) => e.agent !== "scout").map((e) => e.item ?? ""));
   const ends = new Map<string, ReplayEnd>();
   for (const e of events) {
     const kind = endKind(e, tried);
     const id = e.item ?? "";
+    // A PR merged before the night isn't the night's merge, as in the morning report.
+    if (kind === "merged" && mergedBefore(byId.get(id), start)) continue;
     if (kind !== undefined && !ends.has(id)) ends.set(id, toEnd(e, kind, at(e.ts), byId.get(id), opts.words?.get(id)));
   }
   return ends;
@@ -268,7 +274,7 @@ export function replayData(runDir: string, opts: ReplayOptions = {}): ReplayData
   const length = Math.max(1, (Date.parse(night.end) - startMs) / 1000);
   const at = (ts: string): number => Math.max(0, (Date.parse(ts) - startMs) / 1000);
   const offset = offsetOf(night.start);
-  const ends = endsOf(night.events, opts, at);
+  const ends = endsOf(night, opts, at);
   const events = shownEvents(night.events, ends, at);
   const byId = new Map((opts.items ?? []).map((i) => [i.id, i]));
   const ids = new Set([...events.flatMap((e) => (e.item === undefined || e.agent === "scout" ? [] : [e.item])), ...ends.keys()]);
@@ -284,7 +290,7 @@ export function replayData(runDir: string, opts: ReplayOptions = {}): ReplayData
     items: [...ids].map((id) => toItem(id, byId.get(id), ends.get(id))),
     issues: changes(issues.map((m): Point => [at(m.ts), m.openIssues])),
     costs: costPoints(night.events, at),
-    restarts: night.events.filter((e) => e.event === "restart_detected").map((e) => at(e.ts)),
+    restarts: outagesOf(night.events).map((o) => at(o.backAt)),
     idle: idleSpans(night, at),
     ...(night.over === undefined ? {} : { over: at(night.over) }),
   };
@@ -437,9 +443,20 @@ export function replayHtml(data: ReplayData): string {
   ].join("\n");
 }
 
+/** Every text of the data, masked like the log. */
+function maskData(data: ReplayData, env: NodeJS.ProcessEnv): ReplayData {
+  const hide = (text: string): string => mask(text, env);
+  const maskEnd = (end: ReplayEnd): ReplayEnd => ({ ...end, text: hide(end.text), ...(end.url === undefined ? {} : { url: hide(end.url) }) });
+  return {
+    ...data,
+    events: data.events.map((e) => ({ ...e, text: hide(e.text) })),
+    items: data.items.map((i) => ({ ...i, title: hide(i.title), file: hide(i.file), ...(i.end === undefined ? {} : { end: maskEnd(i.end) }) })),
+  };
+}
+
 /** Write `REPLAY.html` next to the log and return its path. */
 export function writeReplay(runDir: string, opts: ReplayOptions = {}): string {
   const path = join(runDir, REPLAY_HTML);
-  writeTextAtomic(path, replayHtml(replayData(runDir, opts)));
+  writeTextAtomic(path, replayHtml(maskData(replayData(runDir, opts), opts.env ?? process.env)));
   return path;
 }

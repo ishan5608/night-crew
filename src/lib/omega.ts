@@ -15,13 +15,27 @@ export type ProviderFromModel = (model: string) => ModelProvider;
 export const defaultProviderFromModel: ProviderFromModel = (model) =>
   createProviderFromModel(model, { retry: withRefusedRetry({ maxRetries: MODEL_RETRIES }), timeoutMs: MODEL_TIMEOUT_MS });
 
-/** The Reporter's model is a thinking model that can send nothing for over a minute. */
-export const REPORTER_TIMEOUT_MS = 240_000;
+/** The most one Reporter model may take in all: the first is a thinking model that can send nothing for over a minute. */
+export const REPORTER_TOTAL_MS = 120_000;
+export const REPORTER_FALLBACK_TOTAL_MS = 60_000;
 export const REPORTER_RETRIES = 2;
 
-/** The Reporter's provider only: 240 s idle limit, 2 refused-request retries, low reasoning effort. */
+/** The Reporter's first model: 120 s per request, 2 refused-request retries, low reasoning effort. */
 export const reporterProviderFromModel: ProviderFromModel = (model) =>
-  createProviderFromModel(model, { retry: withRefusedRetry({ maxRetries: REPORTER_RETRIES }), timeoutMs: REPORTER_TIMEOUT_MS, reasoningEffort: "low" });
+  createProviderFromModel(model, {
+    retry: withRefusedRetry({ maxRetries: REPORTER_RETRIES }),
+    timeoutMs: REPORTER_TOTAL_MS,
+    totalTimeoutMs: REPORTER_TOTAL_MS,
+    reasoningEffort: "low",
+  });
+
+/** The Reporter's second model: like the default provider, with 60 s per request also for an answer that trickles in. */
+export const reporterFallbackProviderFromModel: ProviderFromModel = (model) =>
+  createProviderFromModel(model, {
+    retry: withRefusedRetry({ maxRetries: MODEL_RETRIES }),
+    timeoutMs: REPORTER_FALLBACK_TOTAL_MS,
+    totalTimeoutMs: REPORTER_FALLBACK_TOTAL_MS,
+  });
 
 export interface AgentSpec {
   id: string;
@@ -74,18 +88,24 @@ export function parseOutput<T>(text: string, schema: z.ZodType<T>): { ok: true; 
   return { ok: false, error: `output does not match the schema: ${issues.join("; ")}` };
 }
 
-/** One Omega agent run with structured output. Never throws: a model error or invalid output is an `ok: false` result. */
+/**
+ * One Omega agent run with structured output. Never throws: a model error or invalid output is an `ok: false` result.
+ * `limitMs` ends the whole call. Omega's `totalTimeoutMs` starts again with every retry, and doesn't count the waits.
+ */
 export async function callStructured<T>(
   spec: AgentSpec,
   input: string,
   schema: z.ZodType<T>,
   providerFromModel: ProviderFromModel,
+  limitMs?: number,
 ): Promise<CallResult<T>> {
+  const stop = new AbortController();
+  const timer = limitMs === undefined ? undefined : setTimeout(() => stop.abort(new Error(`no answer within ${limitMs / 1000} s`)), limitMs);
   try {
     const out = await runAgent(
       { id: spec.id, name: spec.id, description: spec.description, instructions: spec.instructions, model: spec.model, promptCaching: false, output: schema },
       input,
-      { providerFromModel },
+      { providerFromModel, run: { signal: stop.signal } },
     );
     const tokens = out.usage?.totalTokens ?? (out.usage?.inputTokens ?? 0) + (out.usage?.outputTokens ?? 0);
     const parsed = parseOutput(contentText(out.content), schema);
@@ -93,6 +113,8 @@ export async function callStructured<T>(
   } catch (err) {
     const status = modelErrorHttpStatus(err);
     return { ok: false, error: `model error: ${errorText(err)}`, tokens: 0, ...(status === undefined ? {} : { status }) };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
