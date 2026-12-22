@@ -1,6 +1,6 @@
 /**
  * Gatekeeper (SPEC 5.4 and the Gatekeeper rows of section 6): TESTED → PR_OPEN → GATE_PASSED → MERGED,
- * or REWORK / SKIPPED on a gate failure. Every step asks GitHub first, so each step is safe to run twice.
+ * or REWORK / SKIPPED on a gate failure, or NEEDS_PERSON when only the Verifier rejects the last attempt. Every step asks GitHub first, so each step is safe to run twice.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,7 +12,7 @@ import type { RunLog } from "../lib/log.js";
 import type { ProviderFromModel, UsageCrew } from "../lib/omega.js";
 import { publicApiProblems } from "../lib/publicapi.js";
 import { filePathOf, formatCondition, trimTrailingSlashes, type GateCondition, type GateStatus, type SonarIssue } from "../lib/sonar.js";
-import { writeTextAtomic } from "../lib/state.js";
+import { attemptNumber, personHasDecided, writeTextAtomic } from "../lib/state.js";
 import { nowIso } from "../lib/time.js";
 import type { Runner } from "../lib/tirion.js";
 import type { ItemKind, ItemState, WorkItem } from "../lib/types.js";
@@ -39,6 +39,9 @@ export const MAX_PR_ISSUES = 10;
 export const TIMEOUT_REASON = "timed out waiting for checks";
 const SUMMARY_CHARS = 1200;
 const FAILURE_CHARS = 1500;
+/** Both sides of a disagreement fit in a PR comment (1000 characters). */
+const VERDICT_CHARS = 450;
+const NOTES_CHARS = 300;
 
 export type GatekeeperGit = Pick<
   Git,
@@ -231,6 +234,19 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+function oneLine(text: string): string {
+  return text
+    .split(/\s/)
+    .filter((w) => w !== "")
+    .join(" ");
+}
+
+/** Why a person decides: the Verifier's reason and the start of Tirion's notes. */
+export function disagreement(verdict: string, notes: string): string {
+  const tirion = oneLine(clip(notes.trim(), NOTES_CHARS)) || "(no notes)";
+  return `Only the Verifier rejected this change; the checks, the gate and the rule checks passed. Verifier: ${clip(oneLine(verdict), VERDICT_CHARS)} Tirion: ${tirion}`;
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -350,6 +366,9 @@ export class Gatekeeper {
   // ---- PR_OPEN → GATE_PASSED ----
 
   async gate(item: WorkItem): Promise<WorkItem> {
+    if (personHasDecided(item, this.config.maxAttemptsPerItem)) return this.handOver(item);
+    // Left over from before a requeue: cleared, so a later failure of this PR can't be taken for that old decision.
+    if (item.personDecides === true) this.items.upsert({ ...item, personDecides: false });
     const branch = this.branchOf(item);
     const pr = await this.github.findPr(branch);
     if (!pr) return this.gateFailure(item, [`no PR found for ${branch}`]);
@@ -367,10 +386,7 @@ export class Gatekeeper {
       return this.gateFailure(item, problems);
     }
     const verdict = await this.verify(item, await this.prDiff(branch));
-    if (!verdict.ok) {
-      this.emit("verifier_reject", item, `Verifier rejected the change: ${verdict.reasons.join("; ")}`);
-      return this.gateFailure(item, verdict.reasons.length > 0 ? verdict.reasons : ["verifier rejected the change"]);
-    }
+    if (!verdict.ok) return this.verifierRejected(item, verdict.reasons);
     if (verdict.skipped) {
       this.emit("verifier_skipped", item, "Verifier model unavailable; the deterministic checks decide.", { detail: verdict.detail });
     } else {
@@ -378,6 +394,36 @@ export class Gatekeeper {
     }
     this.emit("gate_pass", item, `Required checks and the SonarQube gate passed on PR #${pr.number}.`);
     return this.items.transition(item.id, "GATE_PASSED", `PR #${pr.number}`);
+  }
+
+  /** Everything else passed. REWORK while attempts remain; after the last one a person decides between the two agents. */
+  private async verifierRejected(item: WorkItem, given: string[]): Promise<WorkItem> {
+    this.emit("verifier_reject", item, `Verifier rejected the change: ${given.join("; ")}`);
+    const reasons = given.length > 0 ? given : ["verifier rejected the change"];
+    const current = this.mustGet(item.id);
+    const attempts = current.attempts + 1;
+    if (attempts < this.config.maxAttemptsPerItem) return this.gateFailure(item, reasons);
+    const lastFailure = clip(reasons.join("; "), FAILURE_CHARS);
+    const needsPersonReason = disagreement(lastFailure, readIfExists(tirionSummaryPath(this.stateDir, item.id)));
+    // Saved before the PR is touched: a restart then finishes this decision instead of asking the Verifier again.
+    const decided = this.items.upsert({ ...current, attempts, lastFailure, needsPersonReason, personDecides: true });
+    this.emit("gate_fail", current, `Gate failed: ${lastFailure}`, { reasons });
+    return this.handOver(decided);
+  }
+
+  /** Close the PR with both sides in the comment, then NEEDS_PERSON. A PR that is already closed gets no second comment. */
+  private async handOver(item: WorkItem): Promise<WorkItem> {
+    const reason = item.needsPersonReason ?? "the Verifier and Tirion disagree";
+    const branch = this.branchOf(item);
+    const pr = await this.github.findPr(branch);
+    const state = pr?.state.toUpperCase();
+    if (pr && state === "MERGED") return this.markMerged(item, pr, "found merged");
+    if (pr && state === "OPEN") {
+      await this.github.closePr(pr.number, clip(`Night Crew leaves ${item.id} to a person after ${item.attempts} attempt(s). ${reason}`, 1000));
+    }
+    await this.git.deleteLocalBranch(branch);
+    this.emit("needs_person", item, `Needs a person: ${reason}`);
+    return this.items.transition(item.id, "NEEDS_PERSON", reason);
   }
 
   /** Poll every 30 s, up to `gateWaitMinutes`, until the required checks and the SonarQube PR gate are known. */
@@ -642,7 +688,7 @@ export class Gatekeeper {
   }
 
   private emit(event: string, item: WorkItem, msg: string, data?: Record<string, unknown>): void {
-    const fields = { item: item.id, attempt: item.attempts + 1, ...(data ? { data } : {}) };
+    const fields = { item: item.id, attempt: attemptNumber(item, this.config.maxAttemptsPerItem), ...(data ? { data } : {}) };
     this.log?.event("gatekeeper", event, msg, fields);
   }
 }

@@ -51,7 +51,7 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[
   BRANCHED: ["FIXED", "NEEDS_PERSON", ...ATTEMPT_RULES],
   FIXED: ["TESTED", ...ATTEMPT_RULES],
   TESTED: ["PR_OPEN", "MERGED", ...ATTEMPT_RULES],
-  PR_OPEN: ["GATE_PASSED", "MERGED", "REWORK", "SKIPPED"],
+  PR_OPEN: ["GATE_PASSED", "MERGED", "REWORK", "SKIPPED", "NEEDS_PERSON"],
   REWORK: ["FIXED", "SKIPPED"],
   GATE_PASSED: ["MERGED", "REWORK", "SKIPPED"],
   MERGED: ["VERIFIED"],
@@ -59,6 +59,16 @@ export const ALLOWED_TRANSITIONS: Readonly<Record<ItemState, readonly ItemState[
   SKIPPED: [],
   NEEDS_PERSON: [],
 };
+
+/** The last attempt ended in a hand-over to a person. The flag alone isn't enough: a requeued copy can still carry it. */
+export function personHasDecided(item: WorkItem, maxAttempts: number): boolean {
+  return item.personDecides === true && item.attempts >= maxAttempts;
+}
+
+/** The number of the attempt under way; a hand-over belongs to the last attempt, which `attempts` already counts. */
+export function attemptNumber(item: WorkItem, maxAttempts: number): number {
+  return personHasDecided(item, maxAttempts) ? item.attempts : item.attempts + 1;
+}
 
 /** Progress order used by the reconciler to decide what "forward" means. */
 const RANK: Readonly<Record<ItemState, number>> = {

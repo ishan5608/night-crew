@@ -8,7 +8,9 @@ import {
   InvalidTransitionError,
   ItemStore,
   UnknownItemError,
+  attemptNumber,
   isAllowedTransition,
+  personHasDecided,
   readJson,
   writeJsonAtomic,
 } from "../../src/lib/state.js";
@@ -104,7 +106,7 @@ describe("transitions", () => {
       ["QUEUED", "PLANNED"], ["QUEUED", "SKIPPED"],
       ["PLANNED", "BRANCHED"], ["BRANCHED", "FIXED"], ["BRANCHED", "NEEDS_PERSON"],
       ["FIXED", "TESTED"], ["TESTED", "PR_OPEN"], ["PR_OPEN", "GATE_PASSED"], ["PR_OPEN", "MERGED"],
-      ["PR_OPEN", "REWORK"], ["PR_OPEN", "SKIPPED"], ["REWORK", "FIXED"], ["REWORK", "SKIPPED"],
+      ["PR_OPEN", "REWORK"], ["PR_OPEN", "SKIPPED"], ["PR_OPEN", "NEEDS_PERSON"], ["REWORK", "FIXED"], ["REWORK", "SKIPPED"],
       ["GATE_PASSED", "MERGED"], ["GATE_PASSED", "REWORK"], ["GATE_PASSED", "SKIPPED"], ["MERGED", "VERIFIED"],
       // attempt rules: back to PLANNED, or SKIPPED at the cap
       ["BRANCHED", "PLANNED"], ["FIXED", "PLANNED"], ["TESTED", "PLANNED"], ["TESTED", "SKIPPED"],
@@ -122,6 +124,7 @@ describe("transitions", () => {
     ["SKIPPED", "QUEUED"],
     ["NEEDS_PERSON", "PLANNED"],
     ["REWORK", "PR_OPEN"],
+    ["GATE_PASSED", "NEEDS_PERSON"],
   ] as [ItemState, ItemState][])("refuses %s → %s", (from, to) => {
     const store = new ItemStore(join(dir, "items.json"));
     store.upsert(item("NC-001", from));
@@ -169,6 +172,19 @@ describe("transitions", () => {
     const store = new ItemStore(join(dir, "items.json"));
     store.upsert(item("NC-001"));
     expect(store.transition("NC-001", "PLANNED").history[0]).not.toHaveProperty("note");
+  });
+});
+
+describe("attempts", () => {
+  it.each([
+    ["under way", { attempts: 1 }, false, 2],
+    ["handed over", { attempts: 2, personDecides: true }, true, 2],
+    ["requeued with a leftover flag", { attempts: 0, personDecides: true }, false, 1],
+    ["used up, no hand-over", { attempts: 2 }, false, 3],
+  ])("numbers the attempt: %s", (_name, extra, decided, n) => {
+    const it = item("NC-001", "PR_OPEN", extra);
+    expect(personHasDecided(it, 2)).toBe(decided);
+    expect(attemptNumber(it, 2)).toBe(n);
   });
 });
 

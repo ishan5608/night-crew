@@ -402,11 +402,11 @@ describe("helpers", () => {
   });
 
   it("writes resume lines without an item or heartbeat", () => {
-    expect(resumeLine({ discarded: false, merged: 0, now: "2026-12-21T03:14:00+05:30" })).toBe(
+    expect(resumeLine({ maxAttempts: 2, discarded: false, merged: 0, now: "2026-12-21T03:14:00+05:30" })).toBe(
       "Resuming the run: no item was in progress. Skipping 0 items already merged.",
     );
-    expect(resumeLine({ item: item("NC-1", "TESTED"), discarded: false, merged: 2, now: "x" })).toContain("at TESTED: continuing (attempt 1)");
-    expect(resumeLine({ discarded: true, merged: 0, now: "" })).toContain("after discarding unfinished edits");
+    expect(resumeLine({ item: item("NC-1", "TESTED"), maxAttempts: 2, discarded: false, merged: 2, now: "x" })).toContain("at TESTED: continuing (attempt 1)");
+    expect(resumeLine({ maxAttempts: 2, discarded: true, merged: 0, now: "" })).toContain("after discarding unfinished edits");
   });
 
   it("caches rule text per rule, but not failures", async () => {
@@ -482,7 +482,11 @@ class FakeGitHub implements GitHubPort {
     this.merges.push(n);
     for (const [branch, pr] of this.prs) if (pr.number === n) this.prs.set(branch, { ...pr, state: "MERGED" });
   };
-  closePr = async (): Promise<void> => undefined;
+  closes: { n: number; comment: string }[] = [];
+  closePr = async (n: number, comment: string): Promise<void> => {
+    this.closes.push({ n, comment });
+    for (const [branch, pr] of this.prs) if (pr.number === n) this.prs.set(branch, { ...pr, state: "CLOSED" });
+  };
 }
 
 function issue(key: string, rule: string, line: number): SonarIssue {
@@ -636,6 +640,64 @@ describe("items as durable Omega workflows", () => {
     expect(ev).toContain("verifier_skipped");
     expect(ev).not.toContain("omega_new_run");
     expect(world.calls.filter((c) => c.cmd[0] === "tirion" && c.cmd[1] === "--prompt")).toHaveLength(3);
+  });
+
+  describe("Tirion stands by its fix and changes nothing in the rework", () => {
+    const NOTES = "The brief's way breaks callers; this needs a person to decide.";
+    let judged: string[];
+    /** The Planner falls back to its template; the Verifier rejects every time. */
+    const rejecting = (id: string) =>
+      functionModel({
+        id,
+        respond: (request) => {
+          const text = JSON.stringify(request);
+          if (!text.includes("<builder_notes>")) return new Error("429 rate limited");
+          judged.push(text);
+          return '{"ok": false, "reasons": ["changes behaviour"]}';
+        },
+      });
+
+    beforeEach(() => {
+      judged = [];
+      issues = [issue("AX1", "python:S3626", 10)];
+      world.tirion.push({ ...goodFix(), finalText: "First notes." }, { code: 0, finalText: NOTES });
+    });
+
+    const run = (patch: Partial<CrewDeps> = {}) =>
+      runCrew(flags({ dryRun: false, maxItems: 1 }), deps({ github: gh, providerFromModel: rejecting, ...patch }));
+    const nc1 = () => new ItemStore(paths().items).load().get("NC-001");
+
+    it("the Verifier judges the same commit with the new notes, then a person decides", async () => {
+      expect(await run()).toBe(0);
+      expect(judged).toHaveLength(2);
+      expect(judged[0]).toContain("First notes.");
+      expect(judged[1]).toContain(NOTES);
+      expect(judged[1]).not.toContain("First notes.");
+
+      const done = nc1();
+      expect(done).toMatchObject({ state: "NEEDS_PERSON", attempts: 2 });
+      expect(done?.skipReason).toBeUndefined();
+      expect(done?.needsPersonReason).toContain("Verifier: changes behaviour");
+      expect(done?.needsPersonReason).toContain(`Tirion: ${NOTES}`);
+      expect(gh.closes).toEqual([{ n: 1, comment: expect.stringContaining(NOTES) as string }]);
+      expect(gh.closes[0]?.comment).toContain("Verifier: changes behaviour");
+      expect(gh.merges).toEqual([]);
+      expect(world.commits).toHaveLength(1);
+      expect(count(names(RUN_ID), "rework_unchanged")).toBe(1);
+      expect(names(RUN_ID)).not.toContain("skipped");
+      expect(Math.max(...events(RUN_ID).map((e) => e.attempt ?? 0))).toBe(2);
+      expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(0);
+    });
+
+    it("a gate that fails again skips the item with the gate's reason", async () => {
+      const red: CrewSonar = { ...sonar, qualityGate: async (opts) => ("pullRequest" in opts ? "ERROR" : "OK") };
+      expect(await run({ sonar: red })).toBe(0);
+      expect(judged).toEqual([]);
+      expect(nc1()).toMatchObject({ state: "SKIPPED", attempts: 2 });
+      expect(nc1()?.skipReason).toContain("SonarQube quality gate failed");
+      expect(gh.closes).toHaveLength(1);
+      expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(1);
+    });
   });
 
   it("resumes from the saved checkpoint after a crash mid-step, without re-running finished steps or merging twice", async () => {

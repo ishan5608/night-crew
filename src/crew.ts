@@ -54,7 +54,7 @@ import { acquireLock, AlreadyRunningError, isAlive, releaseLock, type LockInfo }
 import { RunLog } from "./lib/log.js";
 import { recordUsage, type ProviderFromModel } from "./lib/omega.js";
 import { SonarClient, type RuleDetails } from "./lib/sonar.js";
-import { CrewStateStore, ItemStore, readJson, writeJsonAtomic } from "./lib/state.js";
+import { attemptNumber, CrewStateStore, ItemStore, readJson, writeJsonAtomic } from "./lib/state.js";
 import { hms, minutesBetween, nowIso } from "./lib/time.js";
 import { PreflightError, runPreflightChecks } from "./lib/preflight.js";
 import { runFix, type RunFixOptions, type RunFixResult, type Runner } from "./lib/tirion.js";
@@ -213,11 +213,18 @@ export function isUnfinished(item: WorkItem): boolean {
 }
 
 /** The resume line of SPEC 7, e.g. "Resuming NC-014 at BRANCHED: discarded unfinished edits, retrying (attempt 2). …" */
-export function resumeLine(opts: { item?: WorkItem; discarded: boolean; merged: number; lastHeartbeat?: string; now: string }): string {
+export function resumeLine(opts: {
+  item?: WorkItem;
+  maxAttempts: number;
+  discarded: boolean;
+  merged: number;
+  lastHeartbeat?: string;
+  now: string;
+}): string {
   const parts: string[] = [];
   if (opts.item) {
     const how = opts.discarded ? "discarded unfinished edits, retrying" : "continuing";
-    parts.push(`Resuming ${opts.item.id} at ${opts.item.state}: ${how} (attempt ${opts.item.attempts + 1}).`);
+    parts.push(`Resuming ${opts.item.id} at ${opts.item.state}: ${how} (attempt ${attemptNumber(opts.item, opts.maxAttempts)}).`);
   } else {
     parts.push(`Resuming the run${opts.discarded ? " after discarding unfinished edits" : ""}: no item was in progress.`);
   }
@@ -990,6 +997,7 @@ function printResume(ctx: Ctx, discarded: boolean, lastSeen: string | undefined,
   const item = current === undefined ? undefined : ctx.items.get(current);
   const line = resumeLine({
     ...(item && isUnfinished(item) ? { item } : {}),
+    maxAttempts: ctx.config.maxAttemptsPerItem,
     discarded,
     merged: ctx.items.list({ state: ["MERGED", "VERIFIED"] }).length,
     ...(lastSeen ? { lastHeartbeat: lastSeen } : {}),

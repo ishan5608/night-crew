@@ -609,6 +609,120 @@ describe("gate failures", () => {
     expect(silent.state).toBe("REWORK");
   });
 
+  describe("rejects the last attempt", () => {
+    const NOTES = `The brief's way\nchanges behaviour. ${"n".repeat(300)}TAIL`;
+    const reject = async () => ({ ok: false, reasons: ["didn't follow the brief", "second"] });
+    const never = async (): Promise<never> => {
+      throw new Error("the Verifier must not be asked again");
+    };
+
+    beforeEach(() => {
+      items.upsert(item("PR_OPEN", { prNumber: 31, attempts: 1 }));
+      gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+      mkdirSync(join(stateDir, "briefs"), { recursive: true });
+      writeFileSync(tirionSummaryPath(stateDir, "NC-014"), NOTES);
+    });
+
+    it("closes the PR with both sides and leaves the item to a person", async () => {
+      const out = await gatekeeper({ verify: reject }).step("NC-014");
+      expect(out).toMatchObject({ state: "NEEDS_PERSON", attempts: 2, lastFailure: "didn't follow the brief; second" });
+      expect(out.skipReason).toBeUndefined();
+      expect(out.needsPersonReason).toContain("Verifier: didn't follow the brief; second");
+      expect(out.needsPersonReason).toContain("Tirion: The brief's way changes behaviour. nnn");
+      expect(out.needsPersonReason).not.toContain("TAIL");
+      expect(gh.closes).toHaveLength(1);
+      expect(gh.closes[0]?.comment).toContain(out.needsPersonReason);
+      expect(gh.closes[0]?.comment).toContain("after 2 attempt(s)");
+      expect(world.commands).toContain(`git branch -D ${BRANCH}`);
+      expect(eventNames()).toEqual(["verifier_reject", "gate_fail", "needs_person"]);
+      expect(events().map((e) => e.attempt)).toEqual([2, 2, 2]);
+      expect(crew.load()?.consecutiveFailures).toBe(3);
+    });
+
+    it("fits both sides in the comment when the Verifier is wordy, and works without notes", async () => {
+      const out = await gatekeeper({ verify: async () => ({ ok: false, reasons: ["w".repeat(3000)] }) }).step("NC-014");
+      expect(gh.closes[0]?.comment).toContain(out.needsPersonReason);
+      rmSync(tirionSummaryPath(stateDir, "NC-014"));
+      gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+      items.upsert(item("PR_OPEN", { prNumber: 31, attempts: 1 }));
+      const silent = await gatekeeper({ verify: async () => ({ ok: false, reasons: [] }) }).step("NC-014");
+      expect(silent.needsPersonReason).toContain("Verifier: verifier rejected the change Tirion: (no notes)");
+    });
+
+    it("a kill before the PR is closed: the next step closes it once, without asking the Verifier again", async () => {
+      let killed = true;
+      world.overrides.unshift((cmd) => {
+        if (!killed || cmd[2] !== "close") return undefined;
+        killed = false;
+        throw new Error("killed");
+      });
+      await expect(gatekeeper({ verify: reject }).step("NC-014")).rejects.toThrow("killed");
+      expect(items.get("NC-014")?.state).toBe("PR_OPEN");
+      const out = await gatekeeper({ verify: never }).step("NC-014");
+      expect(out).toMatchObject({ state: "NEEDS_PERSON", attempts: 2 });
+      expect(gh.closes).toHaveLength(1);
+      expect(eventNames().filter((e) => e === "gate_fail")).toHaveLength(1);
+    });
+
+    it("a kill after the PR is closed: NEEDS_PERSON without a second comment", async () => {
+      let killed = true;
+      world.overrides.unshift((cmd) => {
+        if (!killed || gh.closes.length === 0 || cmd[0] !== "git") return undefined;
+        killed = false;
+        throw new Error("killed");
+      });
+      await expect(gatekeeper({ verify: reject }).step("NC-014")).rejects.toThrow("killed");
+      expect(items.get("NC-014")?.state).toBe("PR_OPEN");
+      const out = await gatekeeper({ verify: never }).step("NC-014");
+      expect(out).toMatchObject({ state: "NEEDS_PERSON", attempts: 2 });
+      expect(gh.closes).toHaveLength(1);
+    });
+
+    it("a PR someone merged in the meantime is MERGED", async () => {
+      const mergedMeanwhile = async () => {
+        gh.prs = [{ number: 31, state: "MERGED", url: PR_URL }];
+        return reject();
+      };
+      expect((await gatekeeper({ verify: mergedMeanwhile }).step("NC-014")).state).toBe("MERGED");
+      expect(gh.closes).toHaveLength(0);
+      expect(events().map((e) => [e.event, e.attempt])).toEqual([
+        ["verifier_reject", 2],
+        ["gate_fail", 2],
+        ["reconciled", 2],
+      ]);
+    });
+
+    it("a requeued copy that still carries the old decision gets its new PR checked", async () => {
+      const requeued = item("PR_OPEN", { prNumber: 31, attempts: 0, personDecides: true, needsPersonReason: "old" });
+      items.upsert(requeued);
+      expect((await gatekeeper().step("NC-014")).state).toBe("GATE_PASSED");
+      items.upsert(requeued);
+      expect((await gatekeeper({ verify: reject }).step("NC-014")).state).toBe("REWORK");
+      expect(gh.closes).toHaveLength(0);
+    });
+
+    it("an old decision never replaces a gate failure cut by a kill", async () => {
+      items.upsert(item("PR_OPEN", { prNumber: 31, attempts: 1, personDecides: true, needsPersonReason: "old" }));
+      sonar.gates = ["ERROR"];
+      let killed = true;
+      world.overrides.unshift((cmd) => {
+        if (!killed || cmd[2] !== "close") return undefined;
+        killed = false;
+        throw new Error("killed");
+      });
+      await expect(gatekeeper().step("NC-014")).rejects.toThrow("killed");
+      expect((await gatekeeper().step("NC-014")).state).toBe("SKIPPED");
+    });
+
+    it("a failed gate or rule check on the last attempt is still SKIPPED", async () => {
+      world.numstat = `1\t1\t${FILE}\n2\t0\tboltons/other.py\n`;
+      const out = await gatekeeper({ verify: reject }).step("NC-014");
+      expect(out.state).toBe("SKIPPED");
+      expect(out.needsPersonReason).toBeUndefined();
+      expect(gh.closes[0]?.comment).toContain("giving up on NC-014");
+    });
+  });
+
   it("a verifier ok can't override a failed rule check", async () => {
     items.upsert(item("PR_OPEN", { prNumber: 31 }));
     gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];

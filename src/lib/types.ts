@@ -35,6 +35,8 @@ export interface WorkItem {
   lastFailure?: string;          // short reason, fed back to the Builder on retry
   skipReason?: string;
   needsPersonReason?: string;
+  /** The Gatekeeper decided on NEEDS_PERSON; saved before it closes the PR, so a restart finishes that decision. */
+  personDecides?: boolean;
   omegaRunIds: string[];
   createdAt: string;
   /** When the crew last re-read the item's findings from SonarQube after a merge to its file. */

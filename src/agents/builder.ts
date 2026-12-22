@@ -113,7 +113,7 @@ export interface TirionRun {
 type EventData = Record<string, unknown>;
 
 type Outcome =
-  | { kind: "ok" }
+  | { kind: "ok"; note?: string }
   | { kind: "fail"; reason: string; data?: EventData }
   | { kind: "stale"; reason: string; data?: EventData }
   | { kind: "needs_person"; reason: string };
@@ -292,11 +292,11 @@ function finalTextData(result: Pick<RunFixResult, "finalText">): EventData | und
 }
 
 /**
- * Whether a no-change run may re-read the finding: issue items only, and not REWORK or a published item, whose fix
- * hasn't merged (main still shows the finding, so the re-read would say nothing about the brief).
+ * Whether a no-change run may re-read the finding: issue items only, and not a published item, whose fix hasn't merged
+ * (main still shows the finding, so the re-read would say nothing about the brief).
  */
 function refreshable(item: WorkItem): boolean {
-  return item.kind !== "hotspot" && item.sonarKeys.length > 0 && item.state !== "REWORK" && item.prNumber === undefined;
+  return item.kind !== "hotspot" && item.sonarKeys.length > 0 && item.prNumber === undefined;
 }
 
 function coverageMessage(res: CoverageCheck): string {
@@ -495,7 +495,7 @@ export class Builder {
     await this.cleanTree(item);
     await this.ensureOnBranch(branch, false);
     const outcome = await this.tirionAndCommit(item);
-    if (outcome.kind === "ok") return this.items.transition(item.id, "FIXED", "rework commit");
+    if (outcome.kind === "ok") return this.items.transition(item.id, "FIXED", outcome.note ?? "rework commit");
     return this.failedAttempt(item.id, outcome.reason, attemptOpts(outcome));
   }
 
@@ -506,7 +506,7 @@ export class Builder {
     const result = await this.runTirion(item.id);
     if (typeof result === "string") return { kind: "fail", reason: result };
     const changed = await this.git.changedFiles();
-    if (changed.length === 0) return this.emptyDiff(this.mustGet(item.id), result);
+    if (changed.length === 0) return item.state === "REWORK" ? this.standsBy(item, result) : this.emptyDiff(this.mustGet(item.id), result);
     const problem = (await this.ruleCheck(changed, brief.allowedFiles, item.kind)) ?? (await this.apiCheck(changed, item));
     if (problem !== null) {
       this.emit("rule_check_fail", this.mustGet(item.id), `Rule check failed: ${problem}`);
@@ -516,6 +516,12 @@ export class Builder {
     const sha = await this.git.commit(commitMessage(item));
     this.emit("committed", item, `Committed ${changed.length} file(s) as ${sha.slice(0, 8)}.`, { files: changed, sha });
     return { kind: "ok" };
+  }
+
+  /** Tirion stands by its fix in a rework: the gate and the Verifier judge the same commit again, with its new notes. */
+  private standsBy(item: WorkItem, result: RunFixResult): Outcome {
+    this.emit("rework_unchanged", item, "Tirion changed nothing in the rework; the same commit goes back to the gate.", finalTextData(result));
+    return { kind: "ok", note: "no change in the rework: same commit" };
   }
 
   private async emptyDiff(item: WorkItem, result: RunFixResult): Promise<Outcome> {
@@ -598,6 +604,8 @@ export class Builder {
   private async runTirionOnce(id: string): Promise<RunFixResult> {
     const before = this.mustGet(id);
     const onRun = this.onTirionRun;
+    // Notes describe one run: an earlier attempt's must not pass for this one's when it ends without a final text.
+    rmSync(tirionSummaryPath(this.stateDir, id), { force: true });
     // Saved before `tirion_start`, so a kill at any moment of the run is seen as a cut attempt after a restart.
     onRun?.(id, {});
     let result: RunFixResult;

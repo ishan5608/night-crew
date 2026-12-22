@@ -156,6 +156,8 @@ describe("evaluateCases", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("Do: B.");
     expect(sent[0]).toContain("+D");
+    expect(sent[0]).toContain("<builder_notes>\\nN.\\n");
+    expect(sent[0]).toContain("lines 3-4");
     expect(sent[0]).not.toContain("label-id");
     expect(sent[0]).not.toContain("secret-group");
   });

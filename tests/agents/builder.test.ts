@@ -358,7 +358,7 @@ describe("fix", () => {
       expect(out.skipReason).toBe("Tirion finished without changing any file");
     });
 
-    it("doesn't re-read a REWORK item (its fix hasn't merged): a normal failed attempt", async () => {
+    it("doesn't re-read a REWORK item (its fix hasn't merged): the same commit goes back to the gate", async () => {
       items.upsert(item("REWORK", { branch: BRANCH, prNumber: 7, reworkBaseSha: "sha-base" }));
       world.local.set(BRANCH, 1);
       world.overrides.unshift((cmd) => (cmd[0] === "git" && cmd[1] === "rev-parse" ? { code: 0, stdout: "sha-base\n" } : undefined));
@@ -366,8 +366,8 @@ describe("fix", () => {
       const calls: string[] = [];
       const out = await builder({ refresh: async (i) => (calls.push(i.id), { open: false }) }).step("NC-014");
       expect(calls).toEqual([]);
-      expect(out.state).toBe("SKIPPED");
-      expect(out.skipReason).toBe("Tirion finished without changing any file");
+      expect(out).toMatchObject({ state: "FIXED", attempts: 0 });
+      expect(out.skipReason).toBeUndefined();
       expect(tirionCalls()).toHaveLength(1);
     });
 
@@ -671,8 +671,30 @@ describe("rework", () => {
     expect((await builder().step("NC-014")).state).toBe("FIXED");
   });
 
+  it.each(["smell", "hotspot"] as const)("no change in a %s rework goes to FIXED with the same commit and Tirion's new notes", async (kind) => {
+    items.upsert(item("REWORK", { kind, branch: BRANCH, attempts: 1, prNumber: 9, reworkBaseSha: world.sha(BRANCH) }));
+    const notes = "SAFE: the fix is right; a person should decide.";
+    world.tirion.push({ code: 0, finalText: notes });
+    const runLog = new RunLog(join(dir, "run"), "r1", "Asia/Kolkata");
+    const out = await builder({ log: runLog }).step("NC-014");
+    expect(out).toMatchObject({ state: "FIXED", attempts: 1 });
+    expect(out.history.at(-1)?.note).toBe("no change in the rework: same commit");
+    expect(world.local.get(BRANCH)).toBe(1);
+    expect(world.commits).toEqual([]);
+    expect(readFileSync(tirionSummaryPath(stateDir, "NC-014"), "utf8")).toBe(`${notes}\n`);
+    expect(readFileSync(runLog.jsonlPath, "utf8")).toContain("rework_unchanged");
+  });
+
+  it("drops an earlier attempt's notes when Tirion ends without final text", async () => {
+    mkdirSync(join(stateDir, "briefs"), { recursive: true });
+    writeFileSync(tirionSummaryPath(stateDir, "NC-014"), "Old notes.\n");
+    world.tirion.push(goodFix({ finalText: "" }));
+    expect((await builder().step("NC-014")).state).toBe("FIXED");
+    expect(existsSync(tirionSummaryPath(stateDir, "NC-014"))).toBe(false);
+  });
+
   it("a failed rework skips the item and keeps the branch", async () => {
-    world.tirion.push({ code: 0 });
+    world.tirion.push({ code: 1 });
     const out = await builder().step("NC-014");
     expect(out.state).toBe("SKIPPED");
     expect(world.local.get(BRANCH)).toBe(1);

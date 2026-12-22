@@ -11,6 +11,7 @@ import {
   listPyFiles,
   moduleName,
   Planner,
+  PLANNER_INSTRUCTIONS,
   plannerInput,
   prioritize,
   type PlannerOptions,
@@ -278,6 +279,25 @@ describe("Planner.writeBrief", () => {
     expect(sent).toContain("72: line_72 = 72");
     expect(sent).not.toContain("73: line_73");
     expect(sent).toContain("Rule text here");
+  });
+
+  it("sends the model its instructions, with the limits on `do`", async () => {
+    const model = scriptedModel({ id: MODEL, turns: [goodAnswer()] });
+    await new Planner({ config: config(), items, crew, stateDir, providerFromModel: () => model }).writeBrief(item());
+    const sent = JSON.stringify(model.requests);
+    expect(sent).toContain(JSON.stringify(PLANNER_INSTRUCTIONS).slice(1, -1));
+    for (const rule of [
+      "`do` covers only what SonarQube reported",
+      "never asks for something the constraints forbid",
+      "check the rule's usual fix against the code shown",
+      "defined through itself",
+      "a loop changes what it iterates over",
+      "updates an object in place",
+      "public parameter",
+      "Then say so in `do`, and ask for an equivalent change",
+    ]) {
+      expect(sent).toContain(rule);
+    }
   });
 
   it("retries once after an invalid answer and tells the model why", async () => {

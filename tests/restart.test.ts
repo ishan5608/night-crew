@@ -425,6 +425,28 @@ describe("restart details", () => {
     expect(merges).toEqual([]);
   });
 
+  it.each([
+    ["before", "OPEN", 1],
+    ["after", "CLOSED", 0],
+  ])("finishes a hand-over to a person when the kill came %s the PR was closed", async (_when, prState, closes) => {
+    const decided = { branch: BR2, prNumber: 2, attempts: 2, needsPersonReason: "Verifier: a. Tirion: b.", personDecides: true };
+    items().upsert(item("NC-002", "PR_OPEN", decided));
+    prs.set(BR2, pr(2, prState));
+    expect(await runCrew({ dryRun: false, newRun: false, maxItems: 1 }, deps())).toBe(0);
+
+    const nc2 = items().get("NC-002");
+    expect(nc2).toMatchObject({ state: "NEEDS_PERSON", attempts: 2, needsPersonReason: "Verifier: a. Tirion: b." });
+    expect(nc2?.history).toHaveLength(1);
+    const closed = world.calls.filter((c) => c.cmd[2] === "close");
+    expect(closed).toHaveLength(closes);
+    for (const c of closed) expect(c.cmd.join(" ")).toContain("Verifier: a. Tirion: b.");
+    expect(tirionRuns()).toBe(0);
+    expect(events().filter((e) => e.event === "needs_person").map((e) => e.attempt)).toEqual([2]);
+    expect(events().find((e) => e.event === "resume")?.msg).toContain("Resuming NC-002 at PR_OPEN: continuing (attempt 2).");
+    expect(events().some((e) => e.event === "skipped" || e.event === "verifier_skipped")).toBe(false);
+    expect(new CrewStateStore(paths().crew).load()?.consecutiveFailures).toBe(0);
+  });
+
   it("a --new-run start over a stale lock logs stale_lock_cleared, not restart_detected", async () => {
     items().upsert(item("NC-002", "FIXED", { branch: BR2 }));
     world.local.set(BR2, 1);
