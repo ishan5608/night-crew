@@ -11,7 +11,7 @@ import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "../lib/config.
 import { run } from "../lib/exec.js";
 import { GitHub } from "../lib/github.js";
 import { COLOURS, escapeHtml } from "../lib/html.js";
-import { readEvents, readMetrics, RunLog } from "../lib/log.js";
+import { readEvents, readMetrics, type RunLog } from "../lib/log.js";
 import { mask, maskItems } from "../lib/mask.js";
 import { mergedBefore, outagesOf, type Outage } from "../lib/night.js";
 import {
@@ -985,7 +985,7 @@ export function runLine(facts: Facts): string {
   const parts = [`Ran ${hm(facts.start)} to ${hm(facts.end)} (${duration(facts.durationMinutes)})`];
   if (!facts.ended) parts[0] += ", no run_end yet: still running or stopped hard";
   parts.push(restartText(facts.restarts), spendText(facts));
-  if (facts.quotaWaits > 0) parts.push(`waited ${duration(facts.quotaWaitMinutes)} for the Claude plan quota`);
+  if (facts.quotaWaitMinutes > 0) parts.push(`waited ${duration(facts.quotaWaitMinutes)} for the Claude plan quota`);
   if (facts.writtenLater !== null) {
     const { month, day } = dayLabel(facts.writtenLater);
     const when = `on ${month} ${day}, ${hm(facts.writtenLater)}`;
@@ -1565,7 +1565,10 @@ export function discordSummary(facts: Facts, words: Words): string {
   return text.length > DISCORD_MAX_CHARS ? `${text.slice(0, DISCORD_MAX_CHARS - 1)}…` : text;
 }
 
-type EventLog = Pick<RunLog, "event">;
+/** Where the report's events go: the crew's run log, or the terminal for `npm run report`. */
+interface EventLog {
+  event(...args: Parameters<RunLog["event"]>): unknown;
+}
 
 /** Post the summary to `DISCORD_WEBHOOK_URL` when set. The URL is never logged; without it, nothing happens. */
 export async function postDiscord(text: string, env: NodeJS.ProcessEnv, fetchFn: FetchLike, log?: EventLog): Promise<boolean> {
@@ -1771,7 +1774,15 @@ export interface ReportCliDeps {
   fetch?: FetchLike;
 }
 
-/** `report [run-id]`: (re)write the morning report of a run, the latest one when no id is given. */
+/** Each event's message as one masked line for the terminal; nothing reaches the run's log. */
+function terminalLog(out: (line: string) => void, env: NodeJS.ProcessEnv): EventLog {
+  return { event: (_agent, _event, msg) => out(oneLine(mask(msg, env))) };
+}
+
+/**
+ * `report [run-id]`: (re)write the morning report of a run, the latest one when no id is given. The run's log is
+ * evidence that only the crew writes, so this leaves it as it is.
+ */
 export async function reportMain(argv: readonly string[], deps: ReportCliDeps = {}): Promise<number> {
   const root = resolve(deps.root ?? process.cwd());
   const out = deps.out ?? ((l: string) => console.log(l));
@@ -1789,7 +1800,7 @@ export async function reportMain(argv: readonly string[], deps: ReportCliDeps = 
     config,
     items,
     stateDir,
-    log: new RunLog(runDir, runId, config.timezone),
+    log: terminalLog(out, deps.env ?? process.env),
     trigger: "npm run report",
     ...reporterCaps(config, new CrewStateStore(join(stateDir, "crew.json")), runId),
     ...(deps.providerFromModel ? { providerFromModel: deps.providerFromModel } : {}),

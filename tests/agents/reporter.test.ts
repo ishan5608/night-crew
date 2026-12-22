@@ -34,6 +34,7 @@ import {
   reportMain,
   REPORTER_INSTRUCTIONS,
   reporterCaps,
+  runLine,
   templateSentence,
   templateWords,
   writeReport,
@@ -224,6 +225,18 @@ describe("buildFacts", () => {
     expect(f.dryRun).toBe(true);
     expect(f.quotaWaitMinutes).toBe(50);
     expect(renderMarkdown(f, templateWords(f)).split("\n")[0]).toBe("# Night Crew morning report · night of Dec 20 to 21 (dry run)");
+  });
+
+  it.each([
+    ["00:40:29", 0, null],
+    ["00:41:00", 1, "waited 1 min for the Claude plan quota"],
+    ["01:05:00", 25, "waited 25 min for the Claude plan quota"],
+  ])("names a quota wait until %s (%i min) only when it doesn't round to 0", (resumeAt, minutes, text) => {
+    const log = join(runDir, "run.log.jsonl");
+    writeFileSync(log, readFileSync(log, "utf8").replace("2026-12-21T01:12:00+05:30", `2026-12-21T${resumeAt}+05:30`));
+    const f = buildFacts(runDir, items);
+    expect(f).toMatchObject({ quotaWaits: 1, quotaWaitMinutes: minutes });
+    expect(runLine(f).split(" · ").find((p) => p.includes("quota")) ?? null).toBe(text);
   });
 });
 
@@ -1427,9 +1440,46 @@ describe("npm run report", () => {
     const code = await reportMain([], { root, loadConfig: () => config(), out: (l) => lines.push(l), providerFromModel, env: {} });
     expect(code).toBe(0);
     expect(seen.calls).toBe(1);
-    expect(lines).toEqual([`Wrote ${join(runDir, "MORNING_REPORT.md")} and ${join(runDir, "MORNING_REPORT.html")} (model text).`]);
+    expect(lines).toEqual([
+      "Morning report written (npm run report): 4 merged, 1 skipped, 1 need a person, 1 still open; model text.",
+      `Wrote ${join(runDir, "MORNING_REPORT.md")} and ${join(runDir, "MORNING_REPORT.html")} (model text).`,
+    ]);
     expect(existsSync(join(root, "runs", "2026-12-19-2200", "MORNING_REPORT.md"))).toBe(false);
-    expect(events().at(-1)?.data?.trigger).toBe("npm run report");
+  });
+
+  /** Every log file of the run, byte for byte; the fixture has no `run.log`, so `setUpLogs` adds one. */
+  const logs = (): string[] => ["run.log", "run.log.jsonl", "metrics.jsonl"].map((f) => readFileSync(join(runDir, f)).toString("hex"));
+  function setUpLogs(): string[] {
+    setUp();
+    writeFileSync(join(runDir, "run.log"), "---- 2026-12-21 ----\n01:30:00  crew        ------  Run ended: STOP file.\n");
+    return logs();
+  }
+
+  it.each<[string, string | Error]>([
+    ["the model answers", goodAnswer()],
+    ["the model fails", new Error("model down")],
+  ])("leaves the run's logs as they are when %s, also the second time", async (_name, answer) => {
+    const before = setUpLogs();
+    const { seen, providerFromModel } = model(answer);
+    for (let i = 0; i < 2; i++) {
+      expect(await reportMain([RUN_ID], { root, loadConfig: () => config(), out: () => undefined, providerFromModel, env: {} })).toBe(0);
+      expect(logs()).toEqual(before);
+    }
+    expect(seen.calls).toBeGreaterThanOrEqual(2);
+  });
+
+  it("prints a failed replay and a failed Discord post, one masked line each, instead of logging them", async () => {
+    const before = setUpLogs();
+    mkdirSync(join(runDir, "REPLAY.html"));
+    const lines: string[] = [];
+    const fetch: FetchLike = async () => Promise.reject(new Error(`no route\nto ${HOOK}`));
+    const env = { DISCORD_WEBHOOK_URL: HOOK };
+    expect(await reportMain([RUN_ID], { root, loadConfig: () => config({ maxReporterCalls: 0 }), out: (l) => lines.push(l), env, fetch })).toBe(0);
+    expect(lines[0]).toMatch(/^Could not write the replay: /);
+    expect(lines[1]).toMatch(/^Morning report written \(npm run report\): /);
+    expect(lines[2]).toBe("Discord post failed: no route to ***");
+    expect(lines.join("")).not.toContain("\n");
+    expect(logs()).toEqual(before);
   });
 
   it("reports a given run, warns about counts, and refuses an unknown one", async () => {
@@ -1438,7 +1488,7 @@ describe("npm run report", () => {
     const base = { root, loadConfig: () => config({ maxReporterCalls: 0 }), out: (l: string) => lines.push(l), env: {} };
     writeFileSync(join(root, "state", "items.json"), JSON.stringify({ items: items.slice(0, 3) }));
     expect(await reportMain(["2026-12-19-2200"], base)).toBe(0);
-    expect(lines[1]).toBe("The wording in this report comes from templates, because the model call limit of this run was reached.");
+    expect(lines[2]).toBe("The wording in this report comes from templates, because the model call limit of this run was reached.");
     expect(lines.at(-1)).toMatch(/counts don't add up/);
     expect(await reportMain(["2026-01-01-0000"], base)).toBe(1);
     expect(lines.at(-1)).toBe("No run log for 2026-01-01-0000 in runs/.");
