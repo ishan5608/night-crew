@@ -63,6 +63,8 @@ export const configSchema = z
       })
       .strict(),
     report: z.object({ postIssue: z.boolean() }).strict(),
+    /** Where `runs/` is served as web pages; the Markdown report then links to its run's pages there. */
+    reportBaseUrl: z.union([z.literal(""), z.url()]).default(""),
   })
   .strict();
 

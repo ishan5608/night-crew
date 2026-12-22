@@ -4,11 +4,13 @@
  * writes only words ("what changed" and the crew notes); any number it invents sends that text back to the template.
  * "What a person should do" is never model text: it comes from the skip reason, or quotes Tirion and the Verifier.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "../lib/config.js";
 import { run } from "../lib/exec.js";
+import { Git } from "../lib/git.js";
 import { GitHub } from "../lib/github.js";
 import { COLOURS, escapeHtml } from "../lib/html.js";
 import { readEvents, readMetrics, type RunLog } from "../lib/log.js";
@@ -23,10 +25,11 @@ import {
   type AgentSpec,
   type ProviderFromModel,
 } from "../lib/omega.js";
+import { publicApiProblems, type PublicApiDeps } from "../lib/publicapi.js";
 import { REPLAY_HTML, writeReplay, type ReplayOptions } from "../lib/replay.js";
 import { CrewStateStore, readJson } from "../lib/state.js";
 import { hms, localDate, minutesBetween, nowIso } from "../lib/time.js";
-import { SonarClient } from "../lib/sonar.js";
+import { SonarClient, trimTrailingSlashes } from "../lib/sonar.js";
 import type { Runner } from "../lib/tirion.js";
 import type { CrewState, ItemState, LogEvent, MetricsSnapshot, WorkItem } from "../lib/types.js";
 import { NO_CHANGE, tirionSummaryPath } from "./builder.js";
@@ -111,6 +114,8 @@ export interface ItemFact {
   state: ItemState;
   prNumber?: number;
   prUrl?: string;
+  /** The PR's merge commit on main, for the public API check. */
+  mergeSha?: string;
   /** Tirion runs this run (at least 1). */
   tries: number;
   costUsd: number;
@@ -221,6 +226,16 @@ export interface Facts {
   gateWarnings: number;
   warnedChecks: string[];
   upNext: ItemFact[];
+  /** Merged items whose public API changed, from the check run when the report is written; empty before it. */
+  apiChanges: ApiChange[];
+  /** Merged items the check couldn't look at: no commit in the local repo, a check that failed, or no time left. */
+  apiUnchecked: number;
+}
+
+export interface ApiChange {
+  id: string;
+  /** As `publicApiProblems` words them: `public API changed: a.py f removed`. */
+  problems: string[];
 }
 
 export interface FactOptions {
@@ -329,6 +344,7 @@ function toFact(item: WorkItem, events: readonly LogEvent[], firstSeen?: string)
   if (item.rule !== undefined) fact.rule = item.rule;
   if (item.prNumber !== undefined) fact.prNumber = item.prNumber;
   if (item.prUrl !== undefined) fact.prUrl = item.prUrl;
+  if (isMerged(item.state) && item.mergeSha !== undefined) fact.mergeSha = item.mergeSha;
   const reason = reasonOf(item);
   if (reason !== undefined) fact.reason = reason;
   const mergedAt = isMerged(item.state) ? (mergedAtOf(item) ?? mergeEvent(item, events)?.ts) : undefined;
@@ -644,7 +660,82 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
     gateWarnings: countOf(events, "gate_warning"),
     warnedChecks: warnedChecksOf(events),
     upNext: upNextOf(items).map((i) => toFact(i, events)),
+    apiChanges: [],
+    apiUnchecked: 0,
   };
+}
+
+// ---- the public API of this run's merges, checked when the report is written ----
+
+/** The whole check never holds up the report longer than this. */
+export const API_CHECK_MS = 60_000;
+const API_PREFIX = "public API changed: ";
+const API_COULD_NOT = "could not check the public API";
+/** A commit id as gh gives it; anything else is never passed to git. */
+const COMMIT_ID = /^[0-9a-f]{7,64}$/i;
+
+export interface ApiCheckDeps {
+  config: PublicApiDeps["config"];
+  runner: Runner;
+  /** Default `API_CHECK_MS`. */
+  limitMs?: number;
+}
+
+export interface ApiCheck {
+  changes: ApiChange[];
+  unchecked: number;
+}
+
+const OUT_OF_TIME = { code: null, stdout: "", stderr: "no time left for the public API check", timedOut: true, durationMs: 0 };
+
+/** A runner whose commands all end by `deadline`; a command asked for after it doesn't start. */
+function deadlineRunner(runner: Runner, deadline: number): Runner {
+  return (cmd, opts) => {
+    const left = deadline - Date.now();
+    if (left <= 0) return Promise.resolve(OUT_OF_TIME);
+    return runner(cmd, { ...opts, timeoutMs: Math.min(opts.timeoutMs, left) });
+  };
+}
+
+/** The public API problems of one merge, from its first parent to it; null when that can't be told. Read-only git only. */
+async function apiProblemsOf(sha: string | undefined, deps: PublicApiDeps): Promise<string[] | null> {
+  if (sha === undefined || !COMMIT_ID.test(sha)) return null;
+  try {
+    const git = new Git(deps.config, { runner: deps.runner });
+    const parent = `${sha}^`;
+    const { files } = await git.diffStat(parent, sha);
+    const problems = await publicApiProblems(deps, files, (path) => git.showFile(parent, path), (path) => git.showFile(sha, path));
+    return problems.some((p) => p.startsWith(API_COULD_NOT)) ? null : problems;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Run the public API check on every merge of the run, one after the other, in the target repo. No checkout and no fetch.
+ * After `limitMs` it answers with what it has: every merge it didn't finish counts as unchecked. Never throws.
+ */
+export async function checkPublicApi(merged: readonly ItemFact[], deps: ApiCheckDeps): Promise<ApiCheck> {
+  const limitMs = deps.limitMs ?? API_CHECK_MS;
+  const api: PublicApiDeps = { config: deps.config, runner: deadlineRunner(deps.runner, Date.now() + limitMs) };
+  const changes: ApiChange[] = [];
+  let checked = 0;
+  const work = (async (): Promise<void> => {
+    for (const m of merged) {
+      const problems = await apiProblemsOf(m.mergeSha, api);
+      if (problems === null) continue;
+      checked++;
+      if (problems.length > 0) changes.push({ id: m.id, problems });
+    }
+  })();
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<void>((done) => {
+    timer = setTimeout(done, limitMs);
+  });
+  await Promise.race([work, late]);
+  clearTimeout(timer);
+  // A copy: a check still running after the time is up changes nothing in the report.
+  return { changes: [...changes], unchecked: merged.length - checked };
 }
 
 // ---- why main was Red: SonarQube's quality gate events ----
@@ -996,16 +1087,6 @@ export function runLine(facts: Facts): string {
 
 const GATE_WORDS: Record<MetricsSnapshot["qualityGate"], string> = { OK: "passed", ERROR: "failed", NONE: "no gate" };
 
-/** `44 merged (33 confirmed closed by SonarQube, 11 with findings left).`; the split only when not all are confirmed. */
-function mergedText(facts: Facts): string {
-  const { confirmed, left, unverified } = facts.mergeCheck;
-  const n = facts.merged.length;
-  if (confirmed === n) return `${n} merged.`;
-  const parts = [`${confirmed} confirmed closed by SonarQube`];
-  if (left > 0) parts.push(`${left} with findings left`);
-  if (unverified > 0) parts.push(`${unverified} not verified yet`);
-  return `${n} merged (${parts.join(", ")}).`;
-}
 
 /** `passed`, or `passed at the end; Red for 22 min during the run (<reasons>)`. */
 export function gateText(facts: Pick<Facts, "gate" | "redGate">): string {
@@ -1015,15 +1096,93 @@ export function gateText(facts: Pick<Facts, "gate" | "redGate">): string {
   return `${now} at the end; Red for ${duration(facts.redGate.minutes)} during the run${why}`;
 }
 
-export function headline(facts: Facts): string {
-  const parts = [mergedText(facts)];
-  if (facts.alreadyFixed > 0) parts.push(`${facts.alreadyFixed} more ${facts.alreadyFixed === 1 ? "was" : "were"} already fixed by another merge.`);
-  if (facts.openIssues) parts.push(`Open issues ${num(facts.openIssues.first)} → ${num(facts.openIssues.last)}.`);
-  if (facts.coverage) parts.push(`Coverage ${pct(facts.coverage.first)} → ${pct(facts.coverage.last)}.`);
-  parts.push(`Gate on main: ${gateText(facts)}.`);
-  const rest = [`${facts.skipped.length} didn't make it`, `${facts.needsPerson.length} need a person`, `${facts.open.length} still in flight`];
-  parts.push(`Of ${plural(facts.attempted, "item", "items")} tried: ${rest.join(", ")}.`);
+// ---- the greeting: a few sentences from the facts ----
+
+export interface Greeting {
+  /** `Good morning. While you slept, ...` */
+  hello: string;
+  /** What waits for a person, after `Your turn:`. */
+  turn: string;
+  /** The other numbers on one line, without the parts that are zero or didn't change; may be empty. */
+  details: string;
+}
+
+/** The open issues at the start and the end, when both are known and they differ. */
+function issuesMoved(facts: Facts): { first: number; last: number } | null {
+  const c = facts.openIssues;
+  if (c === null || c.first === null || c.last === null || c.first === c.last) return null;
+  return { first: c.first, last: c.last };
+}
+
+function mergedSentence(facts: Facts): string {
+  const moved = issuesMoved(facts);
+  const went = moved === null ? null : `SonarQube went from ${plural(moved.first, "open issue", "open issues")} to ${moved.last}.`;
+  const n = facts.merged.length;
+  if (n === 0) return sentences(facts.dryRun ? "This was a dry run, so nothing merged." : "Nothing merged while you slept.", went);
+  if (moved === null || moved.last > moved.first) return sentences(`While you slept, the crew merged ${plural(n, "fix", "fixes")}.`, went);
+  return `While you slept, the crew merged ${plural(n, "fix", "fixes")} and took SonarQube from ${plural(moved.first, "open issue", "open issues")} to ${moved.last}.`;
+}
+
+const GATE_NOW: Record<MetricsSnapshot["qualityGate"], string> = {
+  OK: "The gate on main is green.",
+  ERROR: "The gate on main is red.",
+  NONE: "Main has no quality gate.",
+};
+
+/** How main's gate is now, and how long it was Red in the run, with SonarQube's reasons. */
+function gateSentence(facts: Pick<Facts, "gate" | "redGate">): string | null {
+  if (facts.gate === null) return null;
+  const red = facts.redGate;
+  if (red === null) return GATE_NOW[facts.gate];
+  const why = red.reasons.length > 0 ? ` (${red.reasons.join("; ")})` : "";
+  return `${GATE_NOW[facts.gate]} It was Red for ${duration(red.minutes)} during the run${why}.`;
+}
+
+/** `a`, `a, and b`, `a, b, and c`. */
+function listText(parts: readonly string[]): string {
+  const last = parts.at(-1) ?? "";
+  return parts.length < 2 ? last : `${parts.slice(0, -1).join(", ")}, and ${last}`;
+}
+
+const counted = (n: number, one: string, many: string): string[] => (n > 0 ? [`${n} ${n === 1 ? one : many}`] : []);
+
+/** What waits for a person, only the counts above zero. */
+export function yourTurn(facts: Pick<Facts, "apiChanges" | "needsPerson" | "skipped" | "open">): string {
+  const parts = [
+    ...counted(facts.apiChanges.length, "merged fix changed the public API", "merged fixes changed the public API"),
+    ...counted(facts.needsPerson.length, "item needs a person", "items need a person"),
+    ...counted(facts.skipped.length, "item didn't make it", "items didn't make it"),
+    ...counted(facts.open.length, "item is still in flight", "items are still in flight"),
+  ];
+  return parts.length === 0 ? "Nothing needs you. Go get a coffee." : `${listText(parts)}. Start with the first table.`;
+}
+
+/** `Of the merged fixes: 33 confirmed closed by SonarQube, 11 with findings left. Coverage 58.2% → 63.9%. 51 items tried.` */
+export function detailsLine(facts: Facts): string {
+  const { confirmed, left, unverified } = facts.mergeCheck;
+  const check = [
+    ...counted(confirmed, "confirmed closed by SonarQube", "confirmed closed by SonarQube"),
+    ...counted(left, "with findings left", "with findings left"),
+    ...counted(unverified, "not verified yet", "not verified yet"),
+  ];
+  const cov = facts.coverage;
+  const parts = [
+    ...(check.length > 0 ? [`Of the merged fixes: ${check.join(", ")}.`] : []),
+    ...counted(facts.alreadyFixed, "more was already fixed by another merge.", "more were already fixed by another merge."),
+    ...(cov !== null && cov.first !== cov.last ? [`Coverage ${pct(cov.first)} → ${pct(cov.last)}.`] : []),
+    ...counted(facts.attempted, "item tried.", "items tried."),
+  ];
   return parts.join(" ");
+}
+
+export function greeting(facts: Facts): Greeting {
+  return { hello: sentences("Good morning.", mergedSentence(facts), gateSentence(facts)), turn: yourTurn(facts), details: detailsLine(facts) };
+}
+
+/** The greeting as one plain line. */
+export function headline(facts: Facts): string {
+  const g = greeting(facts);
+  return [g.hello, `Your turn: ${g.turn}`, g.details].filter((p) => p !== "").join(" ");
 }
 
 export function consistencyWarning(facts: Facts): string | null {
@@ -1334,6 +1493,8 @@ interface Table {
   intro?: string;
   header: string[];
   rows: string[][];
+  /** One line under the table. */
+  outro?: string;
 }
 
 interface Section {
@@ -1342,21 +1503,80 @@ interface Section {
   tables: Table[];
   /** A last line; shown alone when there is no table. */
   note?: string;
+  /** The body goes in a `<details>` with this summary, open or closed. */
+  fold?: { summary: string; open: boolean };
 }
 
 /** A section with one table, or with `empty` instead when it has no rows. */
 const oneTable = (title: string, header: string[], rows: string[][], empty: string): Section =>
   rows.length === 0 ? { title, tables: [], note: empty } : { title, tables: [{ header, rows }] };
 
+/** Up to this many merged fixes, their table is open. */
+export const OPEN_MERGED_MAX = 10;
+
 function mergedTable(facts: Facts, words: Words, show: Show): Section {
   const rows = facts.merged.map((m) => [show.text(idText(m)), show.text(words.changed.get(m.id) ?? m.title), show.pr(m), String(m.tries)]);
-  return oneTable(`Merged (${rows.length})`, ["Item", "What changed", "PR", "Tries"], rows, "Nothing merged tonight.");
+  const section = oneTable(`Merged (${rows.length})`, ["Item", "What changed", "PR", "Tries"], rows, "Nothing merged tonight.");
+  if (rows.length === 0) return section;
+  const summary = rows.length === 1 ? "The one merged fix" : `All ${rows.length} merged fixes`;
+  return { ...section, fold: { summary, open: rows.length <= OPEN_MERGED_MAX } };
 }
 
+export const DISAGREE_INTRO = "Tirion and the Verifier disagree. One of them is wrong, and the crew didn't guess.";
+export const SAID_NO_INTRO = "SonarQube or a check said no.";
+
+/** Tirion's side of a disagreement, and that it stood by its change when that ended the item. */
+function tirionSide(f: ItemFact, d: Dispute): string {
+  const said = quote(d.tirion) || "(no note)";
+  return (f.reason ?? "").startsWith(NO_CHANGE) ? `${said} It then stood by its change.` : said;
+}
+
+/** Skipped items the Verifier ended against Tirion's word; what to do is said once, under the table. */
+function disagreeTable(facts: Facts, show: Show): Table {
+  const list = facts.skipped.flatMap((f) => (f.dispute ? [{ f, d: f.dispute }] : []));
+  const rows = list.map(({ f, d }) => [show.text(idText(f)), show.text(quote(d.verifier)), show.text(tirionSide(f, d)), show.pr(f)]);
+  const again = show.command(`npm run requeue -- ${list.map(({ f }) => f.id).join(" ")}`);
+  const outro =
+    `${show.text("Read both sides in the PR and decide who is right. If it's the Verifier, there is nothing to do.")} ` +
+    `${show.text("If it's Tirion, take the change by hand, or give the crew another try:")} ${again}`;
+  return { intro: DISAGREE_INTRO, header: ["Item", "The Verifier says", "Tirion says", "PR"], rows, outro };
+}
+
+function saidNoTable(facts: Facts, show: Show): Table {
+  const rows = facts.skipped.filter((f) => !f.dispute).map((f) => [show.text(idText(f)), show.text(wrongText(f)), adviceFor(f, show)]);
+  return { intro: SAID_NO_INTRO, header: ["Item", "What went wrong", "What a person should do"], rows };
+}
+
+/** Disagreements first, then everything else. */
 function didntTable(facts: Facts, show: Show): Section {
-  const rows = facts.skipped.map((f) => [show.text(idText(f)), show.text(wrongText(f)), adviceFor(f, show)]);
-  const empty = facts.open.length + facts.needsPerson.length > 0 ? "Nothing was given up." : "Everything the crew tried made it.";
-  return oneTable(`Didn't make it (${rows.length}), and why`, ["Item", "What went wrong", "What a person should do"], rows, empty);
+  const title = `Didn't make it (${facts.skipped.length}), and why`;
+  const tables = [disagreeTable(facts, show), saidNoTable(facts, show)].filter((t) => t.rows.length > 0);
+  if (tables.length > 0) return { title, tables };
+  return { title, tables, note: facts.open.length + facts.needsPerson.length > 0 ? "Nothing was given up." : "Everything the crew tried made it." };
+}
+
+export const API_TITLE = "Look at these first";
+export const API_INTRO =
+  "These passed every test and the SonarQube gate, and were merged. A check of the public API, run when this report was written, says they can break code that uses the library.";
+export const API_ADVICE = "Put the old name back, or release it as a breaking change.";
+
+/** `public API changed: a.py f removed` as `` `a.py`: f removed ``. */
+function apiProblemText(problem: string): string {
+  const text = problem.startsWith(API_PREFIX) ? problem.slice(API_PREFIX.length) : problem;
+  const space = text.indexOf(" ");
+  const path = space === -1 ? "" : text.slice(0, space);
+  return path.endsWith(".py") ? `In \`${path}\`: ${text.slice(space + 1)}` : text;
+}
+
+/** Merged fixes that changed the public API; undefined when none did, or the check didn't run. */
+function apiSection(facts: Facts, show: Show): Section | undefined {
+  const byId = new Map(facts.merged.map((m) => [m.id, m]));
+  const rows = facts.apiChanges.flatMap((c) => {
+    const m = byId.get(c.id);
+    return m ? [[show.text(idText(m)), show.text(c.problems.map(apiProblemText).join("; ")), show.pr(m), show.text(API_ADVICE)]] : [];
+  });
+  if (rows.length === 0) return undefined;
+  return { title: `${API_TITLE} (${rows.length})`, tables: [{ intro: API_INTRO, header: ["Item", "What changed", "PR", "What a person should do"], rows }] };
 }
 
 /** Rows in "What it fixed, by rule"; the rest are counted in one line under the table. */
@@ -1441,10 +1661,26 @@ function itemSections(facts: Facts, words: Words, show: Show): Section[] {
   ];
 }
 
+function tableMarkdown(t: Table): string[] {
+  return [...(t.intro === undefined ? [] : [t.intro, ""]), ...table(t.header, t.rows), ...(t.outro === undefined ? [] : ["", t.outro])];
+}
+
+/** Blank lines around the body, or GitHub doesn't render the table inside `<details>`. */
+const foldMarkdown = (fold: NonNullable<Section["fold"]>, body: string[]): string[] => [
+  "",
+  `<details${fold.open ? " open" : ""}>`,
+  `<summary>${escapeHtml(fold.summary)}</summary>`,
+  "",
+  ...body,
+  "",
+  "</details>",
+];
+
 function sectionMarkdown(s: Section): string[] {
-  const blocks = s.tables.map((t) => [...(t.intro === undefined ? [] : [t.intro, ""]), ...table(t.header, t.rows)]);
+  const blocks = s.tables.map(tableMarkdown);
   if (s.note !== undefined) blocks.push([s.note]);
-  return [`## ${s.title}`, ...blocks.flatMap((b, i) => (i === 0 ? b : ["", ...b]))];
+  const body = blocks.flatMap((b, i) => (i === 0 ? b : ["", ...b]));
+  return [`## ${s.title}`, ...(s.fold === undefined ? body : foldMarkdown(s.fold, body))];
 }
 
 function upNextSection(facts: Facts): string[] {
@@ -1455,23 +1691,62 @@ function upNextSection(facts: Facts): string[] {
 
 const SMALL_PRINT = "Small print";
 
-function smallPrint(facts: Facts, words: Words): string[] {
-  const template = templateSentence(words);
-  return [...housekeeping(facts), ...(template === null ? [] : [template])];
+/** `2 merges weren't checked for public API changes: ...`, or null when every merge was. */
+export function uncheckedLine(n: number): string | null {
+  if (n === 0) return null;
+  return `${plural(n, "merge", "merges")} ${n === 1 ? "wasn't" : "weren't"} checked for public API changes: the commit isn't in the local repo, or the check couldn't run in time.`;
 }
 
-/** The link to the replay, right under the headline. */
-const WATCH = "Watch the night";
+function smallPrint(facts: Facts, words: Words): string[] {
+  return [...housekeeping(facts), uncheckedLine(facts.apiUnchecked), templateSentence(words)].filter((l) => l !== null);
+}
 
-/** `MORNING_REPORT.md` in the layout of SPEC 8.3. `replay`: `REPLAY.html` is there to link to. */
-export function renderMarkdown(facts: Facts, words: Words, replay = false): string {
+/** The links right under the greeting. */
+const WATCH = "Watch the night";
+const AS_PAGE = "Open this report as a page";
+
+export interface MarkdownOptions {
+  /** `REPLAY.html` is there to link to. */
+  replay?: boolean;
+  /** `reportBaseUrl`: where the run folders are served; links are relative without it. */
+  baseUrl?: string;
+  /** The body of the GitHub issue: no title (the issue has it), and the greeting first. */
+  issue?: boolean;
+}
+
+/** Absolute links when `baseUrl` is set; else the relative replay link, which an issue can't open. */
+function linksMarkdown(facts: Facts, opts: MarkdownOptions): string[] {
+  const base = trimTrailingSlashes(opts.baseUrl ?? "");
+  const replay = opts.replay === true;
+  if (base === "") return replay && opts.issue !== true ? [`[${WATCH}](${REPLAY_HTML})`] : [];
+  const run = `${base}/${encodeURIComponent(facts.runId)}`;
+  return [...(replay ? [`[${WATCH}](${run}/${REPLAY_HTML})`] : []), `[${AS_PAGE}](${run}/${REPORT_HTML})`];
+}
+
+function greetingMarkdown(facts: Facts, opts: MarkdownOptions): string[] {
+  const g = greeting(facts);
+  const links = linksMarkdown(facts, opts);
+  return [
+    markdownText(g.hello),
+    "",
+    `**Your turn:** ${markdownText(g.turn)}`,
+    ...(g.details === "" ? [] : ["", markdownText(g.details)]),
+    ...(links.length === 0 ? [] : ["", links.join(" · ")]),
+  ];
+}
+
+/** `MORNING_REPORT.md` in the layout of SPEC 8.3, or the body of the GitHub issue. */
+export function renderMarkdown(facts: Facts, words: Words, opts: MarkdownOptions = {}): string {
   const warning = consistencyWarning(facts);
   const { scout, gatekeeper, builder } = words.notes;
   const small = smallPrint(facts, words);
+  const api = apiSection(facts, MARKDOWN);
+  const top = [...(warning ? [warning, ""] : []), ...(opts.issue === true ? [] : [titleLine(facts)]), runLine(facts)];
+  const hello = opts.issue === true ? greetingMarkdown(facts, opts) : ["## Headline", ...greetingMarkdown(facts, opts)];
   const blocks: string[][] = [
-    [...(warning ? [warning, ""] : []), titleLine(facts), runLine(facts)],
-    ["## Headline", headline(facts), ...(replay ? ["", `[${WATCH}](${REPLAY_HTML})`] : [])],
+    ...(opts.issue === true ? [hello, top] : [top, hello]),
     ["## Crew notes", `Scout: ${scout}`, "", `Gatekeeper: ${gatekeeper}`, "", `Builder: ${builder}`],
+    ...(api === undefined ? [] : [sectionMarkdown(api)]),
     ["## Hour by hour", hourBarsLine(facts.hours)],
     ...itemSections(facts, words, MARKDOWN).map(sectionMarkdown),
     upNextSection(facts),
@@ -1523,7 +1798,7 @@ function tilesHtml(facts: Facts): string {
     tile(String(facts.merged.length), "fixes merged", "good"),
     tile(String(facts.skipped.length), "didn't make it", facts.skipped.length > 0 ? "bad" : ""),
     ...(facts.open.length > 0 ? [tile(String(facts.open.length), "still in flight", "mid")] : []),
-    tile(String(facts.needsPerson.length), "need a person", facts.needsPerson.length > 0 ? "mid" : ""),
+    ...(facts.needsPerson.length > 0 ? [tile(String(facts.needsPerson.length), "need a person", "mid")] : []),
     tile(arrow(facts.openIssues, num), "open issues", "pair"),
     coverageTile(facts.coverage),
     tile(gate, `gate on main${wasRed}`, facts.gate === "OK" ? greenTone : "bad"),
@@ -1564,7 +1839,15 @@ const HTML: Show = { text: textHtml, code: codeHtml, command: commandHtml, pr: p
 /** `s.note` and the intros are already HTML: the note comes from `show.text`, the rest is fixed text. */
 function sectionHtml(s: Section): string {
   const muted = (html: string | undefined): string => (html === undefined ? "" : `<p class="muted">${html}</p>`);
-  return `<h2>${escapeHtml(s.title)}</h2>${s.tables.map((t) => `${muted(t.intro)}${tableHtml(t.header, t.rows)}`).join("")}${muted(s.note)}`;
+  const body = `${s.tables.map((t) => `${muted(t.intro)}${tableHtml(t.header, t.rows)}${muted(t.outro)}`).join("")}${muted(s.note)}`;
+  if (s.fold === undefined) return `<h2>${escapeHtml(s.title)}</h2>${body}`;
+  return `<h2>${escapeHtml(s.title)}</h2><details${s.fold.open ? " open" : ""}><summary>${escapeHtml(s.fold.summary)}</summary>${body}</details>`;
+}
+
+function greetingHtml(facts: Facts): string {
+  const g = greeting(facts);
+  const details = g.details === "" ? "" : `<p class="muted">${textHtml(g.details)}</p>`;
+  return `<p class="headline">${textHtml(g.hello)}</p><p class="headline"><b>Your turn:</b> ${textHtml(g.turn)}</p>${details}`;
 }
 
 /** `MORNING_REPORT.html`: one self-contained page (inline CSS, no external files) with the same facts. */
@@ -1574,14 +1857,16 @@ export function renderHtml(facts: Facts, words: Words, replay = false): string {
   const notes = [`Scout: ${words.notes.scout}`, `Gatekeeper: ${words.notes.gatekeeper}`, `Builder: ${words.notes.builder}`];
   const small = smallPrint(facts, words).map((n) => `<p class="muted small">${textHtml(n)}</p>`);
   const next = facts.upNext.map((f) => `<li>${textHtml(idText(f))} · ${e(f.rule ?? f.kind)} · ${textHtml(f.title)}</li>`).join("");
+  const api = apiSection(facts, HTML);
   return [
     "<!doctype html>",
     `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`,
     `<title>${e(titleLine(facts).slice(2))}</title><style>${CSS}</style></head><body><main>`,
     warning ? `<div class="warn">${textHtml(warning.slice(2))}</div>` : "",
     `<h1>${e(titleLine(facts).slice(2))}</h1><p class="sub">${e(runLine(facts))}</p>`,
-    `<div class="tiles">${tilesHtml(facts)}</div><p class="headline">${textHtml(headline(facts))}</p>${replay ? `<p><a href="${REPLAY_HTML}">${WATCH}</a></p>` : ""}`,
+    `<div class="tiles">${tilesHtml(facts)}</div>${greetingHtml(facts)}${replay ? `<p><a href="${REPLAY_HTML}">${WATCH}</a></p>` : ""}`,
     `<h2>Crew notes</h2><div class="notes">${notes.map((n) => `<p>${textHtml(n)}</p>`).join("")}</div>`,
+    api === undefined ? "" : sectionHtml(api),
     `<h2>Hour by hour</h2>${barsHtml(facts.hours)}`,
     ...itemSections(facts, words, HTML).map(sectionHtml),
     `<h2>Up next tonight</h2>${next ? `<ul>${next}</ul>` : `<p class="muted">The queue is empty.</p>`}`,
@@ -1595,10 +1880,12 @@ export function renderHtml(facts: Facts, words: Words, replay = false): string {
 
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ ok: boolean; status: number }>;
 
-/** Headline plus the top 3 merged items, for Discord. */
+/** The greeting, the report's title, and the top 3 merged items, for Discord. */
 export function discordSummary(facts: Facts, words: Words): string {
+  const g = greeting(facts);
   const top = facts.merged.slice(0, 3).map((m) => `• ${m.id}: ${words.changed.get(m.id) ?? oneLine(m.title)}${m.prNumber === undefined ? "" : ` (#${m.prNumber})`}`);
-  const text = [`**${titleLine(facts).slice(2)}**`, headline(facts), ...(top.length > 0 ? ["Top merged:", ...top] : [])].join("\n");
+  const head = [g.hello, "", `**Your turn:** ${g.turn}`, "", `_${titleLine(facts).slice(2)}_`];
+  const text = [...head, ...(top.length > 0 ? ["Top merged:", ...top] : [])].join("\n");
   return text.length > DISCORD_MAX_CHARS ? `${text.slice(0, DISCORD_MAX_CHARS - 1)}…` : text;
 }
 
@@ -1626,15 +1913,21 @@ export async function postDiscord(text: string, env: NodeJS.ProcessEnv, fetchFn:
   }
 }
 
-/** `gh issue create --repo <targetRepo>` with the report as its body. Logs and swallows failures. */
-export async function postIssue(config: CrewConfig, facts: Facts, mdPath: string, runner: Runner, log?: EventLog): Promise<string | null> {
+/** `gh issue create --repo <targetRepo>` with `body` (already masked) in a temp file. Logs and swallows failures. */
+export async function postIssue(config: CrewConfig, facts: Facts, body: string, runner: Runner, log?: EventLog): Promise<string | null> {
+  let dir: string | undefined;
   try {
-    const url = await new GitHub(config, { runner }).createIssue({ title: titleLine(facts).slice(2), bodyFile: mdPath });
+    dir = mkdtempSync(join(tmpdir(), "nc-issue-"));
+    const bodyFile = join(dir, "body.md");
+    writeFileSync(bodyFile, body);
+    const url = await new GitHub(config, { runner }).createIssue({ title: titleLine(facts).slice(2), bodyFile });
     log?.event("reporter", "report_posted", `Posted the morning report as an issue: ${url}`, { data: { url } });
     return url;
   } catch (err) {
     log?.event("reporter", "report_post_failed", `Posting the morning report as an issue failed: ${errorText(err)}`);
     return null;
+  } finally {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -1666,6 +1959,8 @@ export interface ReportOptions extends Omit<WordOptions, "model" | "fallbackMode
   env?: NodeJS.ProcessEnv;
   fetch?: FetchLike;
   now?: () => Date;
+  /** How long the public API check may take in all; `API_CHECK_MS` by default. */
+  apiCheckMs?: number;
 }
 
 export interface ReportResult {
@@ -1728,13 +2023,20 @@ export async function writeReport(runDir: string, opts: ReportOptions): Promise<
   const markdownPath = join(runDir, REPORT_MD);
   const htmlPath = join(runDir, REPORT_HTML);
   const replay = replaySafely(runDir, facts, opts, items);
+  const md = (w: Words, issue = false): string => mask(renderMarkdown(facts, w, { replay, baseUrl: config.reportBaseUrl, issue }), env);
   const save = (w: Words): void => {
-    writeTextAtomic(markdownPath, mask(renderMarkdown(facts, w, replay), env));
+    writeTextAtomic(markdownPath, md(w));
     writeTextAtomic(htmlPath, mask(renderHtml(facts, w, replay), env));
   };
   save(templateWords(facts));
-  const gateNote = await addRedReasons(facts, config, opts.sonar, env);
-  const { words, note: wordsNote } = await reportWords(facts, { ...opts, model: config.models.reporter, fallbackModel: config.models.planner });
+  const runner = opts.runner ?? run;
+  const [gateNote, { words, note: wordsNote }, api] = await Promise.all([
+    addRedReasons(facts, config, opts.sonar, env),
+    reportWords(facts, { ...opts, model: config.models.reporter, fallbackModel: config.models.planner }),
+    checkPublicApi(facts.merged, { config, runner, ...(opts.apiCheckMs === undefined ? {} : { limitMs: opts.apiCheckMs }) }),
+  ]);
+  facts.apiChanges = api.changes;
+  facts.apiUnchecked = api.unchecked;
   const note = [gateNote, wordsNote].filter((n) => n !== "").join("; ");
   save(words);
   const trigger = opts.trigger ?? "run_end";
@@ -1744,7 +2046,7 @@ export async function writeReport(runDir: string, opts: ReportOptions): Promise<
   });
   // Once more, now that the log has the night's last scene: the Reporter's own work.
   if (replay) replaySafely(runDir, facts, opts, items);
-  if (config.report.postIssue) await postIssue(config, facts, markdownPath, opts.runner ?? run, opts.log);
+  if (config.report.postIssue) await postIssue(config, facts, md(words, true), runner, opts.log);
   await postDiscord(mask(discordSummary(facts, words), env), env, opts.fetch ?? defaultFetch, opts.log);
   return { markdownPath, htmlPath, facts, words };
 }

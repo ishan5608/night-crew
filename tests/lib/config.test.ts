@@ -81,6 +81,14 @@ describe("loadConfig", () => {
     expect(parseConfig(raw).requireVortex).toBe(false);
   });
 
+  it("defaults reportBaseUrl to empty, and takes only a URL", () => {
+    const raw = realConfig();
+    delete raw.reportBaseUrl;
+    expect(parseConfig(raw).reportBaseUrl).toBe("");
+    expect(parseConfig({ ...raw, reportBaseUrl: "https://nc.example.org/runs" }).reportBaseUrl).toBe("https://nc.example.org/runs");
+    expect(errorOf(() => parseConfig({ ...raw, reportBaseUrl: "runs/" })).fields).toEqual(["reportBaseUrl"]);
+  });
+
   it("reports unreadable or malformed files clearly", () => {
     expect(() => loadConfig(writeTemp("{ not json"))).toThrow(/Cannot read config/);
     expect(() => loadConfig(join(tmpdir(), "nc-missing-config.json"))).toThrow(ConfigError);

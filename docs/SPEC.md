@@ -453,13 +453,24 @@ Judged on: clear, useful, honest about failures, fun. The order puts what a pers
 Ran 21:58 to 05:47 (7 h 49 min) · 1 restart at 03:12, resumed in 54 s · spent $3.10 of $5.00
 
 ## Headline
-31 merged (28 confirmed closed by SonarQube, 3 with findings left). 2 more were already fixed by another merge.
-Open issues 214 → 183. Coverage 58.2% → 63.9%. Gate on main: passed at the end; Red for 22 min during the run.
+Good morning. While you slept, the crew merged 31 fixes and took SonarQube from 214 open issues to 183. The gate on main is green. It was Red for 22 min during the run.
+
+**Your turn:** 2 merged fixes changed the public API, 1 item needs a person, and 6 items didn't make it. Start with the first table.
+
+Of the merged fixes: 28 confirmed closed by SonarQube, 3 with findings left. 2 more were already fixed by another merge. Coverage 58.2% → 63.9%. 40 items tried.
+
+[Watch the night](<reportBaseUrl>/<run-id>/REPLAY.html) · [Open this report as a page](<reportBaseUrl>/<run-id>/MORNING_REPORT.html)
 
 ## Crew notes
 Scout: found 9 new issues at 02:00 after the big refactor.
 Gatekeeper: turned away 4 changes.
 Builder: longest fix 14 min (NC-030). Cheapest fix $0.02.
+
+## Look at these first (2)
+These passed every test and the SonarQube gate, and were merged. A check of the public API, run when this report was written, says they can break code that uses the library.
+
+| Item | What changed | PR | What a person should do |
+| NC-013 | In `boltons/strutils.py`: slugify removed | #30 | Put the old name back, or release it as a breaking change. |
 
 ## Hour by hour
 22h █████ 5   23h ████ 4   00h █████ 5   01h ███ 3   ...
@@ -468,12 +479,28 @@ Builder: longest fix 14 min (NC-030). Cheapest fix $0.02.
 | Item | Why | What a person should do |
 
 ## Didn't make it (6), and why
+Tirion and the Verifier disagree. One of them is wrong, and the crew didn't guess.
+
+| Item | The Verifier says | Tirion says | PR |
+| NC-018 | The diff makes `__ne__` call itself. | The method no longer calls itself. | #27 |
+
+Read both sides in the PR and decide who is right. If it's the Verifier, there is nothing to do. If it's Tirion, take the
+change by hand, or give the crew another try: `npm run requeue -- NC-018`
+
+SonarQube or a check said no.
+
 | Item | What went wrong | What a person should do |
 | NC-022 | SonarQube said no: tests cover 73.3% of the new code, the gate needs 80%. | See PR #29. Fix it by hand, or try again: `npm run requeue -- NC-022` |
 
 ## Merged (31)
+
+<details>
+<summary>All 31 merged fixes</summary>
+
 | Item | What changed | PR | Tries |
 | NC-014 | Split _format_rows (complexity 23 → 11) | #31 | 1 |
+
+</details>
 
 ## Up next tonight
 The next 10 items in the queue.
@@ -482,7 +509,18 @@ The next 10 items in the queue.
 Known failing checks, warnings, and which models Tirion used.
 ```
 
-- Every attempted item appears exactly once (merged, didn't make it, needs a person, or still in flight). Before saving,
+- The greeting is written by code from the facts. "Your turn" names only the counts above zero (public API changes, needs a
+  person, didn't make it, still in flight); with all of them zero it says "Nothing needs you. Go get a coffee." The line
+  under it leaves out parts that are zero or didn't change. The HTML tiles leave out "need a person" when it is 0. The
+  Discord summary and the GitHub issue start with the same greeting.
+- "Look at these first" is there only when it has rows: when the report is written, `publicApiProblems` runs for every
+  merge of the run, from the parent of its `mergeSha` to `mergeSha`, read-only in the target repo. The whole check stops
+  after 60 s; merges it couldn't check (commit not in the local repo, a failed check, no time left) are counted in the
+  small print. Those items stay in Merged, and the counts don't change.
+- "Merged" sits in a `<details>`, open for 10 merges or fewer.
+- With `reportBaseUrl` set, the Markdown links to the run's `REPLAY.html` and `MORNING_REPORT.html` there; without it the
+  replay link is relative. The HTML report always links relatively.
+- Every attempted item appears exactly once outside "Look at these first" (merged, didn't make it, needs a person, or still in flight). Before saving,
   check `merged + skipped + needsPerson + open == attempted`; if not, save anyway with a warning line at the top.
 - The merged count is split unless SonarQube confirmed every one: confirmed closed, findings left, not verified yet.
 - A merge that a later run made isn't this run's merge: the item was still in flight.
@@ -544,7 +582,8 @@ Exits 1 if total hours < 6, any gap > `maxGapMinutes`, or any item merged twice.
   "skipPaths": ["docs/**", "examples/**"],
   "flakyTests": [],
   "coverage": { "fileThreshold": 95, "minUncoveredLines": 10, "minGainPoints": 1, "maxQueued": 15 },
-  "report": { "postIssue": false }
+  "report": { "postIssue": false },
+  "reportBaseUrl": ""
 }
 ```
 

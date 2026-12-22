@@ -8,12 +8,16 @@ import { NO_CHANGE, tirionSummaryPath } from "../../src/agents/builder.js";
 import { disagreement, GATE_FAILED, TIMEOUT_REASON } from "../../src/agents/gatekeeper.js";
 import {
   adviceFor,
+  API_INTRO,
   buildFacts,
+  checkPublicApi,
   crewNotes,
+  DISAGREE_INTRO,
   discordSummary,
   duration,
   escapeHtml,
   gateFailureText,
+  greeting,
   headline,
   heartbeat,
   hourBarsLine,
@@ -36,6 +40,7 @@ import {
   reporterCaps,
   ruleCounts,
   runLine,
+  SAID_NO_INTRO,
   templateSentence,
   templateWords,
   writeReport,
@@ -49,7 +54,7 @@ import {
 } from "../../src/agents/reporter.js";
 import { ALREADY_FIXED, STALE_CLOSED, type SonarReader } from "../../src/agents/scout.js";
 import { parseConfig, type CrewConfig } from "../../src/lib/config.js";
-import type { RunResult } from "../../src/lib/exec.js";
+import type { RunOptions, RunResult } from "../../src/lib/exec.js";
 import { RunLog } from "../../src/lib/log.js";
 import type { ProviderFromModel } from "../../src/lib/omega.js";
 import { CrewStateStore, ItemStore } from "../../src/lib/state.js";
@@ -251,7 +256,16 @@ describe("the Markdown report", () => {
       "Ran 21:58 to 01:30 (3 h 32 min) · 1 restart at 23:59, resumed in 54 s · spent $1.32 of $5.00 (Tirion's estimate, covered by the Claude plan) · waited 32 min for the Claude plan quota",
     );
     expect(md).toContain(
-      "## Headline\n4 merged (1 confirmed closed by SonarQube, 3 not verified yet). Open issues 214 → 209. Coverage 58.2% → 58.9%. Gate on main: passed. Of 7 items tried: 1 didn't make it, 1 need a person, 1 still in flight.",
+      [
+        "## Headline",
+        "Good morning. While you slept, the crew merged 4 fixes and took SonarQube from 214 open issues to 209. The gate on main is green.",
+        "",
+        "**Your turn:** 1 item needs a person, 1 item didn't make it, and 1 item is still in flight. Start with the first table.",
+        "",
+        "Of the merged fixes: 1 confirmed closed by SonarQube, 3 not verified yet. Coverage 58.2% → 58.9%. 7 items tried.",
+        "",
+        "## Crew notes",
+      ].join("\n"),
     );
     expect(md).toContain("## Hour by hour\n21h · 0   22h ██ 2   23h █ 1   00h █ 1   01h · 0");
     expect(md).toContain("| NC-001 | Split _format_rows | [#31](https://github.com/ishan5608/boltons-nightcrew/pull/31) | 1 |");
@@ -290,7 +304,7 @@ describe("the Markdown report", () => {
   it("counts an item that only waits to merge as in flight, and leaves the section out when nothing is", () => {
     const waiting = buildFacts(runDir, patched("NC-007", { state: "GATE_PASSED" }));
     const md = renderMarkdown(waiting, templateWords(waiting));
-    expect(headline(waiting)).toContain("1 didn't make it, 1 need a person, 1 still in flight.");
+    expect(headline(waiting)).toContain("Your turn: 1 item needs a person, 1 item didn't make it, and 1 item is still in flight.");
     expect(sectionOf(md, "Still in flight")).toContain("PR [#35](https://github.com/ishan5608/boltons-nightcrew/pull/35) passed the gate; the next run resumes it.");
     const done = buildFacts(runDir, patched("NC-007", { state: "MERGED" }));
     expect(renderMarkdown(done, templateWords(done))).not.toContain("## Still in flight");
@@ -390,11 +404,12 @@ describe("what a person should do", () => {
       expect(res.words.source).toBe("model");
       const md = readFileSync(res.markdownPath, "utf8");
       const quoted = "Not self != other: it calls…";
-      expect(md).toContain(`| NC-005 | The Verifier rejected it: ${VERDICT} | Tirion's note: "${quoted}" Compare it with the Verifier's reason in PR ${LINK} and decide. |`);
+      expect(md).toContain(`| NC-005 | ${VERDICT} | ${quoted} | ${LINK} |`);
+      expect(md).toContain("give the crew another try: `npm run requeue -- NC-005`");
       expect(md).not.toContain("Use the brief's line");
       const html = readFileSync(res.htmlPath, "utf8");
       expect(html).toContain("The diff uses &lt;is False&gt; instead");
-      expect(html).toContain('in PR <a href="https://github.com/o/r/pull/102">#102</a> and decide.');
+      expect(html).toContain('<td><a href="https://github.com/o/r/pull/102">#102</a></td></tr>');
     });
 
     it("also when Tirion then stood by its change, with the note the log kept", () => {
@@ -402,8 +417,7 @@ describe("what a person should do", () => {
       addEvents({ agent: "builder", event: "skipped", item: "NC-005", data: { finalText: "The rejection was mistaken." } });
       const f = buildFacts(runDir, patched("NC-005", { ...PR, skipReason: NO_CHANGE }));
       const row = sectionOf(renderMarkdown(f, templateWords(f)), "Didn't make it");
-      expect(row).toContain(`The Verifier rejected it: ${VERDICT} Tirion then stood by its change.`);
-      expect(row).toContain('Tirion\'s note: "The rejection was mistaken."');
+      expect(row).toContain(`| NC-005 | ${VERDICT} | The rejection was mistaken. It then stood by its change. | ${LINK} |`);
     });
 
     it("but not when an earlier verdict was followed by another failure", () => {
@@ -875,7 +889,7 @@ describe("merged, confirmed and already fixed", () => {
     addEvents(verified("NC-002"), scan("2026-12-21T01:29:30+05:30"));
     const f = buildFacts(runDir, items);
     expect(f.mergeCheck).toEqual({ confirmed: 2, left: 2, unverified: 0 });
-    expect(headline(f)).toMatch(/^4 merged \(2 confirmed closed by SonarQube, 2 with findings left\)\. Open issues/);
+    expect(headline(f)).toContain(" Of the merged fixes: 2 confirmed closed by SonarQube, 2 with findings left. Coverage");
   });
 
   it("doesn't call a merge without a later analysis unfinished", () => {
@@ -890,7 +904,7 @@ describe("merged, confirmed and already fixed", () => {
     const closed = buildFacts(runDir, leftover("VERIFIED"));
     expect(closed.mergeCheck).toEqual({ confirmed: 4, left: 0, unverified: 0 });
     // Nothing to tell apart: only the count.
-    expect(headline(closed)).toMatch(/^4 merged\. Open issues/);
+    expect(headline(closed)).toContain(" Of the merged fixes: 4 confirmed closed by SonarQube. Coverage");
   });
 
   it("counts items another merge fixed once each, and not the ones the crew worked on", () => {
@@ -940,7 +954,7 @@ describe("a Red gate during the run", () => {
     );
     const res = await writeReport(runDir, opts({ sonar, modelAllowed: () => false }));
     const md = readFileSync(res.markdownPath, "utf8");
-    expect(md).toContain(`Gate on main: passed at the end; Red for 22 min during the run (${DUPLICATED}).`);
+    expect(md).toContain(`The gate on main is green. It was Red for 22 min during the run (${DUPLICATED}).\n\n**Your turn:**`);
     expect(md).toContain("Main still went Red for 22 min, and I'm not proud of it.");
     expect(readFileSync(res.htmlPath, "utf8")).toContain("gate on main (Red for 22 min)");
     expect(asked).toEqual([["/api/project_analyses/search", { project: config().sonar.targetProjectKey, category: "QUALITY_GATE", ps: 100 }]]);
@@ -1383,7 +1397,7 @@ describe("sharing", () => {
     const res = await writeReport(runDir, opts({ modelAllowed: () => false, log: new RunLog(runDir, RUN_ID, "Asia/Kolkata", { now }) }));
     const page = readFileSync(join(runDir, "REPLAY.html"), "utf8");
     expect(page).toContain("Wrote the morning report");
-    expect(sectionOf(readFileSync(res.markdownPath, "utf8"), "Headline")).toMatch(/still in flight\.\n\n\[Watch the night\]\(REPLAY\.html\)\n$/);
+    expect(sectionOf(readFileSync(res.markdownPath, "utf8"), "Headline")).toMatch(/7 items tried\.\n\n\[Watch the night\]\(REPLAY\.html\)\n$/);
     expect(readFileSync(res.htmlPath, "utf8")).toMatch(/<p class="headline">[^\n]*<\/p><p><a href="REPLAY\.html">Watch the night<\/a><\/p>\n<h2>Crew notes/);
   });
 
@@ -1402,7 +1416,7 @@ describe("sharing", () => {
     expect(posts).toHaveLength(1);
     expect(posts[0]?.url).toBe(HOOK);
     const content = (JSON.parse(posts[0]?.body ?? "{}") as { content: string }).content;
-    expect(content).toContain("4 merged (1 confirmed");
+    expect(content).toMatch(/^Good morning\. While you slept, the crew merged 4 fixes .*\n\n\*\*Your turn:\*\* 1 item needs a person/);
     expect(content.split("\n").filter((l) => l.startsWith("•"))).toHaveLength(3);
     expect(events().at(-1)?.event).toBe("discord_posted");
 
@@ -1432,15 +1446,22 @@ describe("sharing", () => {
 
   it("posts the report as an issue in the target repo when report.postIssue is set", async () => {
     const calls: string[][] = [];
+    const bodies: string[] = [];
     const runner = async (cmd: string[]): Promise<RunResult> => {
       calls.push(cmd);
+      bodies.push(readFileSync(cmd[6] ?? "", "utf8"));
       return { code: 0, stdout: "https://github.com/ishan5608/boltons-nightcrew/issues/9\n", stderr: "", timedOut: false, durationMs: 1 };
     };
-    const cfg = config({ report: { postIssue: true } });
-    const res = await writeReport(runDir, opts({ config: cfg, runner, modelAllowed: () => false }));
+    const cfg = config({ report: { postIssue: true }, reportBaseUrl: "https://nc.example.org/runs/" });
+    await writeReport(runDir, opts({ config: cfg, runner, modelAllowed: () => false }));
     expect(calls).toEqual([
-      ["gh", "issue", "create", "--title", "Night Crew morning report · night of Dec 20 to 21", "--body-file", res.markdownPath, "--repo", "ishan5608/boltons-nightcrew"],
+      ["gh", "issue", "create", "--title", "Night Crew morning report · night of Dec 20 to 21", "--body-file", expect.any(String), "--repo", "ishan5608/boltons-nightcrew"],
     ]);
+    // The issue starts with the greeting, links to the pages, and its temp file is gone.
+    expect(bodies[0]).toMatch(/^Good morning\. While you slept, the crew merged 4 fixes/);
+    expect(bodies[0]).not.toContain("# Night Crew morning report");
+    expect(bodies[0]).toContain(`[Watch the night](https://nc.example.org/runs/${RUN_ID}/REPLAY.html)`);
+    expect(existsSync(calls[0]?.[6] ?? "")).toBe(false);
     expect(events().at(-1)).toMatchObject({ event: "report_posted", data: { url: "https://github.com/ishan5608/boltons-nightcrew/issues/9" } });
 
     const failing = async (): Promise<RunResult> => ({ code: 1, stdout: "", stderr: "no auth", timedOut: false, durationMs: 1 });
@@ -1596,6 +1617,267 @@ describe("npm run report", () => {
     } finally {
       rmSync(empty, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the morning report as a handover", () => {
+  const fact = (id: string, patch: Partial<ItemFact> = {}): ItemFact => ({ id, title: "t", kind: "smell", state: "MERGED", tries: 1, costUsd: 0, ...patch });
+  const PR31 = "[#31](https://github.com/ishan5608/boltons-nightcrew/pull/31)";
+
+  describe("the greeting", () => {
+    it("names only what waits for a person, with the numbers from the facts", () => {
+      const f = { ...buildFacts(runDir, items), apiChanges: [{ id: "NC-001", problems: ["p"] }, { id: "NC-004", problems: ["p"] }] };
+      expect(greeting(f)).toEqual({
+        hello: "Good morning. While you slept, the crew merged 4 fixes and took SonarQube from 214 open issues to 209. The gate on main is green.",
+        turn: "2 merged fixes changed the public API, 1 item needs a person, 1 item didn't make it, and 1 item is still in flight. Start with the first table.",
+        details: "Of the merged fixes: 1 confirmed closed by SonarQube, 3 not verified yet. Coverage 58.2% → 58.9%. 7 items tried.",
+      });
+    });
+
+    it("tells a person to get a coffee when nothing needs them, and leaves out what is zero or didn't change", () => {
+      const base = buildFacts(runDir, items);
+      const f = { ...base, skipped: [], needsPerson: [], open: [], mergeCheck: { confirmed: 4, left: 0, unverified: 0 }, coverage: { first: 58.2, last: 58.2 } };
+      expect(greeting(f).turn).toBe("Nothing needs you. Go get a coffee.");
+      expect(greeting(f).details).toBe("Of the merged fixes: 4 confirmed closed by SonarQube. 7 items tried.");
+      const md = renderMarkdown(f, templateWords(f));
+      expect(md).toContain("**Your turn:** Nothing needs you. Go get a coffee.\n");
+      const html = renderHtml(f, templateWords(f));
+      expect(html).toContain('<p class="headline"><b>Your turn:</b> Nothing needs you. Go get a coffee.</p>');
+      expect(html).not.toContain("need a person</span>");
+    });
+
+    it("says plainly when nothing merged", () => {
+      const base = buildFacts(runDir, items);
+      const f = { ...base, merged: [], mergeCheck: { confirmed: 0, left: 0, unverified: 0 } };
+      expect(greeting(f).hello).toBe("Good morning. Nothing merged while you slept. SonarQube went from 214 open issues to 209. The gate on main is green.");
+      expect(greeting({ ...f, dryRun: true, openIssues: null, gate: null }).hello).toBe("Good morning. This was a dry run, so nothing merged.");
+      expect(renderMarkdown(f, templateWords(f))).not.toMatch(/merged 0/);
+      const worse = { ...base, openIssues: { first: 200, last: 203 } };
+      expect(greeting(worse).hello).toBe("Good morning. While you slept, the crew merged 4 fixes. SonarQube went from 200 open issues to 203. The gate on main is green.");
+    });
+
+    it.each([
+      ["apiChanges", "1 merged fix changed the public API", "3 merged fixes changed the public API"],
+      ["needsPerson", "1 item needs a person", "3 items need a person"],
+      ["skipped", "1 item didn't make it", "3 items didn't make it"],
+      ["open", "1 item is still in flight", "3 items are still in flight"],
+    ] as const)("names %s alone", (key, one, three) => {
+      const none = { ...buildFacts(runDir, items), apiChanges: [], needsPerson: [], skipped: [], open: [] };
+      const list = (n: number) => Array.from({ length: n }, (_, i) => (key === "apiChanges" ? { id: `NC-00${i}`, problems: ["p"] } : fact(`NC-00${i}`)));
+      expect(greeting({ ...none, [key]: list(1) }).turn).toBe(`${one}. Start with the first table.`);
+      expect(greeting({ ...none, [key]: list(3) }).turn).toBe(`${three}. Start with the first table.`);
+    });
+
+    it("opens the Discord summary", () => {
+      const f = buildFacts(runDir, items);
+      expect(discordSummary(f, templateWords(f)).split("\n").slice(0, 3)).toEqual([greeting(f).hello, "", `**Your turn:** ${greeting(f).turn}`]);
+    });
+  });
+
+  describe("Look at these first", () => {
+    const SHAS: Record<string, string> = { "NC-001": "aaaa111", "NC-002": "bbbb222", "NC-003": "cccc333", "NC-004": "dddd444" };
+    const withShas = (): WorkItem[] => items.map((i) => (SHAS[i.id] === undefined ? i : { ...i, mergeSha: SHAS[i.id] }));
+    const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "", timedOut: false, durationMs: 1 });
+    type Py = (input: string) => Promise<RunResult>;
+
+    /** A fake target repo: `cccc333` isn't in it; each file's content names the commit, so the fake script can answer per merge. */
+    function repo(changes: Record<string, { path: string; change: string }[]>, python?: Py) {
+      const calls: { cmd: string[]; opts: RunOptions }[] = [];
+      const runner = async (cmd: string[], o: RunOptions): Promise<RunResult> => {
+        calls.push({ cmd, opts: o });
+        const [prog, sub] = cmd;
+        if (prog === "python") return python ? python(o.input ?? "") : answer(o.input ?? "");
+        if (cmd.some((a) => a.startsWith("cccc333"))) return { code: 128, stdout: "", stderr: "fatal: bad revision", timedOut: false, durationMs: 1 };
+        if (sub === "diff") return ok("3\t1\tboltons/a.py\n2\t0\ttests/test_a.py\n");
+        if (sub === "ls-tree") return ok(`${cmd.at(-1) ?? ""}\n`);
+        if (sub === "cat-file") return ok(`# ${cmd.at(-1) ?? ""}\n`);
+        return { code: 1, stdout: "", stderr: `unexpected ${cmd.join(" ")}`, timedOut: false, durationMs: 1 };
+      };
+      const answer = async (input: string): Promise<RunResult> => {
+        const after = (JSON.parse(input) as { files: { after: string }[] }).files[0]?.after ?? "";
+        return ok(JSON.stringify({ changes: changes[after.slice(2, after.indexOf(":"))] ?? [] }));
+      };
+      return { runner, calls };
+    }
+
+    const TWO = {
+      aaaa111: [
+        { path: "boltons/a.py", change: "f removed" },
+        { path: "boltons/a.py", change: "g(x → y)" },
+      ],
+      dddd444: [{ path: "boltons/a.py", change: "h removed" }],
+    };
+
+    it("lists the merges that changed the public API right after the crew notes, read-only, and still in Merged", async () => {
+      const { runner, calls } = repo(TWO);
+      const res = await writeReport(runDir, opts({ items: withShas(), runner, modelAllowed: () => false }));
+      expect(res.facts.apiChanges.map((c) => c.id)).toEqual(["NC-001", "NC-004"]);
+      expect(res.facts.apiUnchecked).toBe(1);
+      const md = readFileSync(res.markdownPath, "utf8");
+      const section = sectionOf(md, "Look at these first");
+      expect(section).toContain(`Look at these first (2)\n${API_INTRO}\n\n| Item | What changed | PR | What a person should do |`);
+      expect(section).toContain(
+        `| NC-001 | In \`boltons/a.py\`: f removed; In \`boltons/a.py\`: g(x → y) | ${PR31} | Put the old name back, or release it as a breaking change. |`,
+      );
+      expect(section).toContain("| NC-004 | In `boltons/a.py`: h removed |");
+      expect(md.indexOf("## Crew notes")).toBeLessThan(md.indexOf("## Look at these first"));
+      expect(md.indexOf("## Look at these first")).toBeLessThan(md.indexOf("## Hour by hour"));
+      expect(md).toContain("**Your turn:** 2 merged fixes changed the public API, 1 item needs a person,");
+      expect(md).toContain("## Merged (4)");
+      expect(md).toContain("1 merge wasn't checked for public API changes: the commit isn't in the local repo, or the check couldn't run in time.");
+      const html = readFileSync(res.htmlPath, "utf8");
+      expect(html).toMatch(/<\/div>\n<h2>Look at these first \(2\)<\/h2><p class="muted">These passed every test/);
+      expect(html).toContain("<code>boltons/a.py</code>: f removed");
+      // Only reads, in the target repo; test files are left out of the check.
+      expect(calls.every((c) => c.opts.cwd === "/nowhere")).toBe(true);
+      expect(calls.map((c) => c.cmd[1]).filter((s) => !["diff", "ls-tree", "cat-file", "-I"].includes(s ?? ""))).toEqual([]);
+      expect(calls.some((c) => c.cmd.join(" ").includes("tests/test_a.py") && c.cmd[1] !== "diff")).toBe(false);
+      expect(calls.find((c) => c.cmd[1] === "diff")?.cmd.slice(-2)).toEqual(["aaaa111^", "aaaa111"]);
+    });
+
+    it("lists every attempted item exactly once outside it", async () => {
+      const { runner } = repo(TWO);
+      const res = await writeReport(runDir, opts({ items: withShas(), runner, modelAllowed: () => false }));
+      const md = readFileSync(res.markdownPath, "utf8");
+      const rows = (s: string): string[] => s.split("\n").filter((l) => l.startsWith("| NC-")).map((l) => l.split(" | ")[0]?.slice(2) ?? "");
+      const outside = md.split("\n## ").filter((s) => !s.startsWith("Look at these first") && !s.startsWith("What it fixed"));
+      expect(outside.flatMap(rows).sort()).toEqual(["NC-001", "NC-002", "NC-003", "NC-004", "NC-005", "NC-006", "NC-007"]);
+      expect(rows(sectionOf(md, "Look at these first"))).toEqual(["NC-001", "NC-004"]);
+    });
+
+    it("has no section and no small print when no merge changed the public API", async () => {
+      const { runner } = repo({});
+      const res = await writeReport(runDir, opts({ items: withShas().map((i) => (i.id === "NC-003" ? { ...i, mergeSha: "eeee555" } : i)), runner, modelAllowed: () => false }));
+      expect(res.facts).toMatchObject({ apiChanges: [], apiUnchecked: 0 });
+      const md = readFileSync(res.markdownPath, "utf8");
+      expect(md).not.toContain("Look at these first");
+      expect(md).not.toContain("checked for public API changes");
+      expect(md).not.toContain("changed the public API");
+    });
+
+    it("counts merges without a commit as unchecked and never calls git for them", async () => {
+      const { runner, calls } = repo(TWO);
+      const res = await writeReport(runDir, opts({ items: patched("NC-001", { mergeSha: "--output=/tmp/x" }), runner, modelAllowed: () => false }));
+      expect(res.facts.apiUnchecked).toBe(4);
+      expect(calls).toEqual([]);
+      expect(readFileSync(res.markdownPath, "utf8")).toContain("4 merges weren't checked for public API changes");
+    });
+
+    it("counts a check that fails as unchecked", async () => {
+      const failing: Py = async () => ({ code: 1, stdout: "", stderr: "SyntaxError", timedOut: false, durationMs: 1 });
+      const { runner } = repo(TWO, failing);
+      const res = await writeReport(runDir, opts({ items: withShas(), runner, modelAllowed: () => false }));
+      expect(res.facts).toMatchObject({ apiChanges: [], apiUnchecked: 4 });
+    });
+
+    it("gives up on a slow check after its time, and writes the report anyway", async () => {
+      const hanging: Py = () => new Promise(() => undefined);
+      const { runner } = repo(TWO, hanging);
+      const started = Date.now();
+      const res = await writeReport(runDir, opts({ items: withShas(), runner, modelAllowed: () => false, apiCheckMs: 50 }));
+      expect(Date.now() - started).toBeLessThan(2000);
+      expect(res.facts).toMatchObject({ apiChanges: [], apiUnchecked: 4 });
+      expect(readFileSync(res.markdownPath, "utf8")).toContain("4 merges weren't checked");
+    });
+
+    it("gives no command more time than is left, and starts none after the time is up", async () => {
+      const calls: RunOptions[] = [];
+      const slow = async (_cmd: string[], o: RunOptions): Promise<RunResult> => {
+        calls.push(o);
+        await new Promise((r) => setTimeout(r, 40));
+        return ok("");
+      };
+      const merged = [fact("NC-001", { mergeSha: "aaaa111" }), fact("NC-002", { mergeSha: "bbbb222" })];
+      const cfg = { pythonCmd: ["python"], targetDir: "/nowhere", testDir: "tests" };
+      expect(await checkPublicApi(merged, { config: cfg, runner: slow, limitMs: 20 })).toEqual({ changes: [], unchecked: 2 });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.timeoutMs).toBeLessThanOrEqual(20);
+    });
+  });
+
+  describe("Didn't make it", () => {
+    const disputed = fact("NC-021", { state: "SKIPPED", reason: "v", prNumber: 50, dispute: { verifier: "It breaks the loop.", tirion: "The loop still ends." } });
+    const plain = fact("NC-022", { state: "SKIPPED", reason: "tests failed (exit 1): boom" });
+    const withSkipped = (skipped: ItemFact[]): Facts => ({ ...buildFacts(runDir, items), skipped });
+
+    it("puts the disagreements first, and says once what to do about them", () => {
+      const f = withSkipped([plain, disputed, { ...disputed, id: "NC-023", dispute: { verifier: "No.", tirion: "" } }]);
+      const section = sectionOf(renderMarkdown(f, templateWords(f)), "Didn't make it");
+      expect(section.indexOf(DISAGREE_INTRO)).toBeGreaterThan(0);
+      expect(section.indexOf(DISAGREE_INTRO)).toBeLessThan(section.indexOf(SAID_NO_INTRO));
+      expect(section).toContain("| Item | The Verifier says | Tirion says | PR |\n");
+      expect(section).toContain("| NC-021 | It breaks the loop. | The loop still ends. | #50 |");
+      expect(section).toContain("| NC-023 | No. | (no note) | #50 |");
+      expect(section.split("npm run requeue")).toHaveLength(3);
+      expect(section).toContain("give the crew another try: `npm run requeue -- NC-021 NC-023`\n\nSonarQube or a check said no.");
+      expect(section).toContain("| NC-022 | tests failed (exit 1): boom | Decide whether");
+      expect(section).toMatch(/^Didn't make it \(3\), and why\n/);
+      const html = renderHtml(f, templateWords(f));
+      expect(html).toContain("<th>The Verifier says</th><th>Tirion says</th><th>PR</th></tr>");
+      expect(html).toContain('give the crew another try: <code class="cmd">npm run requeue -- <span class="id">NC-021</span> <span class="id">NC-023</span></code></p>');
+      expect(html.indexOf(DISAGREE_INTRO)).toBeLessThan(html.indexOf(SAID_NO_INTRO));
+    });
+
+    it("shows each group alone", () => {
+      const only = withSkipped([disputed]);
+      const a = sectionOf(renderMarkdown(only, templateWords(only)), "Didn't make it");
+      expect(a).toContain(DISAGREE_INTRO);
+      expect(a).not.toContain(SAID_NO_INTRO);
+      const other = withSkipped([plain]);
+      const b = sectionOf(renderMarkdown(other, templateWords(other)), "Didn't make it");
+      expect(b).toContain(`${SAID_NO_INTRO}\n\n| Item | What went wrong | What a person should do |`);
+      expect(b).not.toContain(DISAGREE_INTRO);
+      expect(renderHtml(other, templateWords(other))).not.toContain("The Verifier says");
+    });
+  });
+
+  describe("the merged table", () => {
+    const withMerged = (n: number): Facts => {
+      const merged = Array.from({ length: n }, (_, i) => fact(`NC-${100 + i}`));
+      return { ...buildFacts(runDir, items), merged, mergeCheck: { confirmed: n, left: 0, unverified: 0 } };
+    };
+
+    it.each([
+      [10, "<details open>", "<details open>"],
+      [11, "<details>", "<details>"],
+    ])("with %i merges goes in %s, in Markdown and HTML", (n, md, html) => {
+      const f = withMerged(n);
+      const section = sectionOf(renderMarkdown(f, templateWords(f)), "Merged");
+      expect(section).toMatch(new RegExp(`^Merged \\(${n}\\)\\n\\n${md}\\n<summary>All ${n} merged fixes</summary>\\n\\n\\| Item \\| What changed`));
+      expect(section).toContain(`| NC-${99 + n} | t | - | 1 |\n\n</details>`);
+      expect(renderHtml(f, templateWords(f))).toContain(`<h2>Merged (${n})</h2>${html}<summary>All ${n} merged fixes</summary><table>`);
+    });
+
+    it("has no details without merges, and says 'the one' for one", () => {
+      const none = withMerged(0);
+      expect(sectionOf(renderMarkdown(none, templateWords(none)), "Merged")).toBe("Merged (0)\nNothing merged tonight.\n");
+      const one = withMerged(1);
+      expect(renderMarkdown(one, templateWords(one))).toContain("<summary>The one merged fix</summary>");
+    });
+  });
+
+  describe("links", () => {
+    it("point to reportBaseUrl when it is set, and stay relative when it isn't", () => {
+      const f = buildFacts(runDir, items);
+      const w = templateWords(f);
+      const base = `https://nc.example.org/runs/${RUN_ID}`;
+      expect(renderMarkdown(f, w, { replay: true, baseUrl: "https://nc.example.org/runs//" })).toContain(
+        `\n\n[Watch the night](${base}/REPLAY.html) · [Open this report as a page](${base}/MORNING_REPORT.html)\n\n## Crew notes`,
+      );
+      expect(renderMarkdown(f, w, { baseUrl: "https://nc.example.org/runs" })).toContain(`\n\n[Open this report as a page](${base}/MORNING_REPORT.html)\n\n`);
+      const plain = renderMarkdown(f, w, { replay: true });
+      expect(plain).toContain("\n\n[Watch the night](REPLAY.html)\n\n## Crew notes");
+      expect(plain).not.toContain("Open this report as a page");
+      expect(renderMarkdown(f, w, { replay: true, issue: true })).not.toContain("Watch the night");
+      expect(renderHtml(f, w, true)).toContain('<a href="REPLAY.html">Watch the night</a>');
+    });
+
+    it("come from the config in the written report", async () => {
+      const res = await writeReport(runDir, opts({ config: config({ reportBaseUrl: "https://nc.example.org" }), modelAllowed: () => false }));
+      expect(readFileSync(res.markdownPath, "utf8")).toContain(`[Open this report as a page](https://nc.example.org/${RUN_ID}/MORNING_REPORT.html)`);
+      expect(readFileSync(res.htmlPath, "utf8")).not.toContain("nc.example.org");
+    });
   });
 });
 
