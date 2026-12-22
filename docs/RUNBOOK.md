@@ -46,6 +46,16 @@ Reading the log is fine, even from your phone. Changing, answering or restarting
 
 ## The pull-the-plug test, the way judges do it
 
+First check that there is work: `npm run scout` must show at least 5 queued items, or the crew refuses to start. To bring back
+the eight fixes the old Verifier wrongly turned down:
+
+```bash
+npm run requeue -- NC-018 NC-036 NC-072 NC-076 NC-083 NC-097 NC-098 NC-116
+```
+
+Keep about 10 items for the judges, who run this test with the finalists. The free Gemini quota (500 calls a day) resets at
+1:30 PM IST.
+
 1. Start `npm run crew`.
 2. Wait until the log shows `tirion_start` (Tirion is mid-fix).
 3. Close the terminal window (don't press Ctrl+C politely).

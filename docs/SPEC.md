@@ -524,12 +524,12 @@ Exits 1 if total hours < 6, any gap > `maxGapMinutes`, or any item merged twice.
   "stopAfterFailures": 10,
   "scoutIntervalMinutes": 30,
   "minMinutesPerItem": 0,
-  "minQueueToStart": 20,
+  "minQueueToStart": 5,
   "maxGapMinutes": 10,
   "skipRules": [],
   "skipPaths": ["docs/**", "examples/**"],
   "flakyTests": [],
-  "coverage": { "fileThreshold": 80, "minUncoveredLines": 10, "minGainPoints": 1, "maxQueued": 15 },
+  "coverage": { "fileThreshold": 95, "minUncoveredLines": 10, "minGainPoints": 1, "maxQueued": 15 },
   "report": { "postIssue": false }
 }
 ```
