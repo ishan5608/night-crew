@@ -45,6 +45,7 @@ function deps(issues: SonarIssue[], existing: WorkItem[] = []): { deps: CliDeps;
       out: (line) => lines.push(line),
       crew: async () => 0,
       report: async () => 0,
+      requeue: async () => 0,
     },
   };
 }
@@ -92,6 +93,17 @@ describe("cli", () => {
     };
     expect(await main(["report", "2026-12-20-2158"], d)).toBe(4);
     expect(seen).toEqual([["2026-12-20-2158"]]);
+  });
+
+  it("passes ids to requeue and returns its exit code", async () => {
+    const { deps: d } = deps([]);
+    const seen: (readonly string[])[] = [];
+    d.requeue = async (argv) => {
+      seen.push(argv);
+      return 1;
+    };
+    expect(await main(["requeue", "NC-060", "NC-072"], d)).toBe(1);
+    expect(seen).toEqual([["NC-060", "NC-072"]]);
   });
 
   it("formats an empty report", () => {

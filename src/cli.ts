@@ -7,6 +7,7 @@ import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.j
 import { Git } from "./lib/git.js";
 import { SonarClient } from "./lib/sonar.js";
 import { readJson } from "./lib/state.js";
+import { requeueMain } from "./requeue.js";
 import type { CrewState, ItemKind, WorkItem } from "./lib/types.js";
 
 export const ITEMS_PATH = "state/items.json";
@@ -23,6 +24,8 @@ export interface CliDeps {
   crew: (argv: readonly string[]) => Promise<number>;
   /** `report [run-id]`: (re)write the morning report; returns the exit code. */
   report: (argv: readonly string[]) => Promise<number>;
+  /** `requeue <id>...`: another try for SKIPPED or NEEDS_PERSON items; returns the exit code. */
+  requeue: (argv: readonly string[]) => Promise<number>;
 }
 
 export const defaultDeps: CliDeps = {
@@ -33,6 +36,7 @@ export const defaultDeps: CliDeps = {
   out: (line) => console.log(line),
   crew: (argv) => crewMain(argv),
   report: (argv) => reportMain(argv),
+  requeue: (argv) => requeueMain(argv),
 };
 
 function itemLine(item: WorkItem): string {
@@ -73,8 +77,9 @@ export async function main(argv: readonly string[], deps: CliDeps = defaultDeps)
   }
   if (command === "crew") return deps.crew(argv.slice(1));
   if (command === "report") return deps.report(argv.slice(1));
+  if (command === "requeue") return deps.requeue(argv.slice(1));
   deps.out(
-    `usage: tsx src/cli.ts scout | crew [--hours N] [--max-items N] [--dry-run] [--new-run] | report [run-id]   (unknown command: ${command ?? "none"})`,
+    `usage: tsx src/cli.ts scout | crew [--hours N] [--max-items N] [--dry-run] [--new-run] | report [run-id] | requeue <id>...   (unknown command: ${command ?? "none"})`,
   );
   return 2;
 }

@@ -10,7 +10,7 @@ import type { AnalysisInfo, FileCoverage, GateStatus, IssueState, ProjectMeasure
 import { filePathOf, trimTrailingSlashes } from "../lib/sonar.js";
 import { nowIso } from "../lib/time.js";
 import type { Runner } from "../lib/tirion.js";
-import type { CrewState, ItemKind, ItemState, MetricsSnapshot, WorkItem } from "../lib/types.js";
+import type { CrewState, Finding, ItemKind, ItemState, MetricsSnapshot, WorkItem } from "../lib/types.js";
 
 /** The parts of `SonarClient` the Scout uses (a fake in tests). */
 export interface SonarReader {
@@ -19,6 +19,8 @@ export interface SonarReader {
   fileCoverage(projectKey: string): Promise<FileCoverage[]>;
   projectMeasures(projectKey: string): Promise<ProjectMeasures>;
   qualityGate(opts: { projectKey: string }): Promise<GateStatus>;
+  /** Without it, findings a merge left open stay with the merged item. */
+  lastAnalysis?(projectKey: string): Promise<AnalysisInfo | null>;
 }
 
 /** The parts of `ItemStore` the Scout uses. */
@@ -42,8 +44,11 @@ export interface ScanOptions {
   log?: RunLog;
   runDir?: string;
   now?: () => Date;
-  /** Reads the target's sources for the public-parameter check; without it those findings are queued. */
-  git?: Pick<Git, "showFile">;
+  /**
+   * Reads the target's sources for the public-parameter check; without it those findings are queued. `fetch` and
+   * `mergeBase` tell whether an analysed commit the crew didn't merge itself contains an item's merge.
+   */
+  git?: Pick<Git, "showFile"> & Partial<Pick<Git, "fetch" | "mergeBase">>;
   /** Runs the public API script (`exec.run` by default). */
   runner?: Runner;
 }
@@ -56,7 +61,7 @@ export interface ScanResult {
 
 /** A work item before it gets an id and timestamps. */
 export type Draft = Pick<WorkItem, "kind" | "title" | "sonarKeys" | "file" | "priority" | "state"> &
-  Partial<Pick<WorkItem, "rule" | "severity" | "message" | "lines" | "coverageBefore" | "needsPersonReason">>;
+  Partial<Pick<WorkItem, "rule" | "severity" | "message" | "lines" | "coverageBefore" | "needsPersonReason" | "findings" | "leftoverFrom" | "retryOf" | "refreshedAt">>;
 
 const COMPLEXITY_RULE = "python:S3776";
 const PARAMETER_NAME_RULE = "python:S117";
@@ -149,6 +154,20 @@ function rangeOf(f: { line?: number; textRange?: { startLine: number; endLine: n
   return f.line === undefined ? undefined : [f.line, f.line];
 }
 
+/** What an issue, a hotspot and a re-read issue have in common. */
+type Located = { key: string; message?: string } & Parameters<typeof rangeOf>[0];
+
+function findingOf(f: Located): Finding {
+  const line = rangeOf(f)?.[0];
+  return { key: f.key, ...(line === undefined ? {} : { line }), ...(f.message === undefined ? {} : { message: f.message }) };
+}
+
+/** Which older item this one continues, for the log and the report; undefined for an ordinary item. */
+export function originOf(item: Pick<WorkItem, "leftoverFrom" | "retryOf">): string | undefined {
+  if (item.retryOf !== undefined) return `retry of ${item.retryOf}`;
+  return item.leftoverFrom === undefined ? undefined : `left over from ${item.leftoverFrom}`;
+}
+
 function shorten(text: string): string {
   return text.length <= TITLE_MAX ? text : `${text.slice(0, TITLE_MAX - 1)}…`;
 }
@@ -182,6 +201,7 @@ function issueGroupDraft(group: SonarIssue[], config: CrewConfig, reasons: Perso
     kind,
     title: titleOf(file, lines, first.message, first.rule),
     sonarKeys: group.map((i) => i.key),
+    findings: group.map(findingOf),
     rule: first.rule,
     file,
     priority: priorityOf(kind, severity),
@@ -241,16 +261,27 @@ export function issueDrafts(
   return groupIssues(freshIssues(issues, config, known), config, reasons).map((g) => issueGroupDraft(g, config, reasons));
 }
 
-/** Keys of `issues` (all in `file`) that are in a public function's signature on `origin/main`. */
-async function publicParameterKeys(opts: ScanOptions, git: Pick<Git, "showFile">, file: string, issues: readonly SonarIssue[]): Promise<string[]> {
-  const source = await git.showFile("origin/main", file);
-  if (source === null) throw new Error("origin/main has no such file");
+/** Where the public-parameter check reads the sources. */
+interface SourceRef {
+  git: Pick<Git, "showFile">;
+  ref: string;
+}
+
+/** Keys of `issues` (all in `file`) that are in a public function's signature at `ref`. */
+async function publicParameterKeys(opts: ScanOptions, { git, ref }: SourceRef, file: string, issues: readonly SonarIssue[]): Promise<string[]> {
+  const source = await git.showFile(ref, file);
+  if (source === null) throw new Error(`${ref} has no such file`);
   const owners = await signatureOwners({ config: opts.config, runner: opts.runner ?? run }, source, issues.map(startLine));
   return issues.filter((i) => owners.has(startLine(i))).map((i) => i.key);
 }
 
 /** S117 findings on public parameters need a person. A file that can't be checked is queued: the rule checks still guard it. */
-async function publicParameterReasons(opts: ScanOptions, issues: readonly SonarIssue[], known: ReadonlySet<string>): Promise<PersonReasons> {
+async function publicParameterReasons(
+  opts: ScanOptions,
+  issues: readonly SonarIssue[],
+  known: ReadonlySet<string>,
+  ref = "origin/main",
+): Promise<PersonReasons> {
   const reasons = new Map<string, string>();
   if (opts.git === undefined) return reasons;
   const byFile = new Map<string, SonarIssue[]>();
@@ -260,7 +291,7 @@ async function publicParameterReasons(opts: ScanOptions, issues: readonly SonarI
   }
   for (const [file, inFile] of byFile) {
     try {
-      for (const key of await publicParameterKeys(opts, opts.git, file, inFile)) reasons.set(key, PUBLIC_PARAMETER_REASON);
+      for (const key of await publicParameterKeys(opts, { git: opts.git, ref }, file, inFile)) reasons.set(key, PUBLIC_PARAMETER_REASON);
     } catch (err) {
       const error = (err instanceof Error ? err.message : String(err)).slice(0, 300);
       opts.log?.event("scout", "warn", `Could not check ${file} for public parameters, queueing its findings: ${error}`, { data: { level: "warn", error } });
@@ -278,6 +309,7 @@ function hotspotDraft(h: SonarHotspot, config: CrewConfig): Draft {
     kind: "hotspot",
     title: titleOf(file, lines, h.message, h.ruleKey),
     sonarKeys: [h.key],
+    findings: [findingOf(h)],
     file,
     priority: priorityOf("hotspot", severity),
     state: reason === undefined ? "QUEUED" : "NEEDS_PERSON",
@@ -297,9 +329,21 @@ export function hotspotDrafts(hotspots: readonly SonarHotspot[], config: CrewCon
     .map((h) => hotspotDraft(h, config));
 }
 
-function isLowCoverage(f: FileCoverage, config: CrewConfig): f is FileCoverage & { coverage: number; uncoveredLines: number } {
+export function isLowCoverage(f: FileCoverage, config: CrewConfig): f is FileCoverage & { coverage: number; uncoveredLines: number } {
   if (f.coverage === null || f.uncoveredLines === null) return false;
   return f.coverage < config.coverage.fileThreshold && f.uncoveredLines >= config.coverage.minUncoveredLines;
+}
+
+export function coverageDraft(f: FileCoverage): Draft {
+  return {
+    kind: "coverage",
+    title: shorten(`Raise test coverage of ${f.path} (${f.coverage}%, ${f.uncoveredLines} lines uncovered)`),
+    sonarKeys: [],
+    file: f.path,
+    coverageBefore: f.coverage ?? 0,
+    priority: KIND_PRIORITY.coverage,
+    state: "QUEUED",
+  };
 }
 
 /** Low-coverage files, one item per file, at most `coverage.maxQueued` active coverage items in total. */
@@ -312,15 +356,7 @@ export function coverageDrafts(files: readonly FileCoverage[], config: CrewConfi
     .filter((f) => isLowCoverage(f, config) && !taken.has(f.path) && !isExcluded(f.path, config))
     .sort((a, b) => (b.uncoveredLines ?? 0) - (a.uncoveredLines ?? 0) || a.path.localeCompare(b.path))
     .slice(0, room)
-    .map((f) => ({
-      kind: "coverage",
-      title: shorten(`Raise test coverage of ${f.path} (${f.coverage}%, ${f.uncoveredLines} lines uncovered)`),
-      sonarKeys: [],
-      file: f.path,
-      coverageBefore: f.coverage ?? 0,
-      priority: KIND_PRIORITY.coverage,
-      state: "QUEUED",
-    }));
+    .map(coverageDraft);
 }
 
 // ---- ids and items ----
@@ -362,7 +398,8 @@ export function isVerified(item: WorkItem, openKeys: ReadonlySet<string>, covera
     const now = coverage.get(item.file);
     return now !== undefined && now !== null && now > (item.coverageBefore ?? 100);
   }
-  return item.sonarKeys.every((k) => !openKeys.has(k));
+  // No keys left means they all moved to a leftover item: this merge fixed nothing there is to verify.
+  return item.sonarKeys.length > 0 && item.sonarKeys.every((k) => !openKeys.has(k));
 }
 
 // ---- metrics ----
@@ -420,17 +457,140 @@ export async function recordMetrics(opts: ScanOptions, runDir: string): Promise<
   return writeMetrics(opts, runDir, ts, issues, hotspots);
 }
 
-function verifyMerged(opts: ScanOptions, openKeys: ReadonlySet<string>, coverage: ReadonlyMap<string, number | null>): WorkItem[] {
+// ---- leftovers: findings a merged item's fix left open ----
+
+interface OpenFindings {
+  issues: SonarIssue[];
+  hotspots: SonarHotspot[];
+}
+
+async function openFindings({ sonar, config }: ScanOptions): Promise<OpenFindings> {
+  const key = config.sonar.targetProjectKey;
+  const [issues, hotspots] = await Promise.all([sonar.searchIssues({ projectKey: key }), sonar.searchHotspots(key)]);
+  return { issues, hotspots };
+}
+
+function keysOf({ issues, hotspots }: OpenFindings): Set<string> {
+  return new Set([...issues, ...hotspots].map((f) => f.key));
+}
+
+interface Leftover {
+  item: WorkItem;
+  keys: ReadonlySet<string>;
+}
+
+/** MERGED items with keys still open that never had a second try. A key in any leftover item has had it. */
+function leftoversOf(all: readonly WorkItem[], openKeys: ReadonlySet<string>): Leftover[] {
+  const requeued = new Set(all.filter((i) => i.leftoverFrom !== undefined).flatMap((i) => i.sonarKeys));
+  return all
+    .filter((i) => i.state === "MERGED")
+    .map((item) => ({ item, keys: new Set(item.sonarKeys.filter((k) => openKeys.has(k) && !requeued.has(k))) }))
+    .filter((l) => l.keys.size > 0);
+}
+
+/**
+ * Whether `analysis` covers `item`'s merge. A commit the crew didn't merge (a person's PR) isn't in `merges`, so git
+ * then says whether it contains the merge.
+ */
+async function coversMerge(opts: ScanOptions, analysis: AnalysisInfo, item: WorkItem, merges: readonly MergeRef[]): Promise<boolean> {
+  const merge = merges.find((m) => m.id === item.id);
+  if (merge === undefined) return false;
+  if (await analysedSince({ lastAnalysis: async () => analysis }, opts.config.sonar.targetProjectKey, merge, merges)) return true;
+  if (merge.mergeSha === undefined || analysis.revision === undefined || opts.git?.mergeBase === undefined) return false;
+  try {
+    return (await opts.git.mergeBase(merge.mergeSha, analysis.revision)) === merge.mergeSha;
+  } catch {
+    return false;
+  }
+}
+
+/** The moment on main that `analysis` shows. A later merge to an item's file means its lines must be read again. */
+export function analysedAt(analysis: AnalysisInfo, merges: readonly MergeRef[], timezone: string): string {
+  const merge = analysis.revision === undefined ? undefined : merges.find((m) => m.mergeSha === analysis.revision);
+  return merge?.mergedAt ?? nowIso(timezone, new Date(analysis.date));
+}
+
+/** Drafts for the findings that merged items left open, through the same filters as new findings. */
+async function leftoverDrafts(opts: ScanOptions, openKeys: ReadonlySet<string>): Promise<Draft[]> {
+  const { config, sonar, git } = opts;
+  const all = opts.items.list();
+  const candidates = leftoversOf(all, openKeys);
+  const analysis = candidates.length > 0 ? await sonar.lastAnalysis?.(config.sonar.targetProjectKey) : undefined;
+  if (!analysis) return [];
+  await git?.fetch?.();
+  const merges = mergesOf(all);
+  const ready: Leftover[] = [];
+  for (const c of candidates) if (await coversMerge(opts, analysis, c.item, merges)) ready.push(c);
+  if (ready.length === 0) return [];
+  // Read again: the scan's own search may be older than the analysis just checked.
+  const now = await openFindings(opts);
+  const keys = new Set(ready.flatMap((l) => [...l.keys]));
+  const reasons = await publicParameterReasons(opts, now.issues.filter((i) => keys.has(i.key)), new Set(), analysis.revision);
+  const refreshedAt = analysedAt(analysis, merges, config.timezone);
+  return ready.flatMap(({ item, keys: own }) =>
+    [
+      ...issueDrafts(now.issues.filter((i) => own.has(i.key)), config, new Set(), reasons),
+      ...hotspotDrafts(now.hotspots.filter((h) => own.has(h.key)), config, new Set()),
+    ].map((d) => ({ ...d, leftoverFrom: item.id, refreshedAt })),
+  );
+}
+
+/** Take keys that a leftover item now holds off the merged item. Run on every scan, so a crash between the two saves heals. */
+function dropMovedKeys(items: ItemsPort): void {
+  const all = [...items.list()];
+  for (const item of all.filter((i) => i.state === "MERGED")) {
+    const moved = new Set(all.filter((i) => i.leftoverFrom === item.id).flatMap((i) => i.sonarKeys));
+    if (!item.sonarKeys.some((k) => moved.has(k))) continue;
+    const kept: WorkItem = { ...item, sonarKeys: item.sonarKeys.filter((k) => !moved.has(k)) };
+    if (item.findings) kept.findings = item.findings.filter((f) => !moved.has(f.key));
+    items.upsert(kept);
+  }
+}
+
+/** Move findings still open after their item's merge to new items. A failure is logged; the next scan tries again. */
+async function moveLeftovers(opts: ScanOptions, openKeys: ReadonlySet<string>, ts: string): Promise<WorkItem[]> {
+  dropMovedKeys(opts.items);
+  let drafts: Draft[];
+  try {
+    drafts = await leftoverDrafts(opts, openKeys);
+  } catch (err) {
+    const error = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+    opts.log?.event("scout", "warn", `Could not requeue findings that merged items left open: ${error}`, { data: { level: "warn", error } });
+    return [];
+  }
+  const added = addItems(opts, drafts, ts);
+  dropMovedKeys(opts.items);
+  return added;
+}
+
+/** Items stored before findings were kept: a queued one gets each finding's line and message from this scan. */
+function fillFindings(items: ItemsPort, issues: readonly SonarIssue[]): void {
+  const byKey = new Map(issues.map((i) => [i.key, i]));
+  for (const item of items.list().filter((i) => i.state === "QUEUED" && i.findings === undefined && i.sonarKeys.length > 1)) {
+    const open = item.sonarKeys.flatMap((k) => byKey.get(k) ?? []);
+    if (open.length > 0) items.upsert(refreshedItem(item, refreshOf(open)));
+  }
+}
+
+/** Verify MERGED items whose findings are gone, after moving the findings their merge left open to new items. */
+async function verifyMerged(
+  opts: ScanOptions,
+  openKeys: ReadonlySet<string>,
+  coverage: ReadonlyMap<string, number | null>,
+  ts: string,
+): Promise<{ verified: WorkItem[]; leftovers: WorkItem[] }> {
+  const leftovers = await moveLeftovers(opts, openKeys, ts);
   const verified: WorkItem[] = [];
   for (const item of opts.items.list().filter((i) => i.state === "MERGED")) {
     if (!isVerified(item, openKeys, coverage)) continue;
     verified.push(opts.items.transition(item.id, "VERIFIED", "scout: findings gone from SonarQube"));
     opts.log?.event("scout", "item_verified", `${item.id} verified: SonarQube no longer reports it.`, { item: item.id });
   }
-  return verified;
+  return { verified, leftovers };
 }
 
-function addItems(opts: ScanOptions, drafts: Draft[], ts: string): WorkItem[] {
+/** Store `drafts` as new items, in order. */
+export function addItems(opts: Pick<ScanOptions, "items" | "crew" | "log">, drafts: readonly Draft[], ts: string): WorkItem[] {
   if (drafts.length === 0) return [];
   const existing = opts.items.list();
   const crew = opts.crew.load();
@@ -440,9 +600,17 @@ function addItems(opts: ScanOptions, drafts: Draft[], ts: string): WorkItem[] {
   return items.map((item) => {
     const stored = opts.items.upsert(item);
     const how = item.state === "NEEDS_PERSON" ? `needs a person (${item.needsPersonReason})` : "queued";
-    opts.log?.event("scout", "item_added", `${item.id} ${how}: ${item.title}`, {
+    const origin = originOf(item);
+    opts.log?.event("scout", "item_added", `${item.id} ${how}${origin ? `, ${origin}` : ""}: ${item.title}`, {
       item: item.id,
-      data: { kind: item.kind, rule: item.rule, file: item.file, sonarKeys: item.sonarKeys, state: item.state },
+      data: {
+        kind: item.kind,
+        rule: item.rule,
+        file: item.file,
+        sonarKeys: item.sonarKeys,
+        state: item.state,
+        ...(item.leftoverFrom === undefined ? {} : { leftoverFrom: item.leftoverFrom }),
+      },
     });
     return stored;
   });
@@ -452,14 +620,10 @@ function addItems(opts: ScanOptions, drafts: Draft[], ts: string): WorkItem[] {
 export async function scan(opts: ScanOptions): Promise<ScanResult> {
   const { config, sonar } = opts;
   const ts = nowIso(config.timezone, (opts.now ?? (() => new Date()))());
-  const key = config.sonar.targetProjectKey;
-  const [issues, hotspots, coverage] = await Promise.all([
-    sonar.searchIssues({ projectKey: key }),
-    sonar.searchHotspots(key),
-    sonar.fileCoverage(key),
-  ]);
-  const openKeys = new Set([...issues.map((i) => i.key), ...hotspots.map((h) => h.key)]);
-  const verified = verifyMerged(opts, openKeys, new Map(coverage.map((c) => [c.path, c.coverage])));
+  const [open, coverage] = await Promise.all([openFindings(opts), sonar.fileCoverage(config.sonar.targetProjectKey)]);
+  const { issues, hotspots } = open;
+  const { verified, leftovers } = await verifyMerged(opts, keysOf(open), new Map(coverage.map((c) => [c.path, c.coverage])), ts);
+  fillFindings(opts.items, issues);
 
   const existing = opts.items.list();
   const known = new Set(existing.flatMap((i) => i.sonarKeys));
@@ -468,7 +632,7 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
     ...hotspotDrafts(hotspots, config, known),
     ...coverageDrafts(coverage, config, existing),
   ];
-  const added = addItems(opts, drafts, ts);
+  const added = [...leftovers, ...addItems(opts, drafts, ts)];
   opts.log?.event(
     "scout",
     "scout_scan",
@@ -494,6 +658,8 @@ export interface ItemRefresh {
   open: boolean;
   lines?: [number, number];
   message?: string;
+  /** The open keys, each with its current line and message. */
+  findings?: Finding[];
 }
 
 /** Skip reason for an item SonarQube closed after a merge to its file, before any Tirion call. */
@@ -570,12 +736,9 @@ export async function analysedSince(
   return accepted.has(analysis.revision);
 }
 
-/** Re-read every key of the item. A key SonarQube no longer knows counts as closed. */
-export async function refreshItem(sonar: Pick<FreshnessSonar, "refreshIssue">, item: Pick<WorkItem, "sonarKeys">): Promise<ItemRefresh> {
-  const states = await Promise.all(item.sonarKeys.map((key) => sonar.refreshIssue(key)));
-  const open = states.filter((s): s is IssueState => s !== null && s.open);
-  if (open.length === 0) return { open: false };
-  const out: ItemRefresh = { open: true };
+/** What the item's open findings (at least one) say now. */
+export function refreshOf(open: readonly Located[]): ItemRefresh {
+  const out: ItemRefresh = { open: true, findings: open.map(findingOf) };
   const lines = linesOf(open.map(rangeOf));
   if (lines) out.lines = lines;
   const message = open[0]?.message;
@@ -583,19 +746,41 @@ export async function refreshItem(sonar: Pick<FreshnessSonar, "refreshIssue">, i
   return out;
 }
 
-/** Whether SonarQube now reports the item at other lines or with another message. */
-export function refreshChanged(item: Pick<WorkItem, "lines" | "message">, refresh: ItemRefresh): boolean {
-  const linesMoved = refresh.lines !== undefined && (refresh.lines[0] !== item.lines?.[0] || refresh.lines[1] !== item.lines[1]);
-  return linesMoved || (refresh.message !== undefined && refresh.message !== item.message);
+/** Re-read every key of the item. A key SonarQube no longer knows counts as closed. */
+export async function refreshItem(sonar: Pick<FreshnessSonar, "refreshIssue">, item: Pick<WorkItem, "sonarKeys">): Promise<ItemRefresh> {
+  const states = await Promise.all(item.sonarKeys.map((key) => sonar.refreshIssue(key)));
+  const open = states.filter((s): s is IssueState => s !== null && s.open);
+  return open.length === 0 ? { open: false } : refreshOf(open);
 }
 
-/** The item with SonarQube's current lines and message, and a title to match. */
+/** One of the item's findings closed, moved or changed its message. An item without stored findings can't tell. */
+function findingsChanged(before: readonly Finding[] | undefined, now: readonly Finding[] | undefined): boolean {
+  if (before === undefined || now === undefined) return false;
+  const byKey = new Map(before.map((f) => [f.key, f]));
+  const differs = (f: Finding): boolean => {
+    const old = byKey.get(f.key);
+    return (f.line !== undefined && f.line !== old?.line) || (f.message !== undefined && f.message !== old?.message);
+  };
+  return before.length !== now.length || now.some(differs);
+}
+
+/** Whether SonarQube now reports the item at other lines or with another message. */
+export function refreshChanged(item: Pick<WorkItem, "lines" | "message" | "findings">, refresh: ItemRefresh): boolean {
+  const linesMoved = refresh.lines !== undefined && (refresh.lines[0] !== item.lines?.[0] || refresh.lines[1] !== item.lines[1]);
+  return linesMoved || (refresh.message !== undefined && refresh.message !== item.message) || findingsChanged(item.findings, refresh.findings);
+}
+
+/** The item with SonarQube's current lines, message and open findings, and a title to match. */
 export function refreshedItem(item: WorkItem, refresh: ItemRefresh): WorkItem {
   const lines = refresh.lines ?? item.lines;
   const message = refresh.message ?? item.message;
   const out: WorkItem = { ...item, title: titleOf(item.file, lines, message, item.rule) };
   if (lines !== undefined) out.lines = lines;
   if (message !== undefined) out.message = message;
+  if (refresh.findings) {
+    const old = new Map(item.findings?.map((f) => [f.key, f]));
+    out.findings = refresh.findings.map((f) => ({ ...old.get(f.key), ...f }));
+  }
   return out;
 }
 

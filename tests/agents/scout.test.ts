@@ -163,6 +163,7 @@ describe("scan", () => {
     const strutils = result.added.filter((i) => i.file === "boltons/strutils.py");
     expect(strutils.map((i) => i.sonarKeys)).toEqual([["s1", "s2", "s3"], ["s4"]]);
     expect(strutils[0]?.lines).toEqual([10, 30]);
+    expect(strutils[0]?.findings?.map((f) => [f.key, f.line])).toEqual([["s1", 10], ["s2", 20], ["s3", 30]]);
     expect(result.added).toHaveLength(3);
   });
 
@@ -313,6 +314,128 @@ describe("scan", () => {
   });
 });
 
+describe("findings a merge left open", () => {
+  const FILE = "boltons/iterutils.py";
+  const MERGED_AT = "2026-12-21T01:00:00+05:30";
+  const open = (key: string, line: number, rule?: string) => smell(key, line, FILE, rule);
+  /** An item stored before findings were kept, merged as `sha55`. */
+  const parent = (extra: Partial<WorkItem> = {}) =>
+    item("NC-055", "MERGED", { sonarKeys: ["a", "b", "c"], file: FILE, mergedAt: MERGED_AT, mergeSha: "sha55", branch: "nightcrew/NC-055", prNumber: 9, attempts: 1, ...extra });
+  const analysed = (issues: SonarIssue[], revision = "sha55", hotspots: SonarHotspot[] = []): SonarReader => ({
+    ...fakeSonar({ issues, hotspots }),
+    lastAnalysis: async () => ({ key: "A", date: "2026-12-20T19:40:00+0000", revision }),
+  });
+  const byId = (items: MemoryItems, id: string) => items.list().find((i) => i.id === id);
+
+  it("moves the 2 of 3 still open to one clean item, once, and verifies the merged one", async () => {
+    const sonar = analysed([open("b", 413), open("c", 1585)]);
+    const { result, items, crew } = await run(sonar, [parent()]);
+    expect(result.added).toHaveLength(1);
+    const left = result.added[0];
+    expect(left).toMatchObject({ id: "NC-010", state: "QUEUED", leftoverFrom: "NC-055", sonarKeys: ["b", "c"], attempts: 0, refreshedAt: MERGED_AT });
+    expect(left?.findings?.map((f) => f.line)).toEqual([413, 1585]);
+    for (const field of ["branch", "prNumber", "personDecides"]) expect(left).not.toHaveProperty(field);
+    expect(byId(items, "NC-055")).toMatchObject({ state: "VERIFIED", sonarKeys: ["a"] });
+    const again = await scan({ config: config(), sonar, items, crew });
+    expect(again.added).toEqual([]);
+  });
+
+  it("doesn't requeue a key that survives its second try", async () => {
+    const second = parent({ id: "NC-056", sonarKeys: ["b"], leftoverFrom: "NC-055", mergeSha: "sha56" });
+    const { result, items } = await run(analysed([open("b", 413)], "sha56"), [parent({ sonarKeys: ["a"] }), second]);
+    expect(result.added).toEqual([]);
+    expect(byId(items, "NC-056")?.state).toBe("MERGED");
+  });
+
+  it("doesn't call a merge that closed nothing verified", async () => {
+    const { items } = await run(analysed([open("a", 1)]), [parent({ sonarKeys: ["a"] })]);
+    expect(byId(items, "NC-055")).toMatchObject({ state: "MERGED", sonarKeys: [] });
+    expect(byId(items, "NC-010")?.sonarKeys).toEqual(["a"]);
+  });
+
+  it("waits until SonarQube has analysed main at or after the merge", async () => {
+    const issues = [open("b", 413)];
+    const { result, items } = await run(analysed(issues, "older"), [parent()]);
+    expect(result.added).toEqual([]);
+    expect(byId(items, "NC-055")?.sonarKeys).toEqual(["a", "b", "c"]);
+    expect((await run(fakeSonar({ issues }), [parent()])).result.added).toEqual([]);
+  });
+
+  it.each([
+    ["contains the merge", async () => "sha55", 1],
+    ["doesn't contain it", async () => "base", 0],
+    ["is unknown to git", async () => Promise.reject(new Error("bad object")), 0],
+  ])("asks git about an analysed commit a person merged: it %s", async (_name, mergeBase, added) => {
+    const items = new MemoryItems([parent()]);
+    const git = { showFile: async () => null, fetch: async () => undefined, mergeBase };
+    const result = await scan({ config: config(), sonar: analysed([open("b", 413)], "person"), items, crew: new MemoryCrew(crewState(10)), git });
+    expect(result.added).toHaveLength(added);
+  });
+
+  it("reads the findings again after the analysis, so one that just closed isn't requeued", async () => {
+    let searches = 0;
+    const sonar: SonarReader = { ...analysed([]), searchIssues: async () => (searches++ === 0 ? [open("b", 413), open("c", 1585)] : [open("c", 1580)]) };
+    const { result } = await run(sonar, [parent()]);
+    expect(result.added.map((i) => [i.sonarKeys, i.lines])).toEqual([[["c"], [1580, 1580]]]);
+  });
+
+  it("checks the lines again when another merge to the file came after the analysis", async () => {
+    const later = parent({ id: "NC-057", sonarKeys: [], mergeSha: "sha57", mergedAt: "2026-12-21T01:20:00+05:30" });
+    const { result, items } = await run(analysed([open("b", 413)]), [parent(), later]);
+    const left = result.added[0];
+    expect(left && lastMergeOnFile(left, items.list())?.id).toBe("NC-057");
+  });
+
+  it("applies the filters for new findings: a public parameter goes to a person, a skipped rule stays", async () => {
+    const world = new FakeWorld(".");
+    world.realPublicApi = true;
+    world.files.set(`sha55:${FILE}`, "class D:\n    def update(self, E):\n        Local = E\n");
+    const git = new Git({ targetDir: "." }, { runner: world.runner });
+    const items = new MemoryItems([parent(), parent({ id: "NC-058", sonarKeys: ["todo"] })]);
+    const issues = [open("b", 2, "python:S117"), open("c", 3, "python:S117"), open("todo", 1, "python:S1135")];
+    const { added } = await scan({ config: config(), sonar: analysed(issues), items, crew: new MemoryCrew(crewState(10)), git, runner: world.runner });
+    expect(added.map((i) => [i.sonarKeys, i.state, i.needsPersonReason, i.leftoverFrom])).toEqual([
+      [["b"], "NEEDS_PERSON", "renaming a public parameter changes the API", "NC-055"],
+      [["c"], "QUEUED", undefined, "NC-055"],
+    ]);
+    expect(byId(items, "NC-058")?.sonarKeys).toEqual(["todo"]);
+  });
+
+  it("moves an open hotspot too", async () => {
+    const hotspot: SonarHotspot = { key: "h", component: `proj:${FILE}`, ruleKey: "python:S5332", line: 4 };
+    const { result } = await run(analysed([], "sha55", [hotspot]), [parent({ kind: "hotspot", sonarKeys: ["h"] })]);
+    expect(result.added[0]).toMatchObject({ kind: "hotspot", leftoverFrom: "NC-055", sonarKeys: ["h"] });
+  });
+
+  it("finishes a move that a crash cut between the two saves", async () => {
+    const left = item("NC-060", "QUEUED", { sonarKeys: ["b"], file: FILE, leftoverFrom: "NC-055" });
+    const findings = ["a", "b"].map((key) => ({ key }));
+    const { result, items } = await run(analysed([open("b", 413)]), [parent({ sonarKeys: ["a", "b"], findings }), left]);
+    expect(result.added).toEqual([]);
+    expect(byId(items, "NC-055")).toMatchObject({ state: "VERIFIED", sonarKeys: ["a"], findings: [{ key: "a" }] });
+  });
+
+  it("logs a failed check and still finishes the scan", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nc-scout-"));
+    try {
+      const log = new RunLog(dir, "r1", "Asia/Kolkata");
+      const sonar: SonarReader = { ...analysed([open("b", 413), open("new", 7)]), lastAnalysis: async () => Promise.reject(new Error("sonar down")) };
+      const { added } = await scan({ config: config(), sonar, items: new MemoryItems([parent()]), crew: new MemoryCrew(crewState(10)), log });
+      expect(added.map((i) => i.sonarKeys)).toEqual([["new"]]);
+      expect(readFileSync(log.jsonlPath, "utf8")).toContain("Could not requeue findings that merged items left open: sonar down");
+      await scan({ config: config(), sonar: analysed([open("b", 413)]), items: new MemoryItems([parent()]), crew: new MemoryCrew(crewState(10)), log });
+      expect(readFileSync(log.jsonlPath, "utf8")).toContain("NC-010 queued, left over from NC-055: ");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fills in the findings of a queued item stored without them", async () => {
+    const { items } = await run(fakeSonar({ issues: [open("a", 379), open("b", 413)] }), [item("NC-061", "QUEUED", { sonarKeys: ["a", "b"], file: FILE })]);
+    expect(byId(items, "NC-061")).toMatchObject({ lines: [379, 413], findings: [{ key: "a", line: 379 }, { key: "b", line: 413 }] });
+  });
+});
+
 describe("scan with a run folder", () => {
   let dir: string;
   beforeEach(() => {
@@ -434,9 +557,14 @@ describe("freshness", () => {
       K4: null,
     };
     const sonar = { refreshIssue: async (k: string) => states[k] ?? null };
-    expect(await refreshItem(sonar, { sonarKeys: ["K1", "K2", "K3"] })).toEqual({ open: true, lines: [40, 44], message: "m2" });
+    expect(await refreshItem(sonar, { sonarKeys: ["K1", "K2", "K3"] })).toEqual({
+      open: true,
+      lines: [40, 44],
+      message: "m2",
+      findings: [{ key: "K2", line: 40, message: "m2" }, { key: "K3", line: 44 }],
+    });
     expect(await refreshItem(sonar, { sonarKeys: ["K1", "K4"] })).toEqual({ open: false });
-    expect(await refreshItem({ refreshIssue: async () => ({ key: "K", open: true }) }, { sonarKeys: ["K"] })).toEqual({ open: true });
+    expect(await refreshItem({ refreshIssue: async () => ({ key: "K", open: true }) }, { sonarKeys: ["K"] })).toEqual({ open: true, findings: [{ key: "K" }] });
   });
 
   it("detects a moved finding and rewrites lines, message and title", () => {
@@ -449,6 +577,19 @@ describe("freshness", () => {
     const moved = refreshedItem(old, { open: true, lines: [600, 610], message: "complexity 17" });
     expect(moved).toMatchObject({ lines: [600, 610], message: "complexity 17", title: "boltons/a.py:600 complexity 17" });
     expect(refreshedItem(item("X", "QUEUED"), { open: true }).title).toBe("boltons/a.py finding");
+  });
+
+  it("updates each finding, and sees one in the middle move or close", () => {
+    const findings = [{ key: "a", line: 10, message: "m" }, { key: "b", line: 20, message: "m" }, { key: "c", line: 30, message: "m" }];
+    const old = item("NC-055", "QUEUED", { lines: [10, 30], message: "m", findings });
+    const same = { open: true, lines: [10, 30] as [number, number], message: "m" };
+    expect(refreshChanged(old, { ...same, findings })).toBe(false);
+    const moved = [{ key: "a", line: 10 }, { key: "b", line: 22 }, { key: "c", line: 30 }];
+    expect(refreshChanged(old, { ...same, findings: moved })).toBe(true);
+    expect(refreshedItem(old, { ...same, findings: moved }).findings?.[1]).toEqual({ key: "b", line: 22, message: "m" });
+    const closed = [findings[0], findings[2]].flatMap((f) => f ?? []);
+    expect(refreshChanged(old, { ...same, findings: closed })).toBe(true);
+    expect(refreshedItem(old, { ...same, findings: closed }).findings?.map((f) => f.key)).toEqual(["a", "c"]);
   });
 
   it("tells stale skips from failures", () => {

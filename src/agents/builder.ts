@@ -13,7 +13,7 @@ import type { RunLog } from "../lib/log.js";
 import { publicApiProblems } from "../lib/publicapi.js";
 import { trimTrailingSlashes } from "../lib/sonar.js";
 import { runFix, type RunFixOptions, type RunFixResult, type Runner } from "../lib/tirion.js";
-import type { Brief, CrewState, ItemKind, ItemState, WorkItem } from "../lib/types.js";
+import type { Brief, CrewState, Finding, ItemKind, ItemState, WorkItem } from "../lib/types.js";
 import { isTestFile, matchesAny, refreshChanged, refreshedItem, STALE_CLOSED, type ItemRefresh } from "./scout.js";
 
 /** Waits before rerunning Tirion after exit 75; a fourth connection loss counts as an attempt. */
@@ -131,6 +131,25 @@ function where(item: WorkItem): string {
   return lines ? `${item.file}:${lines}` : item.file;
 }
 
+/** The item's findings when it has more than one; a single one is already told by the item's message and lines. */
+export function severalFindings(item: Pick<WorkItem, "findings">): Finding[] | undefined {
+  return item.findings !== undefined && item.findings.length > 1 ? item.findings : undefined;
+}
+
+/** `- line 379: Remove this redundant return.`, one per finding. Each stays on one line, so a message can't fake a brief line. */
+export function findingLines(findings: readonly Finding[]): string[] {
+  return findings.map((f) => {
+    const message = (f.message ?? "(no message)").split(/\s/).filter((w) => w !== "").join(" ");
+    return `- ${f.line === undefined ? "line unknown" : `line ${f.line}`}: ${message}`;
+  });
+}
+
+function doAllLine(item: WorkItem, findings: readonly Finding[]): string {
+  const at = findings.flatMap((f) => (f.line === undefined ? [] : [f.line]));
+  const lines = at.length > 0 ? ` (lines ${at.join(", ")})` : "";
+  return `Fix all ${findings.length} findings of ${item.rule ?? "(no rule)"} listed above in ${item.file}${lines}. Keep behaviour identical.`;
+}
+
 function doLine(item: WorkItem, testDir: string): string {
   const message = item.message ? ` (${item.message})` : "";
   switch (item.kind) {
@@ -142,8 +161,11 @@ function doLine(item: WorkItem, testDir: string): string {
       const pct = item.coverageBefore === undefined ? "" : ` (coverage now ${item.coverageBefore}%)`;
       return `Write new tests for ${item.file}${pct} in ${testDir}, matching the repo's test style. Don't change any non-test file, use the network, or sleep.`;
     }
-    default:
+    default: {
+      const several = severalFindings(item);
+      if (several) return doAllLine(item, several);
       return `Fix finding ${item.rule ?? "(no rule)"}${message} at ${where(item)}. Keep behaviour identical.`;
+    }
   }
 }
 
@@ -193,6 +215,8 @@ export function briefFromTemplate(item: WorkItem, ruleText: string, testDir = "t
   if (item.rule !== undefined) brief.rule = item.rule;
   if (ruleText.trim() !== "") brief.ruleSummary = ruleText.trim();
   if (item.lines !== undefined) brief.lines = item.lines;
+  const several = severalFindings(item);
+  if (several) brief.findings = several;
   if (item.lastFailure !== undefined) brief.previousFailure = item.lastFailure;
   if (maxChangedLines !== undefined) brief.maxChangedLines = maxChangedLines;
   return brief;
@@ -203,6 +227,7 @@ export function renderBrief(brief: Brief, constraints: readonly string[]): strin
   const head = brief.rule ? `${brief.itemId} · ${brief.rule}` : brief.itemId;
   const lines = brief.lines ? `, lines ${brief.lines[0]}-${brief.lines[1]}` : "";
   const out = [`Item: ${head} · ${brief.title}`, `File: ${brief.file}${lines}`];
+  if (brief.findings) out.push(`Findings (fix all ${brief.findings.length}):`, ...findingLines(brief.findings));
   if (brief.ruleSummary) out.push(`Rule: ${brief.ruleSummary}`);
   out.push(
     `Do: ${brief.do}`,

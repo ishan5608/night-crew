@@ -180,6 +180,19 @@ describe("buildFacts", () => {
     expect(empty.hours).toEqual([{ hour: "22", merged: 0 }]);
   });
 
+  it("names the older item a retry or a leftover continues, and doesn't count a leftover as new", () => {
+    const log = join(runDir, "run.log.jsonl");
+    const added = '{"ts":"2026-12-21T01:20:00+05:30","run":"x","agent":"scout","event":"item_added","item":"NC-009","msg":"m","data":{"leftoverFrom":"NC-002"}}\n';
+    writeFileSync(log, readFileSync(log, "utf8") + added);
+    const origins: Record<string, Partial<WorkItem>> = { "NC-001": { retryOf: "NC-000" }, "NC-005": { retryOf: "NC-000" }, "NC-009": { leftoverFrom: "NC-002" } };
+    const f = buildFacts(runDir, items.map((i) => ({ ...i, ...origins[i.id] })));
+    expect(f.newFindings).toBe(2);
+    const md = renderMarkdown(f, templateWords(f));
+    expect(md).toContain("| NC-001 (retry of NC-000) |");
+    expect(md).toContain("| NC-005 (retry of NC-000) |");
+    expect(md).toContain("- NC-009 (left over from NC-002) ·");
+  });
+
   it("marks a dry run and counts the quota wait only up to the run's end", () => {
     const log = join(runDir, "run.log.jsonl");
     const text = readFileSync(log, "utf8").replace('"dryRun":false', '"dryRun":true').replace("2026-12-21T01:12:00+05:30", "2026-12-21T05:00:00+05:30");

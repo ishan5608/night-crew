@@ -9,8 +9,8 @@ import type { CrewConfig } from "../lib/config.js";
 import type { RunLog } from "../lib/log.js";
 import { callStructured, defaultProviderFromModel, recordUsage, type ProviderFromModel, type UsageCrew } from "../lib/omega.js";
 import type { Brief, ItemKind, ItemState, WorkItem } from "../lib/types.js";
-import { briefFromTemplate, renderBrief } from "./builder.js";
-import { matchesAny } from "./scout.js";
+import { briefFromTemplate, findingLines, renderBrief, severalFindings } from "./builder.js";
+import { matchesAny, originOf } from "./scout.js";
 
 export const PLANNER_DESCRIPTION = "Orders the queue and writes a fix brief per item";
 export const CONTEXT_LINES = 30;
@@ -182,11 +182,13 @@ export function codeExcerpt(text: string, lines?: [number, number]): string {
 }
 
 export const PLANNER_INSTRUCTIONS = [
-  "You write a short, precise fix brief for a coding agent that fixes one SonarQube finding in a Python repository.",
+  "You write a short, precise fix brief for a coding agent that fixes one item in a Python repository: one SonarQube finding, or a",
+  "few findings of the same rule in the same file.",
   "Answer with one JSON object only, no prose and no code fences:",
   '{"title": string, "do": string, "dont": string[], "doneWhen": string, "allowedFiles": string[]}.',
   "Start from the template brief and make `do` specific to the code shown (name the function, say what to change).",
   "`do` covers only what SonarQube reported, at the reported lines, and never asks for something the constraints forbid.",
+  "When the item lists several findings, `do` must cover all of them: name every listed line and say what to change there. Never leave one out.",
   "Before you write `do`, check the rule's usual fix against the code shown. It can change behaviour, for example when an operator",
   "would be defined through itself, a loop changes what it iterates over, a statement updates an object in place, or the name is a",
   "public parameter. Then say so in `do`, and ask for an equivalent change that resolves the finding and keeps behaviour.",
@@ -197,10 +199,14 @@ export const PLANNER_INSTRUCTIONS = [
 
 /** What the Planner model reads: item facts, rule text, the template brief, the constraints and the code. */
 export function plannerInput(item: WorkItem, template: Brief, constraints: readonly string[], code: string): string {
+  const several = severalFindings(item);
+  const message = several
+    ? [`SonarQube findings (\`do\` must cover all ${several.length}):`, ...findingLines(several)]
+    : [`SonarQube message: ${item.message ?? "(none)"}`];
   const facts = [
     `Item: ${item.id} (${item.kind})`,
     `Rule: ${item.rule ?? "(none)"}${item.severity ? `, severity ${item.severity}` : ""}`,
-    `SonarQube message: ${item.message ?? "(none)"}`,
+    ...message,
     `File: ${item.file}${item.lines ? `, lines ${item.lines[0]}-${item.lines[1]}` : ""}`,
   ];
   return [
@@ -308,7 +314,8 @@ export class Planner {
     const path = this.briefPath(item.id);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, renderBrief(final, this.config.briefConstraints));
-    this.emit("plan_written", item, `Brief written for ${item.id} (${fallback ? "template" : "model"}).`, {
+    const origin = originOf(item);
+    this.emit("plan_written", item, `Brief written for ${item.id} (${fallback ? "template" : "model"})${origin ? `, ${origin}` : ""}.`, {
       source: fallback ? "template" : "model",
       allowedFiles: final.allowedFiles,
     });

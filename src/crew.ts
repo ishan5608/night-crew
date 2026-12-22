@@ -617,7 +617,7 @@ interface LoopState {
   errorStreaks: Map<string, number>;
   /** Errored items, and items waiting for SonarQube to analyse a merge, that let one other item go first. */
   held: Set<string>;
-  /** Item id → clock ms when it started waiting for SonarQube to analyse a merge to its file. */
+  /** `waitKey` → clock ms when the item started waiting for SonarQube to analyse that merge to its file. */
   analysisWaits: Map<string, number>;
 }
 
@@ -1287,17 +1287,22 @@ export async function freshen(
   if (!sonar || merge === undefined) return "go";
   try {
     if (await mustWaitForAnalysis(ctx, sonar, item, merge, mergesOf(all))) return "wait";
-    ctx.loop.analysisWaits.delete(item.id);
+    ctx.loop.analysisWaits.delete(waitKey(item, merge));
     return applyRefresh(ctx, item, await refreshItem(sonar, item), merge.mergedAt);
   } catch (err) {
-    ctx.loop.analysisWaits.delete(item.id);
+    ctx.loop.analysisWaits.delete(waitKey(item, merge));
     const msg = `Could not check ${item.id} against SonarQube after a merge to ${item.file}: ${err instanceof Error ? err.message : String(err)}`;
     ctx.log.event("scout", "error", msg, { item: item.id });
     return "go";
   }
 }
 
-/** True while SonarQube's last analysis of main doesn't include `merge` and the item hasn't waited `gateWaitMinutes`. */
+/** One timer per item and merge: a newer merge to the same file starts a new wait. */
+function waitKey(item: WorkItem, merge: MergeRef): string {
+  return `${item.id}@${merge.mergeSha ?? merge.mergedAt}`;
+}
+
+/** True while SonarQube's last analysis of main doesn't include `merge` and the item hasn't waited `gateWaitMinutes` for it. */
 async function mustWaitForAnalysis(
   ctx: Pick<Ctx, "config" | "log" | "now" | "loop">,
   sonar: FreshnessSonar,
@@ -1308,10 +1313,10 @@ async function mustWaitForAnalysis(
   if (await analysedSince(sonar, ctx.config.sonar.targetProjectKey, merge, merges)) return false;
   const { mergedAt } = merge;
   const nowMs = ctx.now().getTime();
-  const since = ctx.loop.analysisWaits.get(item.id);
+  const since = ctx.loop.analysisWaits.get(waitKey(item, merge));
   const data = { file: item.file, mergedAt, ...(merge.mergeSha === undefined ? {} : { mergeSha: merge.mergeSha }) };
   if (since === undefined) {
-    ctx.loop.analysisWaits.set(item.id, nowMs);
+    ctx.loop.analysisWaits.set(waitKey(item, merge), nowMs);
     const msg = `${item.id} waits for SonarQube to analyse the merge to ${item.file} at ${hms(mergedAt)}; working on other items meanwhile.`;
     ctx.log.event("scout", "analysis_wait", msg, { item: item.id, data });
     return true;

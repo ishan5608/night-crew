@@ -17,7 +17,7 @@ import { CrewStateStore, readJson } from "../lib/state.js";
 import { hms, localDate, minutesBetween, nowIso } from "../lib/time.js";
 import type { Runner } from "../lib/tirion.js";
 import type { CrewState, ItemState, LogEvent, MetricsSnapshot, WorkItem } from "../lib/types.js";
-import { recordMetrics, type ScanOptions } from "./scout.js";
+import { originOf, recordMetrics, type ScanOptions } from "./scout.js";
 
 export const REPORT_MD = "MORNING_REPORT.md";
 export const REPORT_HTML = "MORNING_REPORT.html";
@@ -102,6 +102,8 @@ function errorText(err: unknown): string {
 
 export interface ItemFact {
   id: string;
+  /** `retry of NC-060` or `left over from NC-055`, when the item continues an older one. */
+  origin?: string;
   title: string;
   kind: WorkItem["kind"];
   rule?: string;
@@ -223,6 +225,8 @@ function toFact(item: WorkItem, events: readonly LogEvent[], firstSeen?: string)
     tries: starts > 0 ? starts : Math.max(1, item.attempts),
     costUsd: item.costUsd,
   };
+  const origin = originOf(item);
+  if (origin !== undefined) fact.origin = origin;
   if (item.rule !== undefined) fact.rule = item.rule;
   if (item.prNumber !== undefined) fact.prNumber = item.prNumber;
   if (item.prUrl !== undefined) fact.prUrl = item.prUrl;
@@ -393,7 +397,8 @@ export function buildFacts(runDir: string, items: readonly WorkItem[], opts: Fac
     hours: hourBars(start, end, sorted.merged),
     ...extremes(sorted.merged),
     rejections: countOf(events, "gate_fail"),
-    newFindings: countOf(events, "item_added"),
+    // A leftover isn't a new finding: a merged item already had it.
+    newFindings: events.filter((e) => e.event === "item_added" && e.data?.leftoverFrom === undefined).length,
     omegaNewRuns: countOf(events, "omega_new_run"),
     gateWarnings: countOf(events, "gate_warning"),
     warnedChecks: warnedChecksOf(events),
@@ -691,12 +696,14 @@ function table(header: string[], rows: string[][]): string[] {
 }
 
 const todoOf = (words: Words, f: ItemFact): string => words.todo.get(f.id) ?? templateTodo(f);
+/** The id, with the older item it continues: `NC-168 (retry of NC-060)`. */
+const idText = (f: ItemFact): string => (f.origin === undefined ? f.id : `${f.id} (${f.origin})`);
 const reasonText = (f: ItemFact): string => oneLine(f.reason ?? "no reason recorded");
 
 function mergedSection(facts: Facts, words: Words): string[] {
   const head = `## Merged (${facts.merged.length})`;
   if (facts.merged.length === 0) return [head, "Nothing merged tonight."];
-  const rows = facts.merged.map((m) => [m.id, words.changed.get(m.id) ?? oneLine(m.title), prLink(m), String(m.tries)]);
+  const rows = facts.merged.map((m) => [idText(m), words.changed.get(m.id) ?? oneLine(m.title), prLink(m), String(m.tries)]);
   return [head, ...table(["Item", "What changed", "PR", "Tries"], rows)];
 }
 
@@ -711,7 +718,7 @@ function didntSection(facts: Facts, words: Words): string[] {
   const list = [...facts.skipped, ...facts.open];
   const head = `## Didn't make it (${list.length}), and why`;
   if (list.length === 0) return [head, "Everything the crew tried made it."];
-  const rows = list.map((f) => [f.id, reasonText(f), todoOf(words, f)]);
+  const rows = list.map((f) => [idText(f), reasonText(f), todoOf(words, f)]);
   const inFlight = inFlightLine(facts.open, prLink);
   return [head, ...table(["Item", "What went wrong", "What a person should do"], rows), ...(inFlight ? ["", inFlight] : [])];
 }
@@ -719,10 +726,10 @@ function didntSection(facts: Facts, words: Words): string[] {
 function needsSection(facts: Facts, words: Words): string[] {
   const out = [`## Needs a person (${facts.needsPerson.length})`, "Security hotspots and findings that look like false alarms, with reasons. Not marked safe."];
   if (facts.needsPerson.length > 0) {
-    out.push("", ...table(["Item", "Why", "What a person should do"], facts.needsPerson.map((f) => [f.id, reasonText(f), todoOf(words, f)])));
+    out.push("", ...table(["Item", "Why", "What a person should do"], facts.needsPerson.map((f) => [idText(f), reasonText(f), todoOf(words, f)])));
   }
   if (facts.setAside.length > 0) {
-    out.push("", `The Scout also set aside ${facts.setAside.length} new ${facts.setAside.length === 1 ? "finding" : "findings"} for a person: ${facts.setAside.map((f) => `${f.id} (${reasonText(f)})`).join("; ")}.`);
+    out.push("", `The Scout also set aside ${facts.setAside.length} new ${facts.setAside.length === 1 ? "finding" : "findings"} for a person: ${facts.setAside.map((f) => `${f.id} (${f.origin === undefined ? "" : `${f.origin}: `}${reasonText(f)})`).join("; ")}.`);
   }
   return out;
 }
@@ -730,7 +737,7 @@ function needsSection(facts: Facts, words: Words): string[] {
 function upNextSection(facts: Facts): string[] {
   const head = "## Up next tonight";
   if (facts.upNext.length === 0) return [head, "The queue is empty: the Scout looks again when the next run starts."];
-  return [head, `The next ${facts.upNext.length} items in the queue:`, ...facts.upNext.map((f) => `- ${f.id} · ${f.rule ?? f.kind} · ${oneLine(f.title)}`)];
+  return [head, `The next ${facts.upNext.length} items in the queue:`, ...facts.upNext.map((f) => `- ${idText(f)} · ${f.rule ?? f.kind} · ${oneLine(f.title)}`)];
 }
 
 /** `MORNING_REPORT.md` in the layout of SPEC 8.3. */
@@ -814,9 +821,9 @@ function sectionHtml(title: string, empty: string, header: string[], rows: strin
 
 function tablesHtml(facts: Facts, words: Words): string {
   const e = escapeHtml;
-  const merged = facts.merged.map((m) => [e(m.id), e(words.changed.get(m.id) ?? m.title), prHtml(m), String(m.tries)]);
-  const didnt = [...facts.skipped, ...facts.open].map((f) => [e(f.id), e(reasonText(f)), e(todoOf(words, f))]);
-  const needs = facts.needsPerson.map((f) => [e(f.id), e(reasonText(f)), e(todoOf(words, f))]);
+  const merged = facts.merged.map((m) => [e(idText(m)), e(words.changed.get(m.id) ?? m.title), prHtml(m), String(m.tries)]);
+  const didnt = [...facts.skipped, ...facts.open].map((f) => [e(idText(f)), e(reasonText(f)), e(todoOf(words, f))]);
+  const needs = facts.needsPerson.map((f) => [e(idText(f)), e(reasonText(f)), e(todoOf(words, f))]);
   const inFlight = inFlightLine(facts.open, prHtml, e);
   return [
     sectionHtml(`Merged (${merged.length})`, "Nothing merged tonight.", ["Item", "What changed", "PR", "Tries"], merged),
@@ -831,7 +838,7 @@ export function renderHtml(facts: Facts, words: Words): string {
   const e = escapeHtml;
   const warning = consistencyWarning(facts);
   const notes = [`Scout: ${words.notes.scout}`, `Gatekeeper: ${words.notes.gatekeeper}`, `Builder: ${words.notes.builder}`, ...housekeeping(facts)];
-  const next = facts.upNext.map((f) => `<li>${e(f.id)} · ${e(f.rule ?? f.kind)} · ${e(f.title)}</li>`).join("");
+  const next = facts.upNext.map((f) => `<li>${e(idText(f))} · ${e(f.rule ?? f.kind)} · ${e(f.title)}</li>`).join("");
   return [
     "<!doctype html>",
     `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`,

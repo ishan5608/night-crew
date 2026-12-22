@@ -17,6 +17,7 @@ import {
   crewPaths,
   defineRoles,
   FlagError,
+  freshen,
   heartbeat,
   isIndeterminate,
   ITEM_STEPS,
@@ -1239,6 +1240,29 @@ describe("stale items after an earlier merge to the same file", () => {
     expect(clock - NOW.getTime()).toBe(config().gateWaitMinutes * 60_000);
     expect(refreshes).toEqual(["key-NC-002"]);
     expect(fixesAt).toEqual(["NC-002.md"]);
+  });
+
+  it("starts a new wait when another merge to the same file lands", async () => {
+    const store = new ItemStore(paths().items).load();
+    const target = store.upsert(queued("NC-002"));
+    const merged = (id: string, mergeSha: string, mergedAt: string) => store.upsert(item(id, "MERGED", { mergeSha, mergedAt }));
+    merged("NC-001", "sha1", "2026-12-20T21:59:00+05:30");
+    const old: CrewSonar = { ...fresh([AFTER]), lastAnalysis: async () => ({ key: "A", date: AFTER, revision: "sha0" }) };
+    const log = new RunLog(join(root, "runs", "w"), "w", "Asia/Kolkata", { now });
+    const loop = { budgetWarned: false, idleMs: 0, errorStreaks: new Map(), held: new Set<string>(), analysisWaits: new Map() };
+    const look = () => freshen({ config: config(), sonar: old, items: store, log, now, loop }, target);
+    const minutes = (n: number) => (clock += n * 60_000);
+
+    expect(await look()).toBe("wait");
+    minutes(config().gateWaitMinutes);
+    merged("NC-003", "sha3", "2026-12-20T22:19:55+05:30");
+    expect(await look()).toBe("wait");
+    expect(names("w")).toEqual(["analysis_wait", "analysis_wait"]);
+    minutes(config().gateWaitMinutes - 1);
+    expect(await look()).toBe("wait");
+    minutes(1);
+    expect(await look()).toBe("go");
+    expect(events("w").find((e) => e.event === "analysis_wait_timeout")?.data).toMatchObject({ mergeSha: "sha3" });
   });
 
   it("goes on unchanged when SonarQube can't be asked, or the item was scanned after the merge", async () => {

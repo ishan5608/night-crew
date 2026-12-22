@@ -8,11 +8,22 @@ export type ItemState =
 export const FINAL_STATES: ItemState[] = ['VERIFIED', 'SKIPPED', 'NEEDS_PERSON'];
 // MERGED is final for work purposes (never touched again) but can still become VERIFIED.
 
+/** One SonarQube finding of an item. */
+export interface Finding {
+  key: string;
+  line?: number;
+  message?: string;
+}
+
 export interface WorkItem {
   id: string;                    // 'NC-014'
   kind: ItemKind;
   title: string;                 // short, human readable
   sonarKeys: string[];           // issue or hotspot keys (1 to 3); empty for coverage items
+  /** Each open finding with its own line and message; absent on coverage items and on items stored before this field. */
+  findings?: Finding[];
+  leftoverFrom?: string;         // the MERGED item whose fix left these findings open
+  retryOf?: string;              // the SKIPPED or NEEDS_PERSON item a person requeued as this one
   rule?: string;                 // 'python:S3776'
   severity?: string;             // as SonarQube reports it
   message?: string;              // SonarQube's message for the first key
@@ -67,6 +78,8 @@ export interface Brief {
   ruleSummary?: string;
   file: string;
   lines?: [number, number];
+  /** Set when the item has more than one finding: the brief lists each. */
+  findings?: Finding[];
   do: string;
   dont: string[];
   doneWhen: string;
