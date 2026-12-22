@@ -5,6 +5,7 @@
  */
 import type { CrewConfig } from "./config.js";
 import type { Git } from "./git.js";
+import { probePublicApi, type PublicApiDeps } from "./publicapi.js";
 import { doctor, type Runner } from "./tirion.js";
 
 export const PREFLIGHT_CMD_TIMEOUT_MS = 60_000;
@@ -38,7 +39,7 @@ export interface PreflightSonar {
 }
 
 export interface PreflightPorts {
-  config: Pick<CrewConfig, "models" | "minQueueToStart" | "tirion" | "sonar">;
+  config: Pick<CrewConfig, "models" | "minQueueToStart" | "tirion" | "sonar"> & PublicApiDeps["config"];
   env: NodeJS.ProcessEnv;
   runner: Runner;
   sonar: PreflightSonar;
@@ -111,6 +112,13 @@ export function checkProviderKeys(models: CrewConfig["models"], env: NodeJS.Proc
   }
 }
 
+/** The public API check runs. Without it every fix would fail its rule check, whatever the fix did. */
+export async function checkPublicApi(deps: PublicApiDeps): Promise<void> {
+  const problem = await probePublicApi(deps);
+  if (problem === null) return;
+  throw new PreflightError("public API check", `${problem}. Check \`pythonCmd\` (${deps.config.pythonCmd.join(" ")}) in the config`);
+}
+
 /** `tirion doctor --json` reports no problem. Vortex is never checked (`tirion vortex status` isn't run). */
 export async function checkTirion(cmdPrefix: string[], runner: Runner): Promise<void> {
   try {
@@ -154,8 +162,8 @@ export async function checkQueue(scanQueue: () => Promise<number>, min: number):
 }
 
 /**
- * Run the checks in order and stop at the first failure (a `PreflightError`). A resume runs only gh, SonarQube and the
- * key: its target is expected to be dirty or on a work branch, and the reconciler cleans it up.
+ * Run the checks in order and stop at the first failure (a `PreflightError`). A resume runs only gh, SonarQube, the
+ * key and the public API check: its target is expected to be dirty or on a work branch, and the reconciler cleans it up.
  */
 export async function runPreflightChecks(p: PreflightPorts, resume: boolean): Promise<PreflightResult> {
   const checks: string[] = [];
@@ -166,6 +174,7 @@ export async function runPreflightChecks(p: PreflightPorts, resume: boolean): Pr
   await step("gh", () => checkGhAuth(p.runner));
   await step("sonar", () => checkSonar(p.sonar, p.env, p.config.sonar.targetProjectKey));
   await step("provider_key", () => checkProviderKeys(p.config.models, p.env));
+  await step("public_api", () => checkPublicApi({ config: p.config, runner: p.runner }));
   if (resume) return { checks };
   await step("tirion", () => checkTirion(p.config.tirion.command, p.runner));
   await step("target", () => checkTarget(p.git, p.note));

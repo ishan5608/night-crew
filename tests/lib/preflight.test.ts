@@ -14,7 +14,10 @@ import {
   type PreflightGit,
   type PreflightPorts,
 } from "../../src/lib/preflight.js";
+import { PUBLIC_API_SCRIPT } from "../../src/lib/publicapi.js";
 import type { Runner } from "../../src/lib/tirion.js";
+
+const API_CMD = `python3 -I ${PUBLIC_API_SCRIPT}`;
 
 const MODELS = { planner: "google:gemini-3.5-flash-lite", verifier: "openai:gpt-6-mini", reporter: "google:gemini-3.5-flash" };
 const ENV = { SONAR_TOKEN: "sonar-value", GEMINI_API_KEY: "g-value", OPENAI_API_KEY: "o-value" };
@@ -123,9 +126,9 @@ describe("preflight checks", () => {
 describe("runPreflightChecks", () => {
   function ports(patch: Partial<PreflightPorts> = {}): PreflightPorts {
     return {
-      config: { models: MODELS, minQueueToStart: 1, tirion: { command: ["tirion"], timeoutSec: 30 }, sonar: { baseUrl: "https://s", organization: "o", targetProjectKey: "p" } },
+      config: { pythonCmd: ["python3"], targetDir: ".", testDir: "tests", models: MODELS, minQueueToStart: 1, tirion: { command: ["tirion"], timeoutSec: 30 }, sonar: { baseUrl: "https://s", organization: "o", targetProjectKey: "p" } },
       env: ENV,
-      runner: runnerOf({}),
+      runner: runnerOf({ [API_CMD]: { stdout: '{"changes":[]}' } }),
       sonar: { qualityGate: async () => "OK" },
       git: fakeGit({ isDirty: async () => true }),
       scanQueue: async () => 5,
@@ -133,13 +136,21 @@ describe("runPreflightChecks", () => {
     };
   }
 
-  it("runs only gh, SonarQube and the key on a resume", async () => {
-    expect(await runPreflightChecks(ports(), true)).toEqual({ checks: ["gh", "sonar", "provider_key"] });
+  it("runs only gh, SonarQube, the key and the public API check on a resume", async () => {
+    expect(await runPreflightChecks(ports(), true)).toEqual({ checks: ["gh", "sonar", "provider_key", "public_api"] });
+  });
+
+  it.each([true, false])("fails when the public API check can't run (resume: %s)", async (resume) => {
+    const runner = runnerOf({ [API_CMD]: { code: null, stderr: "spawn python3 ENOENT" } });
+    const err = await failure(runPreflightChecks(ports({ runner, git: fakeGit() }), resume));
+    expect(err.check).toBe("public API check");
+    expect(err.message).toContain("could not check the public API: ");
+    expect(err.message).toContain("spawn python3 ENOENT. Check `pythonCmd` (python3) in the config");
   });
 
   it("runs every check on a new run, in order", async () => {
     expect(await runPreflightChecks(ports({ git: fakeGit() }), false)).toEqual({
-      checks: ["gh", "sonar", "provider_key", "tirion", "target", "queue"],
+      checks: ["gh", "sonar", "provider_key", "public_api", "tirion", "target", "queue"],
       queued: 5,
     });
   });

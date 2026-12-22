@@ -2,10 +2,14 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
+import { run } from "../lib/exec.js";
+import type { Git } from "../lib/git.js";
 import type { RunLog } from "../lib/log.js";
+import { signatureOwners } from "../lib/publicapi.js";
 import type { AnalysisInfo, FileCoverage, GateStatus, IssueState, ProjectMeasures, SonarHotspot, SonarIssue } from "../lib/sonar.js";
 import { filePathOf, trimTrailingSlashes } from "../lib/sonar.js";
 import { nowIso } from "../lib/time.js";
+import type { Runner } from "../lib/tirion.js";
 import type { CrewState, ItemKind, ItemState, MetricsSnapshot, WorkItem } from "../lib/types.js";
 
 /** The parts of `SonarClient` the Scout uses (a fake in tests). */
@@ -38,6 +42,10 @@ export interface ScanOptions {
   log?: RunLog;
   runDir?: string;
   now?: () => Date;
+  /** Reads the target's sources for the public-parameter check; without it those findings are queued. */
+  git?: Pick<Git, "showFile">;
+  /** Runs the public API script (`exec.run` by default). */
+  runner?: Runner;
 }
 
 export interface ScanResult {
@@ -51,6 +59,8 @@ export type Draft = Pick<WorkItem, "kind" | "title" | "sonarKeys" | "file" | "pr
   Partial<Pick<WorkItem, "rule" | "severity" | "message" | "lines" | "coverageBefore" | "needsPersonReason">>;
 
 const COMPLEXITY_RULE = "python:S3776";
+const PARAMETER_NAME_RULE = "python:S117";
+export const PUBLIC_PARAMETER_REASON = "renaming a public parameter changes the API";
 const MAX_KEYS_PER_ITEM = 3;
 const TITLE_MAX = 90;
 
@@ -154,13 +164,20 @@ function needsPersonReason(rule: string | undefined, config: CrewConfig): string
   return rule !== undefined && config.needsPersonRules.includes(rule) ? `rule needs a person: ${rule}` : undefined;
 }
 
-function issueGroupDraft(group: SonarIssue[], config: CrewConfig): Draft {
+/** Issue keys that need a person for another reason than their rule, with that reason. */
+export type PersonReasons = ReadonlyMap<string, string>;
+
+function issuePersonReason(issue: SonarIssue, config: CrewConfig, reasons: PersonReasons): string | undefined {
+  return needsPersonReason(issue.rule, config) ?? reasons.get(issue.key);
+}
+
+function issueGroupDraft(group: SonarIssue[], config: CrewConfig, reasons: PersonReasons): Draft {
   const first = group[0] as SonarIssue;
   const file = filePathOf(first.component);
   const kind = kindOf(first);
   const severity = severityOf(first);
   const lines = linesOf(group.map(rangeOf));
-  const reason = needsPersonReason(first.rule, config);
+  const reason = issuePersonReason(first, config, reasons);
   const draft: Draft = {
     kind,
     title: titleOf(file, lines, first.message, first.rule),
@@ -186,12 +203,12 @@ function startLine(issue: SonarIssue): number {
 }
 
 /** Smells with the same rule in the same file share an item (up to 3 keys); everything else is one item each. */
-export function groupIssues(issues: readonly SonarIssue[], config: CrewConfig): SonarIssue[][] {
+export function groupIssues(issues: readonly SonarIssue[], config: CrewConfig, reasons: PersonReasons = new Map()): SonarIssue[][] {
   const sorted = [...issues].sort((a, b) => byLocation(a, b) || startLine(a) - startLine(b));
   const groups: SonarIssue[][] = [];
   const open = new Map<string, SonarIssue[]>();
   for (const issue of sorted) {
-    const groupable = kindOf(issue) === "smell" && needsPersonReason(issue.rule, config) === undefined;
+    const groupable = kindOf(issue) === "smell" && issuePersonReason(issue, config, reasons) === undefined;
     const id = `${issue.rule}\u0000${issue.component}`;
     const current = groupable ? open.get(id) : undefined;
     if (current && current.length < MAX_KEYS_PER_ITEM) {
@@ -211,9 +228,45 @@ function wanted(rule: string | undefined, file: string, config: CrewConfig, know
   return !isExcluded(file, config);
 }
 
-export function issueDrafts(issues: readonly SonarIssue[], config: CrewConfig, known: ReadonlySet<string>): Draft[] {
-  const fresh = issues.filter((i) => wanted(i.rule, filePathOf(i.component), config, known, i.key));
-  return groupIssues(fresh, config).map((g) => issueGroupDraft(g, config));
+function freshIssues(issues: readonly SonarIssue[], config: CrewConfig, known: ReadonlySet<string>): SonarIssue[] {
+  return issues.filter((i) => wanted(i.rule, filePathOf(i.component), config, known, i.key));
+}
+
+export function issueDrafts(
+  issues: readonly SonarIssue[],
+  config: CrewConfig,
+  known: ReadonlySet<string>,
+  reasons: PersonReasons = new Map(),
+): Draft[] {
+  return groupIssues(freshIssues(issues, config, known), config, reasons).map((g) => issueGroupDraft(g, config, reasons));
+}
+
+/** Keys of `issues` (all in `file`) that are in a public function's signature on `origin/main`. */
+async function publicParameterKeys(opts: ScanOptions, git: Pick<Git, "showFile">, file: string, issues: readonly SonarIssue[]): Promise<string[]> {
+  const source = await git.showFile("origin/main", file);
+  if (source === null) throw new Error("origin/main has no such file");
+  const owners = await signatureOwners({ config: opts.config, runner: opts.runner ?? run }, source, issues.map(startLine));
+  return issues.filter((i) => owners.has(startLine(i))).map((i) => i.key);
+}
+
+/** S117 findings on public parameters need a person. A file that can't be checked is queued: the rule checks still guard it. */
+async function publicParameterReasons(opts: ScanOptions, issues: readonly SonarIssue[], known: ReadonlySet<string>): Promise<PersonReasons> {
+  const reasons = new Map<string, string>();
+  if (opts.git === undefined) return reasons;
+  const byFile = new Map<string, SonarIssue[]>();
+  for (const issue of freshIssues(issues, opts.config, known).filter((i) => i.rule === PARAMETER_NAME_RULE)) {
+    const file = filePathOf(issue.component);
+    byFile.set(file, [...(byFile.get(file) ?? []), issue]);
+  }
+  for (const [file, inFile] of byFile) {
+    try {
+      for (const key of await publicParameterKeys(opts, opts.git, file, inFile)) reasons.set(key, PUBLIC_PARAMETER_REASON);
+    } catch (err) {
+      const error = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+      opts.log?.event("scout", "warn", `Could not check ${file} for public parameters, queueing its findings: ${error}`, { data: { level: "warn", error } });
+    }
+  }
+  return reasons;
 }
 
 function hotspotDraft(h: SonarHotspot, config: CrewConfig): Draft {
@@ -411,7 +464,7 @@ export async function scan(opts: ScanOptions): Promise<ScanResult> {
   const existing = opts.items.list();
   const known = new Set(existing.flatMap((i) => i.sonarKeys));
   const drafts = [
-    ...issueDrafts(issues, config, known),
+    ...issueDrafts(issues, config, known, await publicParameterReasons(opts, issues, known)),
     ...hotspotDrafts(hotspots, config, known),
     ...coverageDrafts(coverage, config, existing),
   ];

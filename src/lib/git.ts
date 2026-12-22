@@ -335,6 +335,12 @@ export class Git {
     return this.git(["diff", "--no-renames", base, head]);
   }
 
+  /** The content of `path` at `ref`, or null when `ref` has no such file. An unknown `ref` throws. */
+  async showFile(ref: string, path: string): Promise<string | null> {
+    const entry = await this.git(["ls-tree", "--name-only", ref, "--", path]);
+    return entry.trim() === "" ? null : this.git(["cat-file", "blob", `${ref}:${path}`]);
+  }
+
   async deletedFiles(base: string, head?: string): Promise<string[]> {
     return lines(await this.git(["diff", "--name-only", "--no-renames", "--diff-filter=D", ...range(base, head)]));
   }

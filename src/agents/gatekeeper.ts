@@ -5,10 +5,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { CrewConfig } from "../lib/config.js";
+import { run } from "../lib/exec.js";
 import { Git, isTransientError, removedTestDefLines, type DiffStat } from "../lib/git.js";
 import { mergeInfoSafely, type GitHub, type PrCheck, type PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
 import type { ProviderFromModel, UsageCrew } from "../lib/omega.js";
+import { publicApiProblems } from "../lib/publicapi.js";
 import { filePathOf, formatCondition, trimTrailingSlashes, type GateCondition, type GateStatus, type SonarIssue } from "../lib/sonar.js";
 import { writeTextAtomic } from "../lib/state.js";
 import { nowIso } from "../lib/time.js";
@@ -40,7 +42,7 @@ const FAILURE_CHARS = 1500;
 
 export type GatekeeperGit = Pick<
   Git,
-  "fetch" | "remoteBranchExists" | "localBranchExists" | "headSha" | "push" | "mergeBase" | "diffStat" | "deletedFiles" | "diff" | "deleteLocalBranch"
+  "fetch" | "remoteBranchExists" | "localBranchExists" | "headSha" | "push" | "mergeBase" | "diffStat" | "deletedFiles" | "diff" | "deleteLocalBranch" | "showFile"
 >;
 
 /** `mergeInfo` is optional so fakes without it still work (the analysis check then falls back to dates). */
@@ -245,6 +247,7 @@ export class Gatekeeper {
   private readonly github: GitHubPort;
   private readonly sonar: GateSonar;
   private readonly git: GatekeeperGit;
+  private readonly runner: Runner;
   private readonly log: RunLog | undefined;
   private readonly verify: Verifier;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -258,7 +261,8 @@ export class Gatekeeper {
     this.stateDir = resolve(opts.stateDir);
     this.github = opts.github;
     this.sonar = opts.sonar;
-    this.git = opts.git ?? new Git(opts.config, opts.runner ? { runner: opts.runner } : {});
+    this.runner = opts.runner ?? run;
+    this.git = opts.git ?? new Git(opts.config, { runner: this.runner });
     this.log = opts.log;
     this.verify =
       opts.verify ??
@@ -446,8 +450,9 @@ export class Gatekeeper {
     await this.git.fetch();
     const base = await this.git.mergeBase("origin/main", `origin/${branch}`);
     const head = `origin/${branch}`;
-    return ruleProblems({
-      stat: await this.git.diffStat(base, head),
+    const stat = await this.git.diffStat(base, head);
+    const problems = ruleProblems({
+      stat,
       deleted: await this.git.deletedFiles(base, head),
       diff: await this.git.diff(base, head),
       allowed: this.allowedFiles(item),
@@ -455,6 +460,13 @@ export class Gatekeeper {
       testDir: this.config.testDir,
       kind: item.kind,
     });
+    const api = await publicApiProblems(
+      { config: this.config, runner: this.runner },
+      stat.files,
+      (path) => this.git.showFile(base, path),
+      (path) => this.git.showFile(head, path),
+    );
+    return [...problems, ...api];
   }
 
   private async prDiff(branch: string): Promise<string> {

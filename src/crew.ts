@@ -579,6 +579,7 @@ interface Ctx {
   crew: CrewStateStore;
   log: RunLog;
   git: Git;
+  runner: Runner;
   github: GitHubPort;
   sonar: CrewSonar;
   planner: Planner;
@@ -902,17 +903,23 @@ export function killLeftover(
   ctx.crew.update({ childPid: undefined });
 }
 
+/** One Scout pass; it reads the target through the crew's git and runner. */
+async function runScan(ctx: Ctx): Promise<void> {
+  const { config, sonar, items, crew, log, now, git, runner } = ctx;
+  await scan({ config, sonar, items, crew, log, runDir: log.runDir, now, git, runner });
+}
+
 /** The Scout's scan for preflight: errors propagate, and the loop's first scan is skipped since this one is fresh. */
 async function preflightScan(ctx: Ctx): Promise<number> {
-  await scan({ config: ctx.config, sonar: ctx.sonar, items: ctx.items, crew: ctx.crew, log: ctx.log, runDir: ctx.log.runDir, now: ctx.now });
+  await runScan(ctx);
   ctx.loop.lastScanAt = ctx.now().getTime();
   ctx.fanIn = fanInSafely(ctx.config.targetDir);
   return ctx.items.list(isUnfinished).length;
 }
 
 /**
- * Preflight (SPEC 10): gh, SonarQube and the provider key always; on a new run also Tirion, a clean target on `main`
- * equal to `origin/main`, and `minQueueToStart` after a scan. Vortex is never checked. Logs `preflight_ok` or
+ * Preflight (SPEC 10): gh, SonarQube, the provider key and the public API check always; on a new run also Tirion, a
+ * clean target on `main` equal to `origin/main`, and `minQueueToStart` after a scan. Vortex is never checked. Logs `preflight_ok` or
  * `preflight_fail`; on a failure prints the reason and returns false.
  */
 async function runPreflight(ctx: Ctx, runner: Runner, env: NodeJS.ProcessEnv, resumed: boolean): Promise<boolean> {
@@ -1125,7 +1132,7 @@ export function inFlightText(list: readonly { id: string; state: ItemState; prUr
 /** The Scout's scan (a code-driven role). A failed scan is logged and the run goes on. */
 async function scanSafely(ctx: Ctx): Promise<void> {
   try {
-    await scan({ config: ctx.config, sonar: ctx.sonar, items: ctx.items, crew: ctx.crew, log: ctx.log, runDir: ctx.log.runDir, now: ctx.now });
+    await runScan(ctx);
   } catch (err) {
     ctx.log.event("scout", "error", `Scan failed: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -1399,6 +1406,7 @@ function buildCtx(deps: CrewDeps, flags: CrewFlags, opened: Opened, crew: CrewSt
     crew,
     log: opened.log,
     git: new Git(config, { runner, network }),
+    runner,
     github,
     sonar: deps.sonar,
     planner: new Planner({ config, items, crew, stateDir: paths.state, log: opened.log, ruleText, ...models, modelAllowed: caps.allows }),

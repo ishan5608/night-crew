@@ -569,6 +569,28 @@ describe("gate failures", () => {
     expect(eventNames()).toContain("rule_check_fail");
   });
 
+  it("a public parameter rename on the PR goes to REWORK, whatever the verifier says", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    world.realPublicApi = true;
+    world.files.set(`sha-merge-base:${FILE}`, "class D:\n    def update(self, E, **F): pass\n");
+    world.files.set(`origin/${BRANCH}:${FILE}`, "class D:\n    def update(self, other, **F): pass\n");
+    const out = await gatekeeper().step("NC-014");
+    expect(out.state).toBe("REWORK");
+    expect(out.lastFailure).toContain(`public API changed: ${FILE} D.update(E → other)`);
+    expect(eventNames()).toContain("rule_check_fail");
+  });
+
+  it("fails closed when the public API script fails", async () => {
+    items.upsert(item("PR_OPEN", { prNumber: 31 }));
+    gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];
+    world.overrides.push((cmd) => (cmd.includes("-I") ? { code: 1, stderr: "boom" } : undefined));
+    const out = await gatekeeper().step("NC-014");
+    expect(out.state).toBe("REWORK");
+    expect(out.lastFailure).toContain("could not check the public API: ");
+    expect(out.lastFailure).toContain("boom");
+  });
+
   it("the verifier can reject", async () => {
     items.upsert(item("PR_OPEN", { prNumber: 31 }));
     gh.prs = [{ number: 31, state: "OPEN", url: PR_URL }];

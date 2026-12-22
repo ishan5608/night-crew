@@ -4,6 +4,7 @@ import { reportMain } from "./agents/reporter.js";
 import { MemoryCrew, MemoryItems, scan, type SonarReader } from "./agents/scout.js";
 import { crewMain } from "./crew.js";
 import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
+import { Git } from "./lib/git.js";
 import { SonarClient } from "./lib/sonar.js";
 import { readJson } from "./lib/state.js";
 import type { CrewState, ItemKind, WorkItem } from "./lib/types.js";
@@ -59,7 +60,7 @@ export async function scoutCommand(deps: CliDeps, configPath = DEFAULT_CONFIG_PA
   const config = deps.loadConfig(configPath);
   const items = new MemoryItems(deps.readItems());
   const crew = new MemoryCrew(deps.readCrew() ?? { runId: "scout", startedAt: "", restarts: 0, budgetSpentUsd: 0, consecutiveFailures: 0, nextItemNumber: 1 });
-  const { added } = await scan({ config, sonar: deps.makeSonar(config), items, crew });
+  const { added } = await scan({ config, sonar: deps.makeSonar(config), items, crew, git: new Git(config) });
   deps.out(`Scan added ${added.length} new items (read-only: nothing saved).`);
   for (const line of formatScoutReport(items.list())) deps.out(line);
 }

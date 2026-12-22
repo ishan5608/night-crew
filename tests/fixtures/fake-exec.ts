@@ -4,7 +4,8 @@
  */
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RunOptions, RunResult } from "../../src/lib/exec.js";
+import { run, type RunOptions, type RunResult } from "../../src/lib/exec.js";
+import { PUBLIC_API_SCRIPT } from "../../src/lib/publicapi.js";
 
 export interface TirionScript {
   code: number;
@@ -43,6 +44,10 @@ export class FakeWorld {
   prs: unknown[] = [];
   /** Extra answers checked first: return a result to override the world. */
   overrides: ((cmd: string[]) => Partial<RunResult> | undefined)[] = [];
+  /** `ref:path` → content, for `Git.showFile`; anything else is a missing file. */
+  files = new Map<string, string>();
+  /** Run `scripts/public_api.py` with the real `python3` (it only parses text); else it reports nothing. */
+  realPublicApi = false;
   calls: Call[] = [];
   staged: string[][] = [];
   commits: string[] = [];
@@ -59,6 +64,7 @@ export class FakeWorld {
       const r = o(cmd);
       if (r) return result(r);
     }
+    if (cmd.at(-1) === PUBLIC_API_SCRIPT) return this.publicApi(opts);
     const [bin, ...args] = cmd;
     if (bin === "git") return result(this.git(args));
     if (bin === "gh") return result({ code: 0, stdout: JSON.stringify(this.prs) });
@@ -72,6 +78,11 @@ export class FakeWorld {
     }
     return result({ code: 127, stderr: `unknown command ${String(bin)}` });
   };
+
+  private publicApi(opts: RunOptions): Promise<RunResult> {
+    if (this.realPublicApi) return run(["python3", "-I", PUBLIC_API_SCRIPT], opts);
+    return Promise.resolve(result({ stdout: JSON.stringify({ changes: [], owners: [] }) }));
+  }
 
   /** Commands run, as space-joined strings. */
   get commands(): string[] {
@@ -137,6 +148,8 @@ export class FakeWorld {
       "diff --name-only": () => ok(this.deleted.join("\n")),
       "diff -U0": () => ok(this.diffU0),
       "diff --no-renames": () => ok(this.diffU0),
+      "ls-tree": (a) => ok(this.files.has(`${a[2]}:${a[4]}`) ? `${a[4]}\n` : ""),
+      "cat-file": (a) => ok(this.files.get(a[2] ?? "") ?? ""),
       "merge-base": () => ok("sha-merge-base\n"),
       add: (a) => {
         this.staged.push(a.slice(2));

@@ -25,10 +25,12 @@ import {
   type SonarReader,
 } from "../../src/agents/scout.js";
 import { parseConfig, type CrewConfig } from "../../src/lib/config.js";
+import { Git } from "../../src/lib/git.js";
 import { RunLog } from "../../src/lib/log.js";
 import type { FileCoverage, SonarHotspot, SonarIssue } from "../../src/lib/sonar.js";
 import { CrewStateStore, ItemStore } from "../../src/lib/state.js";
 import type { CrewState, ItemState, LogEvent, WorkItem } from "../../src/lib/types.js";
+import { FakeWorld } from "../fixtures/fake-exec.js";
 
 const FIXTURES = join(import.meta.dirname, "..", "fixtures", "sonar");
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(FIXTURES, name), "utf8"));
@@ -205,6 +207,55 @@ describe("scan", () => {
     }
     const hs2 = result.added.find((i) => i.sonarKeys[0] === "HS-2");
     expect(hs2).toMatchObject({ kind: "hotspot", state: "QUEUED", rule: "python:S5332", lines: [40, 41], severity: "MEDIUM" });
+  });
+
+  describe("S117 on a parameter", () => {
+    const FILE = "boltons/dictutils.py";
+    const SOURCE = [
+      "class D:",
+      "    def update(self, E, G, **F):", // 2
+      "        Local = E", // 3
+      "    def _update_from_omd(self, E):", // 4
+      "        pass",
+      "",
+    ].join("\n");
+    const s117 = (key: string, line: number): SonarIssue => smell(key, line, FILE, "python:S117");
+    const issues = [s117("p1", 2), s117("p2", 2), s117("local", 3), s117("private", 4), smell("jump", 2, FILE)];
+
+    async function scanWith(source: string | null, log?: RunLog) {
+      const world = new FakeWorld(".");
+      world.realPublicApi = true;
+      if (source !== null) world.files.set(`origin/main:${FILE}`, source);
+      const git = new Git({ targetDir: "." }, { runner: world.runner });
+      const items = new MemoryItems();
+      const crew = new MemoryCrew(crewState());
+      const { added } = await scan({ config: config(), sonar: fakeSonar({ issues }), items, crew, git, runner: world.runner, ...(log ? { log } : {}) });
+      return added;
+    }
+
+    it("needs a person in a public signature, one item each; the rest is queued", async () => {
+      const added = await scanWith(SOURCE);
+      const person = added.filter((i) => i.state === "NEEDS_PERSON");
+      expect(person.map((i) => i.sonarKeys)).toEqual([["p1"], ["p2"]]);
+      expect(person.every((i) => i.needsPersonReason === "renaming a public parameter changes the API")).toBe(true);
+      const queued = added.filter((i) => i.state === "QUEUED");
+      expect(queued.map((i) => i.sonarKeys).sort()).toEqual([["jump"], ["local", "private"]]);
+    });
+
+    it.each([
+      ["is missing", null],
+      ["doesn't parse", "def ("],
+    ])("is queued with a warning when the file %s", async (_name, source) => {
+      const dir = mkdtempSync(join(tmpdir(), "nc-scout-"));
+      try {
+        const log = new RunLog(dir, "r1", "Asia/Kolkata");
+        const added = await scanWith(source, log);
+        expect(added.every((i) => i.state === "QUEUED")).toBe(true);
+        expect(readFileSync(log.jsonlPath, "utf8")).toContain(`Could not check ${FILE} for public parameters`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   it("queues low-coverage files within the thresholds, excluding tests", async () => {

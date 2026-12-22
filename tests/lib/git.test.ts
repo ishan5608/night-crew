@@ -127,6 +127,15 @@ describe("Git", () => {
     });
   });
 
+  it("reads a file at a ref, null when the ref doesn't have it", async () => {
+    world.files.set("HEAD:a.py", "x = 1\n");
+    expect(await git.showFile("HEAD", "a.py")).toBe("x = 1\n");
+    expect(await git.showFile("HEAD", "b.py")).toBeNull();
+    expect(world.commands).toEqual(["git ls-tree --name-only HEAD -- a.py", "git cat-file blob HEAD:a.py", "git ls-tree --name-only HEAD -- b.py"]);
+    world.overrides.push(() => ({ code: 128, stderr: "fatal: Not a valid object name nope" }));
+    await expect(git.showFile("nope", "a.py")).rejects.toThrow(CommandError);
+  });
+
   it("diffs two commits without untracked files", async () => {
     world.changes.set("x.py", "??");
     world.numstat = "1\t0\ta.py\n";

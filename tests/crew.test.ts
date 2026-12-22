@@ -231,6 +231,19 @@ describe("a new dry run", () => {
     expect(existsSync(join(root, "runs", RUN_ID, "metrics.jsonl"))).toBe(true);
   });
 
+  it("leaves an S117 finding on a public parameter to a person", async () => {
+    issues = [2, 4].map((line) => ({ key: `AX${line}`, rule: "python:S117", severity: "MINOR", message: "Rename this parameter.", component: `p:${FILE}`, type: "CODE_SMELL", line }));
+    world.realPublicApi = true;
+    world.files.set(`origin/main:${FILE}`, "class D:\n    def update(self, E):\n        pass\n    def _update(self, E):\n        pass\n");
+    world.tirion.push(goodFix());
+    expect(await runCrew(flags({ maxItems: 3 }), deps())).toBe(0);
+    const items = new ItemStore(paths().items).load().list();
+    expect(items.map((i) => [i.sonarKeys, i.state, i.needsPersonReason])).toEqual([
+      [["AX2"], "NEEDS_PERSON", "renaming a public parameter changes the API"],
+      [["AX4"], "TESTED", undefined],
+    ]);
+  });
+
   it("ends a run with --new-run as abandoned and keeps the item numbering", async () => {
     new CrewStateStore(paths().crew).save(crewState({ nextItemNumber: 9 }));
     expect(await runCrew(flags({ newRun: true }), deps())).toBe(0);
@@ -1215,7 +1228,7 @@ describe("preflight (step 12)", () => {
     world.tirion.push(goodFix());
     expect(await runCrew(flags({ maxItems: 1 }), deps({ config: config({ minQueueToStart: 1 }) }))).toBe(0);
     const ok = events(RUN_ID).find((e) => e.event === "preflight_ok");
-    expect(ok?.data).toEqual({ checks: ["gh", "sonar", "provider_key", "tirion", "target", "queue"], queued: 1, resume: false });
+    expect(ok?.data).toEqual({ checks: ["gh", "sonar", "provider_key", "public_api", "tirion", "target", "queue"], queued: 1, resume: false });
     expect(world.commands).toEqual(expect.arrayContaining(["gh auth status", "tirion doctor --json", "git pull --ff-only origin main"]));
     expect(world.commands.some((c) => c.includes("vortex"))).toBe(false);
     // The loop doesn't rescan right after preflight's scan.
@@ -1276,13 +1289,18 @@ describe("preflight (step 12)", () => {
     expect((await refuses("queue", deps({ sonar: broken })))?.msg).toContain("the scan failed: sonar down");
   });
 
-  it("runs only gh, SonarQube and the key on a resume, leaving the dirty work branch to the reconciler", async () => {
+  it("stops when the public API check can't run, before any item pays for it", async () => {
+    world.overrides.unshift((cmd) => (cmd.includes("-I") ? { code: 127, stderr: "spawn python ENOENT" } : undefined));
+    expect((await refuses("public API check"))?.msg).toContain("spawn python ENOENT");
+  });
+
+  it("runs only gh, SonarQube, the key and the public API check on a resume, leaving the dirty work branch to the reconciler", async () => {
     new CrewStateStore(paths().crew).save(crewState());
     world.changes.set(FILE, " M");
     world.current = "nightcrew/NC-002";
     expect(await runCrew(flags(), deps({ config: config({ minQueueToStart: 50 }) }))).toBe(0);
     const ok = events(OLD_RUN).find((e) => e.event === "preflight_ok");
-    expect(ok?.data).toEqual({ checks: ["gh", "sonar", "provider_key"], resume: true });
+    expect(ok?.data).toEqual({ checks: ["gh", "sonar", "provider_key", "public_api"], resume: true });
     expect(world.commands).not.toContain("tirion doctor --json");
     expect(names(OLD_RUN)).toContain("cleanup");
   });

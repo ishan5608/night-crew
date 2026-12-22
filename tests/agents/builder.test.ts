@@ -254,6 +254,62 @@ describe("fix", () => {
     expect(world.changes.size).toBe(0);
   });
 
+  describe("public API", () => {
+    const OLD = "class D:\n    def update(self, E, **F):\n        return\n";
+    const RENAMED = OLD.replace("E,", "other,");
+
+    beforeEach(() => {
+      world.realPublicApi = true;
+    });
+
+    it("fails the attempt that renames a public parameter, without a commit", async () => {
+      world.files.set(`HEAD:${FILE}`, OLD);
+      world.tirion.push(goodFix({ writes: { [FILE]: RENAMED } }));
+      const runLog = new RunLog(join(dir, "run"), "r1", "Asia/Kolkata");
+      const out = await builder({ log: runLog }).step("NC-014");
+      expect(out.state).toBe("PLANNED");
+      expect(out.lastFailure).toBe(`public API changed: ${FILE} D.update(E → other)`);
+      expect(world.commits).toHaveLength(0);
+      expect(world.staged).toHaveLength(0);
+      expect(readFileSync(runLog.jsonlPath, "utf8")).toContain("rule_check_fail");
+    });
+
+    it("commits a change inside the function, and fails when the file is deleted", async () => {
+      world.files.set(`HEAD:${FILE}`, OLD);
+      world.tirion.push(goodFix({ writes: { [FILE]: OLD.replace("return", "pass") } }));
+      expect((await builder().step("NC-014")).state).toBe("FIXED");
+      items.upsert(item("BRANCHED", { branch: BRANCH }));
+      world.local.set(BRANCH, 0);
+      world.tirion.push(goodFix({ writes: { [FILE]: null }, status: { [FILE]: " D" } }));
+      expect((await builder().step("NC-014")).lastFailure).toBe(`public API changed: ${FILE} D removed`);
+    });
+
+    it("lets a rework undo a rename its branch already has", async () => {
+      items.upsert(item("REWORK", { branch: BRANCH, prNumber: 7, attempts: 1 }));
+      world.files.set(`HEAD:${FILE}`, RENAMED);
+      world.files.set(`sha-merge-base:${FILE}`, OLD);
+      world.tirion.push(goodFix({ writes: { [FILE]: OLD } }));
+      expect((await builder().step("NC-014")).state).toBe("FIXED");
+    });
+
+    it("fails a rework that edits only tests while its branch still has the rename", async () => {
+      const TEST = "tests/test_strutils.py";
+      items.upsert(item("REWORK", { branch: BRANCH, prNumber: 7, attempts: 1 }));
+      mkdirSync(join(stateDir, "briefs"), { recursive: true });
+      writeFileSync(join(stateDir, "briefs", "NC-014.md"), `Allowed files: ${FILE}, ${TEST}\n`);
+      writeFileSync(join(targetDir, FILE), RENAMED);
+      world.files.set(`sha-merge-base:${FILE}`, OLD);
+      world.tirion.push({ code: 0, writes: { [TEST]: "x = 1\n" }, status: { [TEST]: " M" }, numstat: `1\t1\t${TEST}\n` });
+      // Against HEAD only the test changed; against the merge base the renamed file did too.
+      world.overrides.push((cmd) =>
+        cmd.join(" ") === "git diff --numstat --no-renames sha-merge-base" ? { stdout: `1\t1\t${FILE}\n1\t1\t${TEST}\n` } : undefined,
+      );
+      const out = await builder().step("NC-014");
+      expect(out.lastFailure).toBe(`public API changed: ${FILE} D.update(E → other)`);
+      expect(world.commits).toHaveLength(0);
+    });
+  });
+
   it("skips the item on the second failed attempt", async () => {
     world.tirion.push({ code: 0 }, { code: 0 });
     const b = builder();

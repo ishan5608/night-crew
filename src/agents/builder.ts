@@ -10,6 +10,7 @@ import { run } from "../lib/exec.js";
 import { changedLinesInside, changedLinesOutside, Git, type DiffStat } from "../lib/git.js";
 import type { PullRequest } from "../lib/github.js";
 import type { RunLog } from "../lib/log.js";
+import { publicApiProblems } from "../lib/publicapi.js";
 import { trimTrailingSlashes } from "../lib/sonar.js";
 import { runFix, type RunFixOptions, type RunFixResult, type Runner } from "../lib/tirion.js";
 import type { Brief, CrewState, ItemKind, ItemState, WorkItem } from "../lib/types.js";
@@ -57,6 +58,7 @@ export type GitPort = Pick<
   | "checkoutDetached"
   | "mergeBase"
   | "diff"
+  | "showFile"
 >;
 
 /** What the Builder needs from `CoverageChecker` (SPEC 5.3.1). */
@@ -505,7 +507,7 @@ export class Builder {
     if (typeof result === "string") return { kind: "fail", reason: result };
     const changed = await this.git.changedFiles();
     if (changed.length === 0) return this.emptyDiff(this.mustGet(item.id), result);
-    const problem = await this.ruleCheck(changed, brief.allowedFiles, item.kind);
+    const problem = (await this.ruleCheck(changed, brief.allowedFiles, item.kind)) ?? (await this.apiCheck(changed, item));
     if (problem !== null) {
       this.emit("rule_check_fail", this.mustGet(item.id), `Rule check failed: ${problem}`);
       return { kind: "fail", reason: problem };
@@ -648,6 +650,23 @@ export class Builder {
     const removed = await this.git.removedTestDefs("HEAD");
     if (removed.length > 0) return `removed test functions: ${removed.map((l) => l.replace(/^-\s*/, "")).join("; ")}`;
     return null;
+  }
+
+  /**
+   * The public API of HEAD against the working tree. A rework compares the whole branch with its merge base instead:
+   * its HEAD may hold the very rename it has to undo, in a file this attempt didn't touch.
+   */
+  private async apiCheck(changed: string[], item: WorkItem): Promise<string | null> {
+    const rework = item.state === "REWORK";
+    const base = rework ? await this.git.mergeBase("origin/main", "HEAD") : "HEAD";
+    const files = rework ? (await this.git.diffStat(base)).files : changed;
+    const inTree = (path: string): Promise<string | null> => {
+      const file = join(this.config.targetDir, path);
+      return Promise.resolve(existsSync(file) ? readFileSync(file, "utf8") : null);
+    };
+    const deps = { config: this.config, runner: this.runner };
+    const problems = await publicApiProblems(deps, files, (path) => this.git.showFile(base, path), inTree);
+    return problems.length > 0 ? problems.join("; ") : null;
   }
 
   /** Attempt rules: attempts++, lastFailure; back to PLANNED, or SKIPPED at the limit or once the branch is published. */
