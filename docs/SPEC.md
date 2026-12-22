@@ -135,6 +135,9 @@ export interface WorkItem {
   skipReason?: string;
   needsPersonReason?: string;
   personDecides?: boolean;       // set before the Gatekeeper closes the PR (section 5.4)
+  findings?: Finding[];          // { key, line?, message? } of each open finding
+  leftoverFrom?: string;         // the MERGED item whose fix left these findings open
+  retryOf?: string;              // the item a person requeued as this one
   omegaRunIds: string[];
   createdAt: string;
   updatedAt: string;
@@ -224,8 +227,13 @@ Each agent is one Omega role with a name, a one-line description and its own too
 - **Filters:** skip `skipRules`, files matching `skipPaths`, and test files.
 - **For a person:** findings of `needsPersonRules`, and S117 (rename this parameter) on a public function: the only fix
   is an API change. A file that can't be checked is queued as usual, because the rule checks still guard it.
-- **Grouping:** `smell` issues with the same rule in the same file share an item, up to 3 keys.
-- **Dedupe:** a SonarQube key already in any item is not added again (including SKIPPED items).
+- **Grouping:** `smell` issues with the same rule in the same file share an item, up to 3 keys. The item stores every finding
+  (key, line, message), and the brief lists each one.
+- **Leftovers:** once SonarQube has analysed an item's merge, findings that are still open move to one new item with
+  `leftoverFrom`, through the same filters as new findings. A finding gets this second try only once.
+- **Dedupe:** a SonarQube key already in any item is not added again (including SKIPPED items). A person can ask for another
+  try with `npm run requeue -- <id>`: a new item with the same findings and `retryOf`, because the old branch and PR are
+  closed. It refuses while a crew is running.
 - **Ids:** `NC-` plus a 3-digit number from `CrewState.nextItemNumber`.
 - **When:** at run start, after each merge, and every `scoutIntervalMinutes`.
 - **Verify:** for each MERGED item, if none of its keys are still open (coverage items: file coverage now above
@@ -690,6 +698,7 @@ most 1 MiB of JSON; the runtime does not resume agent processes by itself. Hence
 | `npm run log:check -- runs/<run-id>` | section 8.4 |
 | `npm run plug-test -- [--kills 3] [--minutes 30]` | restart drill (step 11); makes real PRs |
 | `npm run secret-scan` | fail if `runs/` contains anything token-like |
+| `npm run requeue -- <id>...` | another try for SKIPPED or NEEDS_PERSON items (section 5.1); all ids or none |
 | `npm run verifier:eval -- [--repeat n] [--group name] [--rpm n] [--json file]` | score the real Verifier model on `docs/eval/verifier-cases.json` (costs model calls, nothing else) |
 
 ---

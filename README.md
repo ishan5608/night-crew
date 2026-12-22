@@ -31,6 +31,9 @@ library, from 22:01 to 05:01.
 
 Fixing took the first 6 hours. The queue was then empty, so the crew rescanned for an hour and stopped by itself.
 
+Over the whole hackathon, with the shorter runs and restart drills, the crew merged **129** pull requests. Open issues went
+from 315 to 187, and test coverage from 75.4% to 88.8%.
+
 ![The morning report](docs/img/morning-report.png)
 
 ## How it works
@@ -58,6 +61,16 @@ flowchart LR
 
 Each item gets two tries. After that the crew writes down why it failed and moves on.
 
+## What went wrong that night
+
+We read the log the next morning. The run was clean, but the crew had made mistakes that a green gate doesn't show.
+
+| What happened | What we changed |
+| --- | --- |
+| Two merged fixes renamed a public parameter, so `update({}, other=1)` started to fail. All 765 tests still passed. Tirion had warned about it, but no other agent read its notes | A script now compares the public API before and after every fix. On all 129 merges so far it flags exactly these two. [PR #146](https://github.com/ishan5608/boltons-nightcrew/pull/146) restores both names |
+| The Verifier had turned down 10 fixes so far, and 8 of them were correct. In most cases the brief was wrong: Tirion said so and did the safe version, but the Verifier went by the brief | It now reads the finding and Tirion's notes, and asks whether the code still behaves the same. On [29 test cases](docs/eval) asked three times each, it went from 46 to 70 right answers out of 87, and wrong rejections fell from 22 to 3. If the two still disagree, a person decides |
+| 11 of the 44 merged items closed only some of their findings | The brief now lists every finding, and whatever is still open after a merge goes back in the queue once |
+
 ## Pull the plug
 
 Kill it in the middle of a fix and start it again: `npm run crew` continues from the last saved step.
@@ -81,10 +94,15 @@ required.
 ```bash
 git clone https://github.com/ishan5608/night-crew && cd night-crew
 npm ci
-cp .env.example .env     # SONAR_TOKEN and GEMINI_API_KEY
+cp .env.example .env     # add SONAR_TOKEN and GEMINI_API_KEY; the free tiers are enough
 ```
 
-In `config/crew.config.json`, set `targetRepo`, `targetDir`, `pythonCmd`, `testCmd` and `sonar` to your repo. Then:
+In `config/crew.config.json`:
+
+1. Set `targetRepo`, `targetDir`, `pythonCmd`, `testCmd` and `sonar` to your repo.
+2. Replace the choices we made for boltons: `skipRules`, `needsPersonRules`, `skipPaths` and `briefConstraints`.
+3. `tirion.command` asks for Claude Opus at medium effort. Change it if your Tirion login uses another model.
+
 
 | Command | What it does |
 | --- | --- |
@@ -92,6 +110,7 @@ In `config/crew.config.json`, set `targetRepo`, `targetDir`, `pythonCmd`, `testC
 | `npm run crew:dry` | Fixes and tests up to 3 items, without pushing anything |
 | `npm run crew -- --hours 8` | Starts a night, or resumes one that was cut short |
 | `touch STOP` | Finishes the current step, writes the report and stops |
+| `npm run requeue -- NC-018` | Gives an item that was given up another try |
 | `npm run log:check -- runs/<run-id>` | Checks a run: hours, gaps, nothing merged twice |
 
 ## Guardrails
@@ -100,6 +119,7 @@ In `config/crew.config.json`, set `targetRepo`, `targetDir`, `pythonCmd`, `testC
 | --- | --- |
 | Bad code reaches `main` | Branch protection: the tests and the SonarQube gate must pass. The crew can't push to `main` |
 | A fix grows too big | At most 150 changed lines, only in the files the brief allows. Tests can't be deleted |
+| A fix breaks other people's code | The public API is compared before and after every fix. Any change to it stops the fix |
 | It waits for a person all night | Approval requests are refused at once, and every external command has a timeout |
 | It burns money | A budget that stops new work at 90% |
 | It keeps failing | Pauses after 5 failures in a row and stops after 10 |
@@ -113,9 +133,9 @@ In `config/crew.config.json`, set `targetRepo`, `targetDir`, `pythonCmd`, `testC
 - **SonarQube** checks this repo on every push and the target on every pull request. While we built the crew it caught
   problems that Tirion then fixed, such as an unsafe `PATH` lookup (S4036) and slow regular expressions (S8786). It also
   gives the crew its work.
-- **Omega** runs the agents: the five roles, one checkpointed workflow per item, structured answers from the Planner,
-  Verifier and Reporter models, an approval policy that always refuses, and a trace of the night in
-  [`omega-trace.jsonl`](runs/2026-12-21-2201/omega-trace.jsonl).
+- **Omega** runs the agents: the five roles, one checkpointed workflow per item (863 checkpoints that night), structured
+  answers from the Planner, Verifier and Reporter models, an approval policy that always refuses, and a trace of the night
+  in [`omega-trace.jsonl`](runs/2026-12-21-2201/omega-trace.jsonl).
 
 **Models:** Tirion used Claude Opus. We asked for 5.5, and from 01:25 on the service answered with 5.6. The Planner,
 Verifier and Reporter use Gemini 3.5 Flash and Flash-Lite.
