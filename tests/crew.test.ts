@@ -67,7 +67,7 @@ let issues: SonarIssue[];
 let ruleCalls: string[];
 
 function config(patch: Record<string, unknown> = {}): CrewConfig {
-  return parseConfig({ ...baseConfig, targetDir, testCmd: ["pytest", "-q"], tirion: { command: ["tirion"], timeoutSec: 30 }, minQueueToStart: 0, minMinutesPerItem: 0, ...patch });
+  return parseConfig({ ...baseConfig, targetDir, pythonCmd: ["python"], testCmd: ["pytest", "-q"], tirion: { command: ["tirion"], timeoutSec: 30 }, minQueueToStart: 0, minMinutesPerItem: 0, ...patch });
 }
 
 const sonar: CrewSonar = {

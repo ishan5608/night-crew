@@ -4,8 +4,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, DEFAULT_CONFIG_PATH, loadConfig, parseConfig } from "../../src/lib/config.js";
 
-const realConfig = (): Record<string, unknown> =>
-  JSON.parse(readFileSync(DEFAULT_CONFIG_PATH, "utf8")) as Record<string, unknown>;
+const realConfig = (): Record<string, unknown> => ({
+  ...(JSON.parse(readFileSync(DEFAULT_CONFIG_PATH, "utf8")) as Record<string, unknown>),
+  targetDir: "/nowhere",
+  pythonCmd: ["python"],
+  testCmd: ["pytest", "-q"],
+});
 
 let dir: string | undefined;
 function writeTemp(content: string): string {

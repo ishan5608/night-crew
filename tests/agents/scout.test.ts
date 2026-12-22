@@ -40,7 +40,15 @@ const baseConfig = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..",
 >;
 
 function config(patch: Record<string, unknown> = {}): CrewConfig {
-  return parseConfig({ ...baseConfig, sonar: { ...(baseConfig.sonar as object), targetProjectKey: "proj" }, minMinutesPerItem: 0, ...patch });
+  return parseConfig({
+    ...baseConfig,
+    targetDir: ".",
+    pythonCmd: ["python"],
+    testCmd: ["pytest", "-q"],
+    sonar: { ...(baseConfig.sonar as object), targetProjectKey: "proj" },
+    minMinutesPerItem: 0,
+    ...patch,
+  });
 }
 
 const fixtureIssues = [

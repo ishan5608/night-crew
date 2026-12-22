@@ -23,6 +23,8 @@ findings overnight. The full design is in `docs/SPEC.md`.
 - vitest. Each module in `src/` gets a test file in `tests/` with a matching path.
 - New code needs at least 80% line coverage. The default "Sonar way" quality gate checks coverage on new code.
 - Tests never call the network, GitHub, SonarQube, Tirion or a real model. Fake `exec`, HTTP and models.
+- Tests must pass on a machine without the target repo (CI has none). Never use `targetDir`, `pythonCmd` or `testCmd`
+  from `config/crew.config.json` in a test: set your own values.
 
 ## Don't
 

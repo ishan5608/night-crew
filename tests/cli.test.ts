@@ -9,6 +9,9 @@ import type { WorkItem } from "../src/lib/types.js";
 
 const rawConfig = {
   ...(JSON.parse(readFileSync(join(import.meta.dirname, "..", "config", "crew.config.json"), "utf8")) as object),
+  targetDir: "/nowhere",
+  pythonCmd: ["python"],
+  testCmd: ["pytest", "-q"],
   minMinutesPerItem: 0,
 };
 

@@ -42,6 +42,7 @@ function config(patch: Record<string, unknown> = {}): CrewConfig {
   return parseConfig({
     ...baseConfig,
     targetDir,
+    pythonCmd: ["python"],
     testCmd: ["pytest", "-q"],
     tirion: { command: ["tirion"], timeoutSec: 30 },
     minMinutesPerItem: 0,
