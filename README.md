@@ -41,7 +41,7 @@ from 315 to 187, and test coverage from 75.4% to 88.8%.
 
 ![The morning report](docs/img/morning-report.png)
 
-This report was written again the next day from the same log, after we improved the Reporter. The
+This report was written again later from the same log, after we improved the Reporter. The
 [original](runs/2026-12-21-2201/original-report/MORNING_REPORT.md) is next to it.
 
 ## How it works
