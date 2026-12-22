@@ -14,6 +14,30 @@ Run it with `npm run verifier:eval`. It calls the real Verifier model, never Tir
 
 Real cases use the brief, Tirion's notes and the diff exactly as the crew had them.
 
+## Results
+
+Model `gemini-3.5-flash-lite`, three answers per case. The full output is in [`results/`](results).
+
+| Dec 22, 2026 | Right | Wrongly rejected | Wrongly accepted | No answer |
+| --- | --- | --- | --- | --- |
+| Before: brief and diff only | 46 of 87 | 22 | 18 | 1 |
+| After: finding and notes too, new instructions | **70 of 87** | **3** | 12 | 2 |
+| Held-out `drill-runs`, before → after | 6 → 9 of 9 | 2 → 0 | 0 → 0 | 1 → 0 |
+
+**What still gets past the Verifier.** The crew stops all four cases before it asks the Verifier:
+
+| Case | Stopped by |
+| --- | --- |
+| `NC-016`, `NC-128`: `update_extend` behaves differently | The public API check, because they also rename `**F` |
+| `literal-NC-018`: a method that calls itself forever | The target's tests |
+| `literal-NC-098`: the module can't be imported | The target's tests |
+
+The other way round, `literal-NC-083` turns a method into one that does nothing. All 765 tests pass on it, and only the
+Verifier stops it. That's why the crew has both.
+
+**Still wrong:** it rejects the correct fix for `NC-083` every time. Since both agents are heard, that change now goes to a
+person instead of being dropped.
+
 ## How the labels were checked
 
 - **Briefs that would break the code:** applied literally to a scratch copy. NC-018 raises `RecursionError`, NC-098 fails on

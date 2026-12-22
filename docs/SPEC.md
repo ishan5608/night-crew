@@ -134,6 +134,7 @@ export interface WorkItem {
   lastFailure?: string;          // short reason, fed back to the Builder on retry
   skipReason?: string;
   needsPersonReason?: string;
+  personDecides?: boolean;       // set before the Gatekeeper closes the PR (section 5.4)
   omegaRunIds: string[];
   createdAt: string;
   updatedAt: string;
@@ -242,7 +243,8 @@ cached per scan); then id.
 Brief (Omega agent, model `models.planner`): input is the rule details from `api/rules/show` (HTML stripped),
 the code around the lines (30 lines either side), and the template below. Output must validate against a zod
 schema `{ title, do, dont[], doneWhen, allowedFiles[] }`. Two invalid outputs → use the template brief and log
-`plan_fallback`. The brief is written to `state/briefs/<id>.md`.
+`plan_fallback`. The brief is written to `state/briefs/<id>.md`. `do` covers only what SonarQube reported and never asks for
+something the constraints forbid; when the rule's usual fix would change behaviour, it says so and asks for an equivalent.
 
 Template brief:
 
@@ -293,7 +295,9 @@ On a failed attempt: `attempts++`, set `lastFailure`, delete the local branch, g
 `attempts == maxAttemptsPerItem`, go to SKIPPED with the reason instead.
 
 **REWORK** (after a gate failure): stay on the existing branch, run Tirion with `previousFailure` filled,
-then rule checks, tests and a new commit on top. Never force-push.
+then rule checks, tests and a new commit on top. Never force-push. When Tirion changes nothing, it stands by its fix: the
+item goes on to FIXED with `rework_unchanged`, and the gate and the Verifier judge the same commit again with its new notes.
+The attempt limit still ends it.
 
 #### 5.3.1 Coverage items
 
@@ -311,8 +315,15 @@ then rule checks, tests and a new commit on top. Never force-push.
 3. **Wait:** poll every 30 seconds, up to `gateWaitMinutes`, until the required checks have finished. Read the
    SonarQube PR gate with `api/qualitygates/project_status?pullRequest=<n>`.
 4. **Rule checks** again on `git diff origin/main...<branch>`.
-5. **Verifier** (Omega agent, model `models.verifier`): input = brief + diff (first 400 lines); output
-   `{ ok, reasons[] }`. Rule checks run first; the model can only reject, never override a failed rule check.
+5. **Verifier** (Omega agent, model `models.verifier`): input = four labelled parts: the finding (rule, message, lines), the
+   brief, Tirion's notes (first 3000 characters) and the diff (first 400 lines); output `{ ok, reasons[] }`. It asks three
+   questions: does the change resolve the finding, does the code behave the same for every caller, does it stay in scope?
+   The brief's `do` is only a suggestion, its constraints are binding, and the notes are claims to check against the diff.
+   Rule checks run first; the model can only reject, never override a failed rule check. `npm run verifier:eval` measures it
+   on the cases in `docs/eval/`.
+   - **Last attempt rejected only by the Verifier:** Tirion and the Verifier disagree about a change that is otherwise green,
+     so a person decides: NEEDS_PERSON with both sides, and the PR is closed with the same text. It doesn't count towards the
+     failure streak. `personDecides` is saved before the PR is touched, so a restart finishes this decision.
 6. **Merge:** `gh pr merge <n> --squash --delete-branch`. If GitHub refuses (branch protection), it's a gate
    failure.
 
@@ -348,8 +359,8 @@ twice, which is what the pull-the-plug test checks.
 | BRANCHED | fix (Builder) | local branch has commits ahead → FIXED; tree dirty → discard first | Tirion, rule checks, commit | FIXED | attempt rules; NEEDS_PERSON for SAFE hotspots |
 | FIXED | test (Builder) | none (tests are cheap; always rerun) | tests (+ coverage checks) | TESTED | attempt rules |
 | TESTED | push + PR (Gatekeeper) | PR exists → PR_OPEN (or MERGED if merged) | push, create PR | PR_OPEN | network backoff, then attempt rules |
-| PR_OPEN | gate (Gatekeeper) | PR merged → MERGED; PR closed → SKIPPED | wait checks + SonarQube gate, rule checks, verifier | GATE_PASSED | REWORK or SKIPPED |
-| REWORK | rework (Builder) | branch head differs from `reworkBaseSha` → FIXED | Tirion with previous failure, rule checks, commit | FIXED | SKIPPED |
+| PR_OPEN | gate (Gatekeeper) | PR merged → MERGED; PR closed → SKIPPED | wait checks + SonarQube gate, rule checks, verifier | GATE_PASSED | REWORK or SKIPPED; NEEDS_PERSON when only the Verifier rejects the last attempt |
+| REWORK | rework (Builder) | branch head differs from `reworkBaseSha` → FIXED | Tirion with previous failure, rule checks, commit (or no change) | FIXED | SKIPPED |
 | GATE_PASSED | merge (Gatekeeper) | PR merged → MERGED | `gh pr merge --squash --delete-branch` | MERGED | REWORK or SKIPPED |
 | MERGED | verify (Scout) | none | next scans | VERIFIED | stays MERGED; report says "not verified yet" |
 
@@ -404,7 +415,7 @@ One `LogEvent` per line, appended and flushed immediately. Event names:
 `preflight_ok` `preflight_fail` `heartbeat` `scout_scan` `item_added` `item_verified` `metrics` `plan_written`
 `plan_fallback` `branch_created` `cleanup` `tirion_start` `tirion_end` `tirion_retryable` `rule_check_fail`
 `tests_pass` `tests_fail` `coverage_check` `committed` `pushed` `pr_opened` `gate_wait` `gate_pass`
-`gate_fail` `verifier_ok` `verifier_reject` `merged` `rework` `retry` `skipped` `needs_person`
+`gate_fail` `verifier_ok` `verifier_reject` `merged` `rework` `rework_unchanged` `retry` `skipped` `needs_person`
 `budget_warning` `budget_stop` `failure_pause` `failure_stop` `stop_file` `report_written` `error`
 
 `runs/<run-id>/metrics.jsonl` holds one `MetricsSnapshot` per line.
@@ -679,6 +690,7 @@ most 1 MiB of JSON; the runtime does not resume agent processes by itself. Hence
 | `npm run log:check -- runs/<run-id>` | section 8.4 |
 | `npm run plug-test -- [--kills 3] [--minutes 30]` | restart drill (step 11); makes real PRs |
 | `npm run secret-scan` | fail if `runs/` contains anything token-like |
+| `npm run verifier:eval -- [--repeat n] [--group name] [--rpm n] [--json file]` | score the real Verifier model on `docs/eval/verifier-cases.json` (costs model calls, nothing else) |
 
 ---
 

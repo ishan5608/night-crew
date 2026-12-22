@@ -81,9 +81,9 @@ Never put a token or key in this table.
 ### Day 5 · Mon Dec 21
 - [x] [CC] `log:check` and `secret-scan` on the official run; commit `runs/<run-id>/` (Dec 22: PASS, clean, 8254d56)
 - [x] [CC] `/log-review` of the official run (Dec 22, see "Dec 22: official run review")
-- [ ] F5 [TIRION, target repo] `prompts/fix-2026-12-21-2201-restore-update-params.md`: undo two public parameter renames that broke `update()` (PR #97, #122) **(do first: a real regression)**
-- [ ] F6 [TIRION] `prompts/fix-2026-12-21-2201-public-api-guard.md`: block any fix that changes a public signature
-- [ ] F7 [TIRION] `prompts/fix-2026-12-21-2201-verifier-context.md`: the Verifier reads the finding and Tirion's notes (5 correct fixes rejected)
+- [ ] F5 [TIRION, target repo] `prompts/fix-2026-12-21-2201-restore-update-params.md`: undo two public parameter renames that broke `update()` (PR #97, #122) **(do first: a real regression)** (Dec 22: session `sess_134e792bd691c629` + 2 fix rounds for the duplication gate, ~$0.99 est.; **PR #146 is open and green**, 777 tests pass; tick after the merge)
+- [x] F6 [TIRION] `prompts/fix-2026-12-21-2201-public-api-guard.md`: block any fix that changes a public signature (Dec 22: session `sess_9bae390eb4538bc1` + 2 fix rounds, ~$6.24 est., 624 tests, gate **Passed**. Checked: the replay of 129 merges flags only #97 and #122; 490 of 490 renamed public parameters are caught, 0 false alarms on 170 private ones. CI failed once because a test used this laptop's config; `AGENTS.md` now forbids that)
+- [x] F7 [TIRION] `prompts/fix-2026-12-21-2201-verifier-context.md`: the Verifier reads the finding and Tirion's notes (Dec 22: session `sess_323a6432859366cf` + 1 fix round, ~$8.96 est., 693 tests. **Measured with `npm run verifier:eval`, 29 cases × 3: 46 → 70 of 87 right, wrong rejections 22 → 3**; results in `docs/eval/`. Killed before each of 25 operations: always NEEDS_PERSON with one closed PR)
 - [ ] F8 [TIRION] `prompts/fix-2026-12-21-2201-partial-groups.md`: fix every finding of a group, requeue leftovers (11 items, 18 findings)
 - [ ] [TIRION] Morning report polish
 - [ ] [CC] README draft
