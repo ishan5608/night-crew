@@ -16,6 +16,7 @@
     "crew:dry": "tsx src/cli.ts crew --dry-run --max-items 3",
     "report": "tsx src/cli.ts report",
     "replay": "tsx src/cli.ts replay",
+    "site": "tsx src/cli.ts site",
     "requeue": "tsx src/cli.ts requeue",
     "plug-test": "tsx scripts/plug-test.mjs",
     "log:check": "tsx scripts/log-check.mjs",
