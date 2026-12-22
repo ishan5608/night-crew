@@ -1359,6 +1359,42 @@ function didntTable(facts: Facts, show: Show): Section {
   return oneTable(`Didn't make it (${rows.length}), and why`, ["Item", "What went wrong", "What a person should do"], rows, empty);
 }
 
+/** Rows in "What it fixed, by rule"; the rest are counted in one line under the table. */
+export const MAX_RULE_ROWS = 8;
+
+export interface RuleCount {
+  /** The SonarQube rule, or the item kind for items without one (`coverage`). */
+  rule: string;
+  merged: number;
+  skipped: number;
+}
+
+const ruleOf = (f: ItemFact): string => f.rule ?? f.kind;
+
+/** Merged and didn't-make-it items per rule: most merged first, then by rule. */
+export function ruleCounts(facts: Pick<Facts, "merged" | "skipped">): RuleCount[] {
+  const byRule = new Map<string, RuleCount>();
+  const add = (f: ItemFact, key: "merged" | "skipped"): void => {
+    const rule = ruleOf(f);
+    const count = byRule.get(rule) ?? { rule, merged: 0, skipped: 0 };
+    count[key]++;
+    byRule.set(rule, count);
+  };
+  for (const f of facts.merged) add(f, "merged");
+  for (const f of facts.skipped) add(f, "skipped");
+  return [...byRule.values()].sort((a, b) => b.merged - a.merged || a.rule.localeCompare(b.rule));
+}
+
+/** "What it fixed, by rule", or undefined when nothing merged or was given up. */
+function ruleTable(facts: Facts, show: Show): Section | undefined {
+  const counts = ruleCounts(facts);
+  if (counts.length === 0) return undefined;
+  const rows = counts.slice(0, MAX_RULE_ROWS).map((c) => [show.text(c.rule), String(c.merged), String(c.skipped)]);
+  const more = counts.length - rows.length;
+  const section: Section = { title: "What it fixed, by rule", tables: [{ header: ["Rule", "Merged", "Didn't make it"], rows }] };
+  return more > 0 ? { ...section, note: show.text(`and ${plural(more, "more rule", "more rules")}`) } : section;
+}
+
 function inFlightTable(facts: Facts, show: Show): Section {
   const rows = facts.open.map((f) => [show.text(idText(f)), show.text(reasonText(f)), show.pr(f), adviceFor(f, show)]);
   return oneTable(`Still in flight (${rows.length})`, ["Item", "Where it stopped", "PR", "What happens next"], rows, "");
@@ -1400,6 +1436,7 @@ function itemSections(facts: Facts, words: Words, show: Show): Section[] {
     ...(facts.needsPerson.length + facts.setAside.length > 0 ? [needsTables(facts, show)] : []),
     didntTable(facts, show),
     ...(facts.open.length > 0 ? [inFlightTable(facts, show)] : []),
+    ...(facts.attempted > 0 ? [ruleTable(facts, show)].filter((s) => s !== undefined) : []),
     mergedTable(facts, words, show),
   ];
 }

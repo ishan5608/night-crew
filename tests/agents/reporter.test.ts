@@ -34,6 +34,7 @@ import {
   reportMain,
   REPORTER_INSTRUCTIONS,
   reporterCaps,
+  ruleCounts,
   runLine,
   templateSentence,
   templateWords,
@@ -515,7 +516,7 @@ describe("the order of the report", () => {
 
   it("puts what a person needs before the merged items, in Markdown and HTML alike", () => {
     const f = buildFacts(runDir, items);
-    const order = ["Crew notes", "Hour by hour", "Needs a person (1)", "Didn't make it (1), and why", "Still in flight (1)", "Merged (4)", "Up next tonight", "Small print"];
+    const order = ["Crew notes", "Hour by hour", "Needs a person (1)", "Didn't make it (1), and why", "Still in flight (1)", "What it fixed, by rule", "Merged (4)", "Up next tonight", "Small print"];
     const md = renderMarkdown(f, templateWords(f));
     expect(titles(md)).toEqual(["Headline", ...order]);
     expect(sectionOf(md, "Crew notes")).not.toContain("Known:");
@@ -530,9 +531,100 @@ describe("the order of the report", () => {
     const aside = buildFacts(runDir, done);
     expect(sectionOf(renderMarkdown(aside, templateWords(aside)), "Needs a person")).toBe("Needs a person\nThe Scout set aside 1 new finding for a person: NC-008 (weak hash needs Python 3.9).\n");
     const f = { ...aside, setAside: [], warnedChecks: [], omegaNewRuns: 0 };
-    const order = ["Crew notes", "Hour by hour", "Didn't make it (1), and why", "Merged (6)", "Up next tonight"];
+    const order = ["Crew notes", "Hour by hour", "Didn't make it (1), and why", "What it fixed, by rule", "Merged (6)", "Up next tonight"];
     expect(titles(renderMarkdown(f, templateWords(f)))).toEqual(["Headline", ...order]);
     expect(htmlTitles(renderHtml(f, templateWords(f)))).toEqual(order);
+  });
+});
+
+describe("what it fixed, by rule", () => {
+  const fact = (id: string, rule: string | undefined, state: ItemFact["state"]): ItemFact => ({
+    id,
+    title: "t",
+    kind: rule === undefined ? "coverage" : "smell",
+    ...(rule === undefined ? {} : { rule }),
+    state,
+    tries: 1,
+    costUsd: 0,
+  });
+  const merged = (rule: string | undefined, n: number): ItemFact[] => Array.from({ length: n }, (_, i) => fact(`NC-${rule ?? "cov"}-${i}`, rule, "MERGED"));
+  const skipped = (rule: string | undefined, n: number): ItemFact[] => Array.from({ length: n }, (_, i) => fact(`NC-${rule ?? "cov"}-s${i}`, rule, "SKIPPED"));
+  /** Ten rules and coverage: S3626 merged most, S1481 and S1192 tie, S9 has only a failure. */
+  const several = (): Facts => {
+    const base = buildFacts(runDir, items);
+    const many = ["python:S100", "python:S101", "python:S102", "python:S103", "python:S104", "python:S105"].flatMap((r) => merged(r, 1));
+    return {
+      ...base,
+      attempted: 40,
+      merged: [...merged("python:S3626", 20), ...merged("python:S1481", 3), ...merged("python:S1192", 3), ...merged(undefined, 5), ...many],
+      skipped: [...skipped("python:S3626", 1), ...skipped(undefined, 2), ...skipped("python:S9", 1)],
+      open: [],
+      needsPerson: [],
+    };
+  };
+
+  it("counts merged and failed items per rule, coverage included, most merged first, then by rule", () => {
+    expect(ruleCounts(several())).toEqual([
+      { rule: "python:S3626", merged: 20, skipped: 1 },
+      { rule: "coverage", merged: 5, skipped: 2 },
+      { rule: "python:S1192", merged: 3, skipped: 0 },
+      { rule: "python:S1481", merged: 3, skipped: 0 },
+      { rule: "python:S100", merged: 1, skipped: 0 },
+      { rule: "python:S101", merged: 1, skipped: 0 },
+      { rule: "python:S102", merged: 1, skipped: 0 },
+      { rule: "python:S103", merged: 1, skipped: 0 },
+      { rule: "python:S104", merged: 1, skipped: 0 },
+      { rule: "python:S105", merged: 1, skipped: 0 },
+      { rule: "python:S9", merged: 0, skipped: 1 },
+    ]);
+  });
+
+  it("shows at most 8 rows right before Merged, then how many rules are left, in Markdown and HTML", () => {
+    const f = several();
+    const md = renderMarkdown(f, templateWords(f));
+    expect(sectionOf(md, "What it fixed, by rule")).toBe(
+      [
+        "What it fixed, by rule",
+        "| Rule | Merged | Didn't make it |",
+        "| --- | --- | --- |",
+        "| python:S3626 | 20 | 1 |",
+        "| coverage | 5 | 2 |",
+        "| python:S1192 | 3 | 0 |",
+        "| python:S1481 | 3 | 0 |",
+        "| python:S100 | 1 | 0 |",
+        "| python:S101 | 1 | 0 |",
+        "| python:S102 | 1 | 0 |",
+        "| python:S103 | 1 | 0 |",
+        "",
+        "and 3 more rules",
+        "",
+      ].join("\n"),
+    );
+    expect(md.indexOf("## What it fixed, by rule")).toBeLessThan(md.indexOf("## Merged ("));
+    expect(md.indexOf("## Didn't make it")).toBeLessThan(md.indexOf("## What it fixed, by rule"));
+    const html = renderHtml(f, templateWords(f));
+    expect(html).toContain(
+      "<h2>What it fixed, by rule</h2><table><thead><tr><th>Rule</th><th>Merged</th><th>Didn&#39;t make it</th></tr></thead><tbody><tr><td>python:S3626</td><td>20</td><td>1</td></tr><tr><td>coverage</td><td>5</td><td>2</td></tr>",
+    );
+    expect(html).toContain('<p class="muted">and 3 more rules</p>\n<h2>Merged (');
+  });
+
+  it("has no extra line for 8 rules or fewer, and says 'rule' for one left", () => {
+    const f = several();
+    const eight = { ...f, merged: f.merged.filter((m) => !["python:S104", "python:S105"].includes(m.rule ?? "")), skipped: f.skipped.filter((s) => s.rule !== "python:S9") };
+    expect(sectionOf(renderMarkdown(eight, templateWords(eight)), "What it fixed, by rule")).not.toContain("more rule");
+    const nine = { ...eight, skipped: f.skipped };
+    expect(sectionOf(renderMarkdown(nine, templateWords(nine)), "What it fixed, by rule")).toContain("\nand 1 more rule\n");
+  });
+
+  it("is left out when nothing was tried, or nothing merged or was given up", () => {
+    const empty = buildFacts(join(root, "none"), []);
+    expect(empty.attempted).toBe(0);
+    expect(renderMarkdown(empty, templateWords(empty))).not.toContain("What it fixed");
+    expect(renderHtml(empty, templateWords(empty))).not.toContain("What it fixed");
+    const f = buildFacts(runDir, items);
+    const pending = { ...f, merged: [], skipped: [] };
+    expect(renderMarkdown(pending, templateWords(pending))).not.toContain("What it fixed");
   });
 });
 
