@@ -1,0 +1,160 @@
+---- 2026-12-23 ----
+00:32:23  crew        ------  Run 2026-12-23-0032 started.
+00:32:29  crew        ------  The target was on fix/restore-update-params; switched to main.
+00:32:33  scout       NC-176  NC-176 queued, left over from NC-001: boltons/cacheutils.py:684 Fix this condition that always evaluates to true.
+00:32:33  scout       NC-177  NC-177 needs a person (renaming a public parameter changes the API), left over from NC-004: boltons/cacheutils.py:301 Rename this parameter "F" to match the regular expression ^[_a-…
+00:32:33  scout       NC-178  NC-178 queued, left over from NC-011: boltons/debugutils.py:193 Refactor this function to reduce its Cognitive Complexity from …
+00:32:33  scout       NC-179  NC-179 needs a person (renaming a public parameter changes the API), left over from NC-013: boltons/dictutils.py:287 Rename this parameter "F" to match the regular expression ^[_a-z…
+00:32:33  scout       NC-180  NC-180 needs a person (renaming a public parameter changes the API), left over from NC-013: boltons/dictutils.py:321 Rename this parameter "E" to match the regular expression ^[_a-z…
+00:32:33  scout       NC-181  NC-181 queued, left over from NC-014: boltons/dictutils.py:936 Remove this redundant return.
+00:32:33  scout       NC-182  NC-182 queued, left over from NC-044: boltons/funcutils.py:56 Refactor this function to reduce its Cognitive Complexity from 24…
+00:32:33  scout       NC-183  NC-183 queued, left over from NC-055: boltons/iterutils.py:379 Remove this redundant return.
+00:32:33  scout       NC-184  NC-184 queued, left over from NC-060: boltons/iterutils.py:168 Remove this redundant return.
+00:32:33  scout       NC-185  NC-185 queued, left over from NC-061: boltons/iterutils.py:665 Refactor this function to reduce its Cognitive Complexity from 1…
+00:32:33  scout       NC-186  NC-186 queued, left over from NC-074: boltons/listutils.py:282 Replace the unused local variable "start" with "_".
+00:32:33  scout       NC-187  NC-187 queued, left over from NC-081: boltons/queueutils.py:150 Replace the unused local variable "priority" with "_".
+00:32:33  scout       NC-188  NC-188 queued, left over from NC-086: boltons/setutils.py:205 Remove this redundant return.
+00:32:33  scout       NC-189  NC-189 queued, left over from NC-101: boltons/strutils.py:688 Remove this commented out code.
+00:32:33  scout       NC-190  NC-190 queued, left over from NC-109: boltons/tableutils.py:337 Refactor this function to reduce its Cognitive Complexity from …
+00:32:33  scout       NC-191  NC-191 queued, left over from NC-123: boltons/urlutils.py:511 Remove this redundant return.
+00:32:33  scout       NC-192  NC-192 queued, left over from NC-126: boltons/urlutils.py:160 Refactor this function to reduce its Cognitive Complexity from 16…
+00:32:33  scout       NC-193  NC-193 queued, left over from NC-131: boltons/urlutils.py:832 Use the opposite operator ("!=") instead.
+00:32:33  scout       NC-194  NC-194 queued, left over from NC-137: boltons/urlutils.py:915 Refactor this function to reduce its Cognitive Complexity from 23…
+00:32:33  scout       NC-195  NC-195 queued, left over from NC-154: boltons/fileutils.py:531 Replace this loop with a "yield from" statement.
+00:32:33  scout       NC-004  NC-004 verified: SonarQube no longer reports it.
+00:32:33  scout       NC-013  NC-013 verified: SonarQube no longer reports it.
+00:32:33  scout       NC-014  NC-014 verified: SonarQube no longer reports it.
+00:32:33  scout       NC-055  NC-055 verified: SonarQube no longer reports it.
+00:32:33  scout       NC-060  NC-060 verified: SonarQube no longer reports it.
+00:32:33  scout       NC-074  NC-074 verified: SonarQube no longer reports it.
+00:32:33  scout       NC-081  NC-081 verified: SonarQube no longer reports it.
+00:32:34  scout       NC-086  NC-086 verified: SonarQube no longer reports it.
+00:32:34  scout       NC-123  NC-123 verified: SonarQube no longer reports it.
+00:32:34  scout       NC-131  NC-131 verified: SonarQube no longer reports it.
+00:32:34  scout       NC-154  NC-154 verified: SonarQube no longer reports it.
+00:32:34  scout       NC-196  NC-196 queued: Raise test coverage of boltons/iterutils.py (82.1%, 110 lines uncovered)
+00:32:34  scout       NC-197  NC-197 queued: Raise test coverage of boltons/listutils.py (83.5%, 46 lines uncovered)
+00:32:34  scout       NC-198  NC-198 queued: Raise test coverage of boltons/socketutils.py (86.1%, 43 lines uncovered)
+00:32:34  scout       NC-199  NC-199 queued: Raise test coverage of boltons/cacheutils.py (92.8%, 29 lines uncovered)
+00:32:34  scout       NC-200  NC-200 queued: Raise test coverage of boltons/fileutils.py (92%, 27 lines uncovered)
+00:32:34  scout       NC-201  NC-201 queued: Raise test coverage of boltons/ecoutils.py (85.9%, 26 lines uncovered)
+00:32:34  scout       NC-202  NC-202 queued: Raise test coverage of boltons/formatutils.py (83.8%, 24 lines uncovered)
+00:32:34  scout       NC-203  NC-203 queued: Raise test coverage of boltons/ioutils.py (93.5%, 22 lines uncovered)
+00:32:34  scout       NC-204  NC-204 queued: Raise test coverage of boltons/queueutils.py (80.2%, 17 lines uncovered)
+00:32:34  scout       NC-205  NC-205 queued: Raise test coverage of boltons/namedutils.py (85.9%, 14 lines uncovered)
+00:32:34  scout       NC-206  NC-206 queued: Raise test coverage of boltons/mathutils.py (89.6%, 13 lines uncovered)
+00:32:34  scout       ------  Scan found 187 open issues, 0 hotspots; added 31 items, verified 11.
+00:32:34  scout       ------  187 open issues, 0 hotspots, coverage 88.8%, gate OK.
+00:32:34  crew        ------  Preflight passed (gh, sonar, provider_key, public_api, tirion, target, queue). 36 items queued.
+00:32:40  planner     NC-176  Brief written for NC-176 (model), left over from NC-001.
+00:32:41  builder     NC-176  No remote work found; created nightcrew/NC-176 from origin/main.
+00:32:41  builder     NC-176  Tirion started fixing pythonbugs:S2583 (attempt 1).
+00:33:12  builder     NC-176  Tirion ended: done (completed).
+00:33:12  builder     NC-176  Committed 1 file(s) as d91a3dfd.
+00:33:16  builder     NC-176  Tests passed in 3 s.
+00:33:20  gatekeeper  NC-176  Pushed nightcrew/NC-176 at d91a3dfd.
+00:33:22  gatekeeper  NC-176  Opened PR #147: https://github.com/ishan5608/boltons-nightcrew/pull/147
+00:33:34  reporter    NC-176  Working on NC-176 at PR_OPEN.
+00:34:29  crew        ------  Restart detected. Last heartbeat 00:33:34
+00:34:30  crew        ------  Preflight passed (gh, sonar, provider_key, public_api).
+00:34:31  crew        NC-176  Resuming NC-176 at PR_OPEN: continuing (attempt 1). Skipping 129 items already merged. Stopped at 00:33:34, down for 1 min.
+00:34:32  scout       ------  Scan found 187 open issues, 0 hotspots; added 0 items, verified 0.
+00:34:32  scout       ------  187 open issues, 0 hotspots, coverage 88.8%, gate OK.
+00:34:32  crew        NC-176  Resuming NC-176's Omega run workflow_run_223a948c-4616-461b-a70c-95ead8ef6a92 at gate.
+00:34:36  gatekeeper  NC-176  Non-required checks failed on PR #147 (not blocking): Linux, 3.8, 3.13, 3.9, Windows
+00:34:37  gatekeeper  NC-176  Gate failed: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 2 > 1; SonarQube issues: pythonbugs:S2589 at boltons/cacheutils.py:641: Fix this condition that always evaluates to true.
+00:34:37  gatekeeper  NC-176  Sending NC-176 back to the Builder (attempt 2): failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 2 > 1; SonarQube issues: pythonbugs:S2589 at boltons/cacheutils.py:641: Fix this condition that always evaluates to true.
+00:34:37  builder     NC-176  Reworking nightcrew/NC-176 on top of d91a3dfd: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_maintainability_rating 2 > 1; SonarQube issues: pythonbugs:S2589 at boltons/cacheutils.py:641: Fix this condition that always evaluates to true.
+00:34:37  builder     NC-176  Tirion started fixing pythonbugs:S2583 (attempt 2).
+00:35:20  builder     NC-176  Tirion ended: done (completed).
+00:35:21  builder     NC-176  Committed 1 file(s) as 0dc719fd.
+00:35:24  builder     NC-176  Tests passed in 3 s.
+00:35:28  gatekeeper  NC-176  Pushed nightcrew/NC-176 at 0dc719fd.
+00:35:28  gatekeeper  NC-176  PR #147 for nightcrew/NC-176 is already open.
+00:35:31  reporter    NC-176  Working on NC-176 at PR_OPEN.
+00:36:35  gatekeeper  NC-176  Non-required checks failed on PR #147 (not blocking): 3.8, Linux, 3.9, 3.13, Windows
+00:36:36  gatekeeper  NC-176  Gate failed: failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_reliability_rating 3 > 1, new_maintainability_rating 2 > 1; SonarQube issues: pythonbugs:S2583 at boltons/cacheutils.py:642: Fix this condition that always evaluates to true. | pythonbugs:S2589 at boltons/cacheutils.py:642: Fix this condition that always evaluates to true.
+00:36:40  gatekeeper  NC-176  Skipped after 2 attempt(s): failed checks: SonarCloud Code Analysis; SonarQube quality gate failed on the PR: new_reliability_rating 3 > 1, new_maintainability_rating 2 > 1; SonarQube issues: pythonbugs:S2583 at boltons/cacheutils.py:642: Fix this condition that always evaluates to true. | pythonbugs:S2589 at boltons/cacheutils.py:642: Fix this condition that always evaluates to true.
+00:36:43  planner     NC-182  Brief written for NC-182 (model), left over from NC-044.
+00:36:45  builder     NC-182  No remote work found; created nightcrew/NC-182 from origin/main.
+00:36:45  builder     NC-182  Tirion started fixing python:S3776 (attempt 1).
+00:37:23  builder     NC-182  Tirion ended: done (completed).
+00:37:23  builder     NC-182  Committed 1 file(s) as 665c1108.
+00:37:26  builder     NC-182  Tests passed in 3 s.
+00:37:30  gatekeeper  NC-182  Pushed nightcrew/NC-182 at 665c1108.
+00:37:33  gatekeeper  NC-182  Opened PR #148: https://github.com/ishan5608/boltons-nightcrew/pull/148
+00:39:11  gatekeeper  NC-182  Non-required checks failed on PR #148 (not blocking): 3.9, 3.13, Linux, 3.8, Windows
+00:39:14  gatekeeper  NC-182  Verifier accepted the change.
+00:39:14  gatekeeper  NC-182  Required checks and the SonarQube gate passed on PR #148.
+00:39:21  gatekeeper  NC-182  Merged PR #148: https://github.com/ishan5608/boltons-nightcrew/pull/148
+00:39:22  scout       ------  Scan found 187 open issues, 0 hotspots; added 0 items, verified 0.
+00:39:22  scout       ------  187 open issues, 0 hotspots, coverage 88.8%, gate OK.
+00:39:25  planner     NC-178  Brief written for NC-178 (model), left over from NC-011.
+00:39:27  builder     NC-178  No remote work found; created nightcrew/NC-178 from origin/main.
+00:39:27  builder     NC-178  Tirion started fixing python:S3776 (attempt 1).
+00:40:07  builder     NC-178  Tirion ended: done (completed).
+00:40:07  builder     NC-178  Committed 1 file(s) as 12546c97.
+00:40:10  builder     NC-178  Tests passed in 3 s.
+00:40:15  gatekeeper  NC-178  Pushed nightcrew/NC-178 at 12546c97.
+00:40:17  gatekeeper  NC-178  Opened PR #149: https://github.com/ishan5608/boltons-nightcrew/pull/149
+00:41:59  gatekeeper  NC-178  Non-required checks failed on PR #149 (not blocking): 3.9, Linux, 3.13, 3.8, Windows
+00:42:03  gatekeeper  NC-178  Verifier accepted the change.
+00:42:03  gatekeeper  NC-178  Required checks and the SonarQube gate passed on PR #149.
+00:42:10  gatekeeper  NC-178  Merged PR #149: https://github.com/ishan5608/boltons-nightcrew/pull/149
+00:42:11  scout       NC-182  NC-182 verified: SonarQube no longer reports it.
+00:42:11  scout       ------  Scan found 186 open issues, 0 hotspots; added 0 items, verified 1.
+00:42:12  scout       ------  186 open issues, 0 hotspots, coverage 88.8%, gate OK.
+00:42:25  planner     NC-190  Brief written for NC-190 (model), left over from NC-109.
+00:42:28  builder     NC-190  No remote work found; created nightcrew/NC-190 from origin/main.
+00:42:28  builder     NC-190  Tirion started fixing python:S3776 (attempt 1).
+00:42:59  builder     NC-190  Tirion ended: failed (failed).
+00:42:59  builder     NC-190  Attempt 1 failed: Tirion failed (failed): tirion: session sess_1965a59417f03d3b
+tirion: failed after 30s · no tool calls · session sess_1965a59417f03d3b
+error: Claude Code at /run/user/1000/fnm_multishells/13007_1797847791726/bin/claude went missing and didn't come back · nothing changed there for 30s · run `claude --version` in a terminal, then send your message again. Back to PLANNED.
+00:43:01  builder     NC-190  No remote work found; created nightcrew/NC-190 from origin/main.
+00:43:01  builder     NC-190  Tirion started fixing python:S3776 (attempt 2).
+00:43:33  builder     NC-190  Tirion ended: failed (failed).
+00:43:33  builder     NC-190  Skipped after 2 attempt(s): Tirion failed (failed): tirion: session sess_09885823b7d08c0b
+tirion: failed after 30s · no tool calls · session sess_09885823b7d08c0b
+error: Claude Code at /run/user/1000/fnm_multishells/13007_1797847791726/bin/claude went missing and didn't come back · nothing changed there for 30s · run `claude --version` in a terminal, then send your message again
+00:43:35  planner     NC-192  Brief written for NC-192 (model), left over from NC-126.
+00:43:37  builder     NC-192  No remote work found; created nightcrew/NC-192 from origin/main.
+00:43:37  builder     NC-192  Tirion started fixing python:S3776 (attempt 1).
+00:44:39  builder     NC-192  Tirion ended: done (completed).
+00:44:39  builder     NC-192  Committed 1 file(s) as 56053452.
+00:44:42  builder     NC-192  Tests passed in 3 s.
+00:44:46  gatekeeper  NC-192  Pushed nightcrew/NC-192 at 56053452.
+00:44:49  gatekeeper  NC-192  Opened PR #150: https://github.com/ishan5608/boltons-nightcrew/pull/150
+00:46:28  gatekeeper  NC-192  Non-required checks failed on PR #150 (not blocking): 3.8, 3.13, 3.9, Linux, Windows
+00:46:31  gatekeeper  NC-192  Verifier accepted the change.
+00:46:31  gatekeeper  NC-192  Required checks and the SonarQube gate passed on PR #150.
+00:46:37  gatekeeper  NC-192  Merged PR #150: https://github.com/ishan5608/boltons-nightcrew/pull/150
+00:46:38  scout       NC-178  NC-178 verified: SonarQube no longer reports it.
+00:46:38  scout       ------  Scan found 185 open issues, 0 hotspots; added 0 items, verified 1.
+00:46:38  scout       ------  185 open issues, 0 hotspots, coverage 88.8%, gate OK.
+00:46:40  scout       NC-194  NC-194 waits for SonarQube to analyse the merge to boltons/urlutils.py at 00:46:34; working on other items meanwhile.
+00:46:45  planner     NC-185  Brief written for NC-185 (model), left over from NC-061.
+00:46:47  builder     NC-185  No remote work found; created nightcrew/NC-185 from origin/main.
+00:46:47  builder     NC-185  Tirion started fixing python:S3776 (attempt 1).
+00:47:15  builder     NC-185  Tirion ended: done (completed).
+00:47:15  builder     NC-185  Committed 1 file(s) as ab1e0f3f.
+00:47:19  builder     NC-185  Tests passed in 3 s.
+00:47:23  gatekeeper  NC-185  Pushed nightcrew/NC-185 at ab1e0f3f.
+00:47:26  gatekeeper  NC-185  Opened PR #151: https://github.com/ishan5608/boltons-nightcrew/pull/151
+00:49:35  gatekeeper  NC-185  Non-required checks failed on PR #151 (not blocking): 3.8, 3.13, 3.9, Linux, Windows
+00:49:38  gatekeeper  NC-185  Verifier accepted the change.
+00:49:38  gatekeeper  NC-185  Required checks and the SonarQube gate passed on PR #151.
+00:49:44  gatekeeper  NC-185  Merged PR #151: https://github.com/ishan5608/boltons-nightcrew/pull/151
+00:49:45  scout       NC-192  NC-192 verified: SonarQube no longer reports it.
+00:49:45  scout       ------  Scan found 184 open issues, 0 hotspots; added 0 items, verified 1.
+00:49:45  scout       ------  184 open issues, 0 hotspots, coverage 88.8%, gate OK.
+00:49:46  scout       NC-194  NC-194 moved after a merge: SonarQube now reports it at boltons/urlutils.py:917-917.
+00:49:48  planner     NC-194  Brief written for NC-194 (model), left over from NC-137.
+00:49:50  builder     NC-194  No remote work found; created nightcrew/NC-194 from origin/main.
+00:49:50  builder     NC-194  Tirion started fixing python:S3776 (attempt 1).
+00:50:17  builder     NC-194  Tirion ended: done (completed).
+00:50:17  builder     NC-194  Committed 1 file(s) as aa0acb4b.
+00:50:19  builder     NC-194  Tests passed in 2 s.
+00:50:23  gatekeeper  NC-194  Pushed nightcrew/NC-194 at aa0acb4b.
+00:50:26  gatekeeper  NC-194  Opened PR #152: https://github.com/ishan5608/boltons-nightcrew/pull/152
+00:50:31  reporter    NC-194  Working on NC-194 at PR_OPEN.
