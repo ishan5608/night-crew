@@ -40,15 +40,11 @@ from 315 to 187, and test coverage from 75.4% to 88.8%.
 
 ```mermaid
 flowchart LR
-  SQ[(SonarQube)] -->|findings| S[Scout]
-  S -->|queue| P[Planner]
-  P -->|brief| B[Builder]
-  B <-->|prompt, code| T{{Tirion}}
-  B -->|tested commit| G[Gatekeeper]
-  G <-->|checks and quality gate| PR[Pull request]
-  G -->|failed: one more try| B
-  G -->|passed: merge| S
-  R[Reporter] -.->|reads the log| M[/Morning report/]
+  SQ[(SonarQube)] --> S[Scout] --> P[Planner] --> B[Builder] --> G[Gatekeeper]
+  B <--> T{{Tirion}}
+  G -->|gate failed| B
+  G -->|gate passed| M[Merge]
+  L[/Run log/] --> R[Reporter] --> MR[/Morning report/]
 ```
 
 | Agent | Its job |
