@@ -4,6 +4,7 @@
  */
 import { join } from "node:path";
 import { GATE_FAILED } from "../agents/gatekeeper.js";
+import type { CrewConfig } from "./config.js";
 import { escapeHtml } from "./html.js";
 import { readEvents, readMetrics } from "./log.js";
 import { mask } from "./mask.js";
@@ -18,6 +19,9 @@ import { BASE_CSS, keyHtml, panelHtml, statusBarHtml, THEME, type StatusWindow }
 import type { LogEvent, WorkItem } from "./types.js";
 
 export const REPLAY_HTML = "REPLAY.html";
+export const REPORT_PAGE = "MORNING_REPORT.html";
+/** The pages' policy forbids every request, so they can't load anything even by mistake. */
+export const PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:";
 export const TEXT_CHARS = 140;
 /** A report written this soon after the run's end is the night's last scene; a later one isn't part of the night. */
 const LAST_SCENE_MS = 10 * 60_000;
@@ -326,7 +330,7 @@ header{grid-area:head;display:flex;justify-content:space-between;align-items:cen
 #now{grid-area:now;display:flex;flex-direction:column;gap:.35rem;line-height:1.35}
 .top{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}#now-id{font-size:1.87rem;font-weight:700;line-height:1.2;color:${T.blue}}
 #now-finding{font-size:1.2rem}#now-file{overflow-wrap:anywhere;min-height:1.35em}#now-result{min-height:2.7em}#now[data-end=merged] #now-result{color:${T.cyan}}#now[data-end=skipped] #now-result,#now[data-end=person] #now-result{color:${T.amber}}
-#pipeline{display:flex;flex-wrap:wrap;margin:.2rem 0;white-space:pre}#pipeline[data-show=no]{visibility:hidden}#pipeline li+li::before{content:" ─ ";color:${T.slate}}
+#now{container:now/inline-size}#pipeline{display:flex;flex-wrap:wrap;margin:.2rem 0;white-space:pre}@container now (min-width:70ch){#pipeline{font-size:1.2rem}}#pipeline[data-show=no]{visibility:hidden}#pipeline li+li::before{content:" ─ ";color:${T.slate}}
 #pipeline li{color:${T.slate}}#pipeline [data-state=done]>span{color:${T.cyan}}#pipeline [data-state=running]{color:${T.text}}#pipeline [data-state=running]>span{color:${T.cyan}}#pipeline [data-state=failed]{color:${T.amber}}
 #try{margin-left:1rem;color:${T.amber}}
 .said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -400,7 +404,7 @@ function crewHtml(state: NightState): string {
 function nowHtml(state: NightState): string {
   const now = nowText(state);
   const e = escapeHtml;
-  const steps = STEPS.map((s, i) => `<li id="step-${i}" data-state="waiting"><span id="sign-${i}" aria-hidden="true">·</span>${s}<span class="said" id="said-${i}"></span></li>`);
+  const steps = STEPS.map((s, i) => `<li id="step-${i}" data-state="waiting"><span id="sign-${i}" aria-hidden="true">·</span> ${s}<span class="said" id="said-${i}"></span></li>`);
   const counters: [string, string, string][] = [
     ["merged", "merged", String(state.merged)],
     ["issues", "open issues", state.issues === null ? "n/a" : String(state.issues)],
@@ -540,11 +544,16 @@ function dateText(data: ReplayData): string {
 }
 
 /** JSON that can't end its own script block. */
-const jsonForScript = (data: ReplayData): string => JSON.stringify(data).replaceAll("<", String.raw`\u003c`);
+export const jsonForScript = (data: unknown): string => JSON.stringify(data).replaceAll("<", String.raw`\u003c`);
 
-/** The functions' source; `__name` is a helper that tsx's compiler calls inside them. */
-function pageScript(): string {
-  return ["const __name = (f) => f;", ...PAGE_FUNCTIONS.map(String), "startReplay(document, window);"].join("\n");
+/** The functions' source, then `start`; `__name` is a helper that tsx's compiler calls inside them. */
+export function pageScript(functions: readonly ((...args: never[]) => unknown)[], start: string): string {
+  return ["const __name = (f) => f;", ...functions.map(String), start].join("\n");
+}
+
+/** The status bar's addresses from the config. */
+export function linksOf(config: Partial<Pick<CrewConfig, "reportBaseUrl" | "siteLinks">>): PageLinks {
+  return { home: homeOf(config.reportBaseUrl), video: config.siteLinks?.video, code: config.siteLinks?.code };
 }
 
 /** The pages' own site: the folder above `reportBaseUrl`, where the shell is. */
@@ -553,16 +562,20 @@ export function homeOf(reportBaseUrl: string | undefined): string | undefined {
   return base === undefined ? undefined : new URL("..", `${trimTrailingSlashes(base)}/`).href;
 }
 
-/** The status bar's windows. Those without a known address are left out; the last two need the shell's address too. */
-function windowsOf({ home, video, code }: PageLinks): StatusWindow[] {
+/**
+ * The status bar's windows, `current` marked. Those without a known address are left out; the last two need the shell's
+ * address too. `replay: false` leaves out a replay that wasn't written.
+ */
+export function windowsOf({ home, video, code }: PageLinks, current: string, replay = true): StatusWindow[] {
   const link = (name: string, url: string | undefined): StatusWindow[] => {
     const href = home === undefined ? undefined : safeUrl(url);
     return href === undefined ? [] : [{ name, href }];
   };
+  const page = (name: string, href: string): StatusWindow => (href === current ? { name, href, current: true } : { name, href });
   return [
     ...link("1:shell", home),
-    { name: "2:replay", href: REPLAY_HTML, current: true },
-    { name: "3:report", href: "MORNING_REPORT.html" },
+    ...(replay ? [page("2:replay", REPLAY_HTML)] : []),
+    page("3:report", REPORT_PAGE),
     { name: "4:log", href: "run.log" },
     ...link("5:video", video),
     ...link("6:code", code),
@@ -570,8 +583,7 @@ function windowsOf({ home, video, code }: PageLinks): StatusWindow[] {
 }
 
 /**
- * The whole page. Its policy forbids every request, so it can't load anything even by mistake. It is written as the
- * night's last picture, which is what a visitor without JavaScript sees.
+ * The whole page, under `PAGE_CSP`. It is written as the night's last picture, which is what a visitor without JavaScript sees.
  */
 export function replayHtml(data: ReplayData, links: PageLinks = {}): string {
   const e = escapeHtml;
@@ -579,7 +591,7 @@ export function replayHtml(data: ReplayData, links: PageLinks = {}): string {
   return [
     `<!doctype html>`,
     `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`,
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">`,
+    `<meta http-equiv="Content-Security-Policy" content="${PAGE_CSP}">`,
     `<link rel="icon" href="data:,"><title>Night Crew · replay of ${e(data.runId)}</title><style>${CSS}</style><noscript><style>.js{display:none!important}</style></noscript></head><body><main>`,
     `<header><h1>night-crew replay <span class="quiet">· ${e(dateText(data))} · ${e(data.runId)}</span></h1>`,
     `<p class="clock"><span id="clock">${clockAt(data, data.length)}</span> <span class="quiet">${e(data.zone)}</span></p></header>`,
@@ -588,7 +600,7 @@ export function replayHtml(data: ReplayData, links: PageLinks = {}): string {
     logHtml(data),
     skyHtml(data),
     controlsHtml(),
-    `</main>${keysHtml()}${statusBarHtml(windowsOf(links), `${last.merged} merged · ${last.givenUp} given up`)}<script type="application/json" id="data">${jsonForScript(data)}</script><script>${pageScript()}</script></body></html>`,
+    `</main>${keysHtml()}${statusBarHtml(windowsOf(links, REPLAY_HTML), `${last.merged} merged · ${last.givenUp} given up`)}<script type="application/json" id="data">${jsonForScript(data)}</script><script>${pageScript(PAGE_FUNCTIONS, "startReplay(document, window);")}</script></body></html>`,
     "",
   ].join("\n");
 }

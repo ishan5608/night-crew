@@ -511,13 +511,14 @@ Known failing checks, warnings, and which models Tirion used.
 
 - The greeting is written by code from the facts. "Your turn" names only the counts above zero (public API changes, needs a
   person, didn't make it, still in flight); with all of them zero it says "Nothing needs you. Go get a coffee." The line
-  under it leaves out parts that are zero or didn't change. The HTML tiles leave out "need a person" when it is 0. The
+  under it leaves out parts that are zero or didn't change. The HTML row of numbers leaves out "need a person" and
+  "still in flight" when they are 0. The
   Discord summary and the GitHub issue start with the same greeting.
 - "Look at these first" is there only when it has rows: when the report is written, `publicApiProblems` runs for every
   merge of the run, from the parent of its `mergeSha` to `mergeSha`, read-only in the target repo. The whole check stops
   after 60 s; merges it couldn't check (commit not in the local repo, a failed check, no time left) are counted in the
   small print. Those items stay in Merged, and the counts don't change.
-- "Merged" sits in a `<details>`, open for 10 merges or fewer.
+- "Merged" sits in a `<details>`, open for 10 merges or fewer (in the HTML report only without JavaScript).
 - With `reportBaseUrl` set, the Markdown links to the run's `REPLAY.html` and `MORNING_REPORT.html` there; without it the
   replay link is relative. The HTML report always links relatively.
 - Every attempted item appears exactly once outside "Look at these first" (merged, didn't make it, needs a person, or still in flight). Before saving,
@@ -525,6 +526,29 @@ Known failing checks, warnings, and which models Tirion used.
 - The merged count is split unless SonarQube confirmed every one: confirmed closed, findings left, not verified yet.
 - A merge that a later run made isn't this run's merge: the item was still in flight.
 - A report written again later says so in its second line. It uses the same log.
+
+**The HTML report.** `MORNING_REPORT.html` (`src/agents/reporthtml.ts`, its script in `src/lib/reportpage.ts`) has the
+look of `docs/DESIGN.md` and the facts of the Markdown report, and is a handover to work through:
+
+- At the top: `night-crew report · night of Dec 21 to 22`, the run line, the greeting (its first sentence large) and one
+  row of numbers: merged, didn't make it, need a person and still in flight when not 0, open issues, coverage, cost.
+- `your turn ─ 3 of 10 decided` and a bar of blocks: one row per item of "Look at these first", "Needs a person" and
+  "Didn't make it", in that order, with its mark (`!` public API, `▲`, `×`), id, a short sentence and the PR. A row opens
+  to its case (what changed and why it matters; both sides of a disagreement; the reason; the reason and the advice) and
+  two choices as radio buttons: put the old name back or release as a breaking change; Tirion is right: try again, or
+  the Verifier is right; try again or fix it by hand; try again or look at it. A choice marks the row `✓` and opens the
+  next one; Undo takes it back. Choices are kept in `localStorage` under `night-crew:report:<run-id>`; without storage
+  the page still works. The handover under the rows has `npm run requeue -- <ids>` for every "try again" with a
+  `Copy command` button (it selects the command when copying isn't allowed), what else was decided in words, and "All
+  decided. Go get a coffee." at the end. With nothing to decide it says `your turn ─ nothing needs you`.
+- Crew notes as `scout ›` lines; hour by hour as bars of `█` that filter the merged list, with a link to the replay at
+  that hour; still in flight; Merged with a filter (`/`) by text, id and PR, buttons for the rules of "What it fixed, by
+  rule" (with plain words for known rules and the didn't-make-it count) and the hours, a count like `12 of 44`, Clear,
+  and the first 10 rows until `Show all`; up next and the small print.
+- The status bar of the replay, with `3:report` current and `3 of 10 decided` at the right. Keys: `j`/`k` or arrows,
+  Enter, `1` to `6`, `/`, `c`, `?`.
+- Without JavaScript every row is open, the choices, filter and handover are hidden, and all merges are in a
+  `<details>`. The same Content-Security-Policy as the replay; texts go in with `textContent`.
 
 **Replay.** `runs/<run-id>/REPLAY.html` plays the night from the same log: the five agents, the item being worked on, four
 counters and a timeline with every merge and every item given up. One file, no external requests. The Reporter writes it with

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cut, homeOf, hourLabels, markHeights, replayData, replayHtml, safeUrl, SKY, starSizes, writeReplay } from "../../src/lib/replay.js";
+import { cut, homeOf, hourLabels, linksOf, markHeights, replayData, replayHtml, safeUrl, SKY, starSizes, writeReplay } from "../../src/lib/replay.js";
 import type { ReplayData } from "../../src/lib/replaypage.js";
 import { THEME } from "../../src/lib/theme.js";
 import { ITEMS, logLine, PR, REPLAY_RUN, stamp, writeNight } from "../fixtures/replay.js";
@@ -175,6 +175,19 @@ describe("replayHtml", () => {
     expect(windows({ home: "https://h.example/", video: "https://v.example/1" })).toEqual(["1:shell https://h.example/", ...own, "5:video https://v.example/1"]);
     expect(windows({ home: "https://h.example/", code: "javascript:alert(1)" })).toEqual(["1:shell https://h.example/", ...own]);
     expect(replayHtml(d)).toContain("1 merged · 1 given up</span></nav>");
+  });
+
+  it("takes the status bar's addresses from the config", () => {
+    expect(linksOf({ reportBaseUrl: "https://o.example/nc/runs", siteLinks: { video: "https://v.example/", code: "" } })).toEqual({ home: "https://o.example/nc/", video: "https://v.example/", code: "" });
+    expect(linksOf({})).toEqual({ home: undefined, video: undefined, code: undefined });
+  });
+
+  it("puts a space between a step's mark and its word, and the steps at 18px where the panel has room", () => {
+    const html = page();
+    expect(html).toContain('<li id="step-0" data-state="waiting"><span id="sign-0" aria-hidden="true">·</span> plan<span class="said" id="said-0"></span></li>');
+    expect(html).toContain("#now{container:now/inline-size}");
+    // 70ch of the 15px base, about 630px: wider than the six steps at 18px; the panel at 1280×640 is narrower, so it keeps 15px there.
+    expect(html).toContain("@container now (min-width:70ch){#pipeline{font-size:1.2rem}}");
   });
 
   it("finds the shell one folder above reportBaseUrl", () => {

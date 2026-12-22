@@ -89,6 +89,16 @@ describe("loadConfig", () => {
     expect(errorOf(() => parseConfig({ ...raw, reportBaseUrl: "runs/" })).fields).toEqual(["reportBaseUrl"]);
   });
 
+  it("defaults siteLinks to empty, takes only URLs, and has the video and the code in the real config", () => {
+    const raw = realConfig();
+    expect(parseConfig(raw).siteLinks).toEqual({ video: "https://youtu.be/DqeYinEVyM8", code: "https://github.com/ishan5608/night-crew" });
+    delete raw.siteLinks;
+    expect(parseConfig(raw).siteLinks).toEqual({ video: "", code: "" });
+    expect(parseConfig({ ...raw, siteLinks: { code: "https://c.example" } }).siteLinks).toEqual({ video: "", code: "https://c.example" });
+    expect(errorOf(() => parseConfig({ ...raw, siteLinks: { video: "youtu.be" } })).fields).toEqual(["siteLinks.video"]);
+    expect(errorOf(() => parseConfig({ ...raw, siteLinks: { other: "" } })).fields).toEqual(["siteLinks"]);
+  });
+
   it("reports unreadable or malformed files clearly", () => {
     expect(() => loadConfig(writeTemp("{ not json"))).toThrow(/Cannot read config/);
     expect(() => loadConfig(join(tmpdir(), "nc-missing-config.json"))).toThrow(ConfigError);
