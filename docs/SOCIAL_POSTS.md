@@ -2,13 +2,13 @@
 
 Posted on Dec 23:
 [X](https://x.com/ishan5608/status/2135472731911295060) ·
-[LinkedIn](https://www.linkedin.com/feed/update/urn:li:activity:7541242011169792000/)
+[LinkedIn](https://www.linkedin.com/feed/update/urn:li:activity:7541303339926487040/)
 
 For the "best social media post" prize, the rules (checked Dec 22) ask for a post on **both** X and LinkedIn that says the
 project is for the Night Shift hackathon and tags Sonar, Future AGI and WeMakeDevs. Both must be up before submissions
 close on Dec 23 at 11:59 PM IST. Add the links to the submission.
 
-The X post has a 28-second clip of the crew being stopped and picking up again; the LinkedIn post has the full 2:40 demo.
+The X post has a 28-second clip of the crew being stopped and picking up again; the LinkedIn post has the full 2:56 demo.
 
 ## X
 
@@ -51,6 +51,8 @@ Tag the company pages when you paste it: Sonar (`sonarsource`), Future AGI (`fut
 > mistakes.
 >
 > If you let agents work alone, read their log like you'd read a colleague's: what they did, and what they tried to tell you.
+>
+> Walk through that night yourself, and pull the plug if you like: https://ishan5608.github.io/night-crew/
 >
 > Built with Tirion and SonarQube by @Sonar, and Omega by @Future AGI.
 > github.com/ishan5608/night-crew
