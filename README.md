@@ -8,7 +8,7 @@
 by [Tirion](https://www.tirioncode.com/docs/), and nothing merges until SonarQube passes. The team runs on
 [Omega](https://github.com/future-agi/omega).
 
-**[See the night, replayed](https://ishan5608.github.io/night-crew/) · [Read the morning report](https://ishan5608.github.io/night-crew/runs/2026-12-21-2201/MORNING_REPORT.html) · [Watch the demo video (2:40)](https://youtu.be/DqeYinEVyM8)**
+**[Walk through the night](https://ishan5608.github.io/night-crew/) · [Read the morning report](https://ishan5608.github.io/night-crew/runs/2026-12-21-2201/MORNING_REPORT.html) · [Watch the demo video (2:56)](https://youtu.be/CKRPV4Kg9EE)**
 
 Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nightshift) hackathon, December 2026.
 
@@ -17,7 +17,9 @@ Built for the WeMakeDevs [Night Shift](https://www.wemakedevs.org/hackathons/nig
 On the night of December 21, the crew worked on a copy of [boltons](https://github.com/mahmoud/boltons), a real Python
 library, from 22:01 to 05:01. This is the real log of that night, sped up:
 
-![The night of December 21, replayed from the log: 44 merges, 8 items given up](docs/img/replay.gif)
+[![The night of December 21, replayed from the log: every star is one of 44 merged fixes, every cross one of 8 given up](docs/img/replay.gif)](https://ishan5608.github.io/night-crew/runs/2026-12-21-2201/REPLAY.html)
+
+Every star is a merged pull request. On [the site](https://ishan5608.github.io/night-crew/) you can open each one, and pull the plug yourself.
 
 | | |
 | --- | --- |
@@ -39,7 +41,7 @@ Fixing took the first 6 hours. The queue was then empty, so the crew rescanned f
 Over the whole hackathon, with the shorter runs and restart drills, the crew merged **129** pull requests. Open issues went
 from 315 to 187, and test coverage from 75.4% to 88.8%.
 
-![The morning report](docs/img/morning-report.png)
+[![The morning report: open cases to decide, one by one](docs/img/morning-report.png)](https://ishan5608.github.io/night-crew/runs/2026-12-21-2201/MORNING_REPORT.html)
 
 This report was written again later from the same log, after we improved the Reporter. The
 [original](runs/2026-12-21-2201/original-report/MORNING_REPORT.md) is next to it.

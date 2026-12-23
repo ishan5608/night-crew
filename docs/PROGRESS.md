@@ -90,20 +90,21 @@ Never put a token or key in this table.
 - [x] F10 [TIRION] `prompts/fix-2026-12-22-report-keeps-log.md`: `npm run report` no longer writes to the run's log (Dec 22: session `sess_9affce5e840140a5`, ~$0.74 est., 902 tests. Found when I wrote the official report again: `log:check` then saw a 6.5-hour gap. The log was restored from git and is unchanged)
 - [x] F11 [TIRION] `prompts/fix-2026-12-23-report-handover.md`: the morning report as a real handover: a greeting with "Your turn", merged fixes that changed the public API first, disagreements in one table, merged fixes folded (Dec 23: session `sess_3008de25ca580298`, ~$3.72 est., 929 tests). The official report was written again from the same log; the original is kept
 - [x] F12 [TIRION] `prompts/fix-2026-12-23-pages.md`: front page and links for GitHub Pages, https://ishan5608.github.io/night-crew/ (Dec 23: session `sess_4507aa7fc9e59dee`, ~$0.40 est.; Pages turned on with the user's OK)
+- [x] UI [TIRION] `docs/DESIGN.md`, `prompts/ui-1-replay.md` to `ui-5-gate.md`: the public pages as one terminal (Dec 23, PR #1, 1,087 tests). Sessions: replay `sess_3839a6abb352f172` ~$3.72, report `sess_ea75dd316bf2818a` ~$6.05, shell `sess_b2794fbe8749dd79` ~$6.71, polish `sess_63b6010cc497ae88` ~$5.30, gate and phone `sess_b07c47afd06965c6` ~$0.69 (est.). Asked for Opus 5.6 each time; it answered only the first, the service answered the others with 5.5 (the commit messages say 5.6). SonarQube stopped the PR once (S7727), then passed
 - [x] [TIRION] Morning report polish (F4)
 - [x] [CC] README draft
 - [ ] [YOU] Backup run
 
 ### Day 6 · Tue Dec 22
 - [x] [FILM] Small feature built live in Tirion for the video (Dec 23, 00:38 IST: "What it fixed, by rule" in the morning report, session `sess_5505d2893385dcfb`, ~$0.81 est., Tirion 0.6.0.998; commit `41b7648`, gate passed)
-- [x] [YOU] Record, edit and upload the demo video (Dec 23: https://youtu.be/DqeYinEVyM8, unlisted, 2:40)
+- [x] [YOU] Record, edit and upload the demo video (Dec 23: https://youtu.be/CKRPV4Kg9EE, unlisted, 2:56, with the new pages; the first version was https://youtu.be/DqeYinEVyM8)
 - [x] [CC] Finish the README (Dec 22)
-- [ ] [CC] Draft posts (done: `docs/SOCIAL_POSTS.md`) · [YOU] post on X and LinkedIn
+- [x] [CC] Draft posts (`docs/SOCIAL_POSTS.md`) · posted on X and LinkedIn on Dec 23 with the user's OK
 
 ### Day 7 · Wed Dec 23
 - [ ] [CC] Final checks
-- [ ] [YOU] Submit by 6 PM IST
-- [ ] [YOU] Feedback form
+- [x] [YOU] Submit by 6 PM IST (Dec 23, 03:11 IST; edited since, editable until 23:59)
+- [x] [YOU] Feedback form (part of the submission)
 
 ## Step log
 

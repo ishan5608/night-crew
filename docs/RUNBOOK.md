@@ -86,7 +86,7 @@ Practise this until it's boring, and film one good take for the video.
 9. Other AI tools used: Claude Code (planning, orchestration, review, docs). The rules require this.
 10. Credits: the original project and its license.
 
-## Demo video (target 2:45, hard limit 3:00)
+## Demo video (2:56, hard limit 3:00)
 
 The rules ask for three things in the video: Tirion building the project, the agents at work, and the pull-the-plug test.
 Claude Code rendered every part that shows a web page or the replay. They are in `~/hackathon/nightshift-2026/video/parts/`, with
@@ -112,12 +112,13 @@ the captions are enough without one.
 
 | Part | Seconds | Shows |
 | --- | --- | --- |
-| 1 | 12 | The morning report |
-| 2 | 34 | **Your clip:** Tirion adds a table to the report |
+| 1 | 18 | The morning report: deciding what's open, and the command it writes |
+| 2 | 36 | **Your clip:** Tirion adds a table to the report |
 | 3 | 40 | The replay of the real log, then PR #140 (merged) and PR #112 (given up) |
-| 4 | 40 | **Your clip:** pull the plug |
+| 4 | 35 | **Your clip:** pull the plug |
 | 5 | 27 | What went wrong: PR #97, the new check, PR #146 |
-| 6 | 10 | SonarQube after the night, and the repo link |
+| 5b | 10 | The front page: typing `show NC-018` |
+| 6 | 10 | SonarQube after the night, and the links |
 
 Upload it to YouTube as unlisted, and open the link once in a private window.
 
