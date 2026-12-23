@@ -1845,17 +1845,17 @@ describe("the morning report as a handover", () => {
     });
 
     it("come from the config in the written report", async () => {
-      const res = await writeReport(runDir, opts({ config: config({ reportBaseUrl: "https://nc.example.org" }), modelAllowed: () => false }));
+      const res = await writeReport(runDir, opts({ config: config({ reportBaseUrl: "https://nc.example.org", siteLinks: { video: "https://v.example/demo", code: "https://c.example/code" } }), modelAllowed: () => false }));
       expect(readFileSync(res.markdownPath, "utf8")).toContain(`[Open this report as a page](https://nc.example.org/${RUN_ID}/MORNING_REPORT.html)`);
       // The page links relatively; only the status bar's shell has an address of its own.
       const html = readFileSync(res.htmlPath, "utf8");
       expect(html).not.toContain(`nc.example.org/${RUN_ID}`);
       expect(html).toContain('<a href="https://nc.example.org/">1:shell</a>');
-      expect(html).toContain('<a href="https://youtu.be/DqeYinEVyM8">5:video</a><a href="https://github.com/ishan5608/night-crew">6:code</a>');
+      expect(html).toContain('<a href="https://v.example/demo">5:video</a><a href="https://c.example/code">6:code</a>');
       // The replay that the Reporter writes has the same windows.
       const replay = readFileSync(join(runDir, "REPLAY.html"), "utf8");
       expect(replay).toContain('<a href="https://nc.example.org/">1:shell</a>');
-      expect(replay).toContain('<a href="https://github.com/ishan5608/night-crew">6:code</a>');
+      expect(replay).toContain('<a href="https://c.example/code">6:code</a>');
     });
   });
 });

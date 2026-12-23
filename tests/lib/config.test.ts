@@ -37,10 +37,10 @@ function errorOf(fn: () => unknown): ConfigError {
 describe("loadConfig", () => {
   it("loads the real config file", () => {
     const cfg = loadConfig();
-    expect(cfg.targetRepo).toBe("ishan5608/boltons-nightcrew");
-    expect(cfg.requireVortex).toBe(false);
-    expect(cfg.models.reporter).toBe("google:gemini-3.5-flash");
-    expect(cfg.skipRules).toContain("python:S1135");
+    const raw = realConfig() as { targetRepo: string; models: { reporter: string }; skipRules: string[] };
+    expect(cfg.targetRepo).toBe(raw.targetRepo);
+    expect(cfg.models.reporter).toBe(raw.models.reporter);
+    expect(cfg.skipRules).toEqual(raw.skipRules);
   });
 
   it("defaults the model-call caps to 300 per run and 5 for the Reporter", () => {
@@ -89,9 +89,11 @@ describe("loadConfig", () => {
     expect(errorOf(() => parseConfig({ ...raw, reportBaseUrl: "runs/" })).fields).toEqual(["reportBaseUrl"]);
   });
 
-  it("defaults siteLinks to empty, takes only URLs, and has the video and the code in the real config", () => {
+  it("defaults siteLinks to empty, takes only URLs, and reads the video and the code from the config", () => {
     const raw = realConfig();
-    expect(parseConfig(raw).siteLinks).toEqual({ video: "https://youtu.be/DqeYinEVyM8", code: "https://github.com/ishan5608/night-crew" });
+    expect(parseConfig(raw).siteLinks).toEqual(raw.siteLinks);
+    const links = { video: "https://v.example/demo", code: "https://c.example/code" };
+    expect(parseConfig({ ...raw, siteLinks: links }).siteLinks).toEqual(links);
     delete raw.siteLinks;
     expect(parseConfig(raw).siteLinks).toEqual({ video: "", code: "" });
     expect(parseConfig({ ...raw, siteLinks: { code: "https://c.example" } }).siteLinks).toEqual({ video: "", code: "https://c.example" });
