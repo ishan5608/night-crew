@@ -65,6 +65,9 @@ describe("your turn", () => {
     );
     const kinds = [...html.matchAll(/<span class="kind quiet">([^<]+)<\/span>/g)].map((m) => m[1]);
     expect(kinds).toEqual(["changed the public API", "needs a person", "SonarQube said no", "disagreement"]);
+    const ids = [...html.matchAll(/<li class="case" id="case-(\d)"/g)].map((m) => m[1]);
+    expect(ids).toEqual(["0", "1", "2", "3"]);
+    expect(html).toContain('name="choice-3" id="choice-3-0"');
     expect(html).toContain('<span class="id">NC-021</span></span><span class="short">t</span><span class="kind quiet">disagreement</span>');
     expect(html).not.toContain("Tirion and the Verifier disagree.");
   });

@@ -140,10 +140,11 @@ describe("shellHtml", () => {
     expect(html).toContain('<a href="https://v.example/">5:video</a><a href="https://c.example/">6:code</a>');
   });
 
-  it("gives the sky the page's whole width, and cuts the plug scene's lines from 800px on", () => {
+  it("gives the sky the page's whole width, and cuts the plug scene's lines at every width, phones too", () => {
     const html = shellHtml(readNight(runDir, plugDir, {}));
     expect(html).toContain(".block>#sky{max-width:none}");
-    expect(html).toContain("@media(min-width:800px){.row.cut{white-space:pre;overflow:hidden;text-overflow:ellipsis}}");
+    expect(html).toContain("\n.row.cut{white-space:pre;overflow:hidden;text-overflow:ellipsis}\n");
+    expect(html).not.toMatch(/@media\([^)]*\)\{\.row\.cut/);
     expect(html).not.toContain("5:video");
     expect(html).not.toContain("6:code");
   });

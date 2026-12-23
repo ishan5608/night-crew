@@ -21,7 +21,7 @@ export interface Part {
   href?: string;
   /** `big` is 28px, `large` 18px. */
   size?: "big" | "large";
-  /** On the first part of a row: from 800px on, the row stays on one line, cut with an ellipsis, its whole text in `title`. */
+  /** On the first part of a row: the row stays on one line at any width, cut with an ellipsis, its whole text in `title`. */
   cut?: boolean;
 }
 
@@ -857,6 +857,8 @@ export function sceneSubmit(shell: Shell, line: string): void {
   const block = printBlock(shell, line.trim() === "" ? "npm run crew" : line.trim(), []);
   playRows(shell, block, scene.after, 120, () => {
     block.append(...scene.end.map((r) => rowElement(shell.doc, r)));
+    // The visitor's `npm run crew` line opens the block: put it at the top, with the restart below it.
+    block.scrollIntoView({ block: "start" });
     endScene(shell);
     setChips(shell, chipsFor(shell.data, "plug"));
   });

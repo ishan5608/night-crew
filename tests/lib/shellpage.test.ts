@@ -507,6 +507,23 @@ describe("pull the plug", () => {
     }
   });
 
+  it("ends the scene with the visitor's npm run crew line scrolled to the top", () => {
+    for (const calm of [false, true]) {
+      const p = page({ calm });
+      p.enter("kill");
+      p.win.wait(1800);
+      p.enter("");
+      const block = p.blocks().at(-1);
+      expect(block?.children[0]?.textContent).toBe("you@night-crew:~$ npm run crew");
+      if (!calm) {
+        expect(block?.scrolled).toBe(1);
+        p.win.wait(480);
+      }
+      expect(p.last()).toContain("It asked git and GitHub");
+      expect(block?.scrolled).toBe(2);
+    }
+  });
+
   it("leaves the scene with Escape at any point", () => {
     const p = page();
     p.enter("kill");

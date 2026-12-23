@@ -149,7 +149,7 @@ function handoverHtml(total: number): string {
 
 function turnHtml(facts: Facts, cases: readonly Case[]): string {
   const aside = setAsideNote(facts, HTML);
-  const rows = cases.length === 0 ? `<p class="coffee">${e(handoverEnd(0, 0))}</p>` : `<ol class="cases">${cases.map(caseHtml).join("")}</ol>${handoverHtml(cases.length)}`;
+  const rows = cases.length === 0 ? `<p class="coffee">${e(handoverEnd(0, 0))}</p>` : `<ol class="cases">${cases.map((c, i) => caseHtml(c, i)).join("")}</ol>${handoverHtml(cases.length)}`;
   const body = `${rows}${aside === undefined ? "" : `<p class="quiet aside">${aside}</p>`}`;
   const n = cases.length;
   const titleHtml = `<span id="turn-words">${e(progressWords(0, n))}</span><span class="turn-bar" id="turn-bar">${e(progressTail(0, n))}</span>`;

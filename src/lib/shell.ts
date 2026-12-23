@@ -166,7 +166,7 @@ html,body{height:100%}body{overflow:hidden}
 main{display:flex;flex-direction:column;height:100%;padding-bottom:1.8rem}
 #scrollback{flex:1;min-height:0;overflow-y:auto;padding:1rem 1rem .4rem;overflow-wrap:anywhere;transition:opacity .15s}
 .block{margin:0 0 1.2rem;transition:opacity .15s}.block>*{max-width:120ch}.block>#sky{max-width:none}[data-js] .nojs{display:none}
-@media(min-width:800px){.row.cut{white-space:pre;overflow:hidden;text-overflow:ellipsis}}
+.row.cut{white-space:pre;overflow:hidden;text-overflow:ellipsis}
 .row{white-space:pre-wrap;min-height:1.55em}.cmd .ps1,#prompt .ps1{color:${T.cyan}}
 .r-quiet{color:${T.slate}}.r-good{color:${T.cyan}}.r-wait{color:${T.amber}}.r-broke{color:${T.coral}}.r-link{color:${T.blue}}.r-command{color:${T.blue}}
 .big{font-size:1.87rem;font-weight:700;letter-spacing:.3em;line-height:1.3}.large{font-size:1.2rem}
