@@ -85,5 +85,9 @@
   "report": {
     "postIssue": false
   },
-  "reportBaseUrl": "https://ishan5608.github.io/night-crew/runs"
+  "reportBaseUrl": "https://ishan5608.github.io/night-crew/runs",
+  "siteLinks": {
+    "video": "https://youtu.be/DqeYinEVyM8",
+    "code": "https://github.com/ishan5608/night-crew"
+  }
 }

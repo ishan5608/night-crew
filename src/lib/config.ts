@@ -65,6 +65,11 @@ export const configSchema = z
     report: z.object({ postIssue: z.boolean() }).strict(),
     /** Where `runs/` is served as web pages; the Markdown report then links to its run's pages there. */
     reportBaseUrl: z.union([z.literal(""), z.url()]).default(""),
+    /** Addresses for the status bar of the replay and the report: the demo video and the crew's code. */
+    siteLinks: z
+      .object({ video: z.union([z.literal(""), z.url()]).default(""), code: z.union([z.literal(""), z.url()]).default("") })
+      .strict()
+      .default({ video: "", code: "" }),
   })
   .strict();
 

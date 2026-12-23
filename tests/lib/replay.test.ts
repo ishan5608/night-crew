@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { COLOURS } from "../../src/lib/html.js";
-import { cut, hourLabels, LIT_PANEL, replayData, replayHtml, safeUrl, writeReplay } from "../../src/lib/replay.js";
+import { cut, homeOf, hourLabels, linksOf, markHeights, replayData, replayHtml, safeUrl, SKY, starSizes, writeReplay } from "../../src/lib/replay.js";
+import type { ReplayData } from "../../src/lib/replaypage.js";
+import { THEME } from "../../src/lib/theme.js";
 import { ITEMS, logLine, PR, REPLAY_RUN, stamp, writeNight } from "../fixtures/replay.js";
 
 let root: string;
@@ -80,7 +81,7 @@ describe("replayData", () => {
     const d = replayData(runDir, { items: ITEMS });
     expect(d.items.map((i) => i.end?.kind)).toEqual(["merged", "person"]);
     expect(d.events.map((e) => e.text)).toEqual(["Found PR #7 already merged (NC-001)", "NC-002 needs a person: false alarm"]);
-    expect(replayHtml(d)).toContain("needs a person</span>");
+    expect(replayHtml(d)).toContain("<i>▲</i> needs a person</span>");
   });
 
   it("has words for the other steps", () => {
@@ -145,15 +146,16 @@ describe("replayHtml", () => {
     const html = page();
     expect(html).toContain(`href="${PR}7"`);
     expect(html).not.toContain("javascript:");
-    expect(html).toMatch(/<span class="mark skipped"[^>]*title="NC-002 · PR #8 · /);
-    expect(html.match(/ (?:src|href)="[^"]*"/g)).toEqual([' href="data:,"', ` href="${PR}7"`]);
+    expect(html).toMatch(/<button type="button" class="mark skipped"[^>]*aria-label="23:32 · PR #8 · NC-002 · /);
+    const own = [' href="REPLAY.html"', ' href="MORNING_REPORT.html"', ' href="run.log"'];
+    expect(html.match(/ (?:src|href)="[^"]*"/g)).toEqual([' href="data:,"', ` href="${PR}7"`, ...own]);
     expect(html).toContain("default-src 'none'");
     expect(html).not.toMatch(/@import|url\(/);
   });
 
   it("has a mark per merge and skip, none for an item fixed by another merge, and a line per restart", () => {
     const html = page();
-    expect(html.match(/<(?:a|span) class="mark /g)).toHaveLength(2);
+    expect(html.match(/ class="mark (?:merged|skipped)/g)).toHaveLength(2);
     expect(html.match(/<i class="restart" data-t="1800"/g)).toHaveLength(1);
     expect(html).toMatch(/20\s?–\s?21 December 2026/);
   });
@@ -164,12 +166,103 @@ describe("replayHtml", () => {
     expect(hourLabels({ ...d, start: "2026-12-20T22:01:00+05:30", length: 7 * 3600 }).map((l) => l.text)).toEqual(["22:01", "23:00", "00:00", "01:00", "02:00", "03:00", "04:00"]);
   });
 
-  it("lights a card without a flash: less than 10% of white between dark and lit", () => {
+  it("shows the shell in the status bar only when its address is known, and video and code only with it", () => {
+    const d = replayData(runDir, { items: ITEMS });
+    const windows = (links = {}): string[] => [...replayHtml(d, links).matchAll(/<a href="([^"]*)"[^>]*>(\d:\w+\*?)</g)].map((m) => `${m[2]} ${m[1]}`);
+    const own = ["2:replay* REPLAY.html", "3:report MORNING_REPORT.html", "4:log run.log"];
+    expect(windows()).toEqual(own);
+    expect(windows({ video: "https://v.example/1", code: "https://c.example/2" })).toEqual(own);
+    expect(windows({ home: "https://h.example/", video: "https://v.example/1" })).toEqual(["1:shell https://h.example/", ...own, "5:video https://v.example/1"]);
+    expect(windows({ home: "https://h.example/", code: "javascript:alert(1)" })).toEqual(["1:shell https://h.example/", ...own]);
+    expect(replayHtml(d)).toContain("1 merged · 1 given up</span></nav>");
+  });
+
+  it("takes the status bar's addresses from the config", () => {
+    expect(linksOf({ reportBaseUrl: "https://o.example/nc/runs", siteLinks: { video: "https://v.example/", code: "" } })).toEqual({ home: "https://o.example/nc/", video: "https://v.example/", code: "" });
+    expect(linksOf({})).toEqual({ home: undefined, video: undefined, code: undefined });
+  });
+
+  it("puts a space between a step's mark and its word, and the steps at 18px where the panel has room", () => {
+    const html = page();
+    expect(html).toContain('<li id="step-0" data-state="waiting"><span id="sign-0" aria-hidden="true">·</span> plan<span class="said" id="said-0"></span></li>');
+    expect(html).toContain("#now{container:now/inline-size}");
+    // 70ch of the 15px base, about 630px: wider than the six steps at 18px; the panel at 1280×640 is narrower, so it keeps 15px there.
+    expect(html).toContain("@container now (min-width:70ch){#pipeline{font-size:1.2rem}}");
+  });
+
+  it("has room for the item's trace between the result and the counters, empty in the last picture and none on small screens", () => {
+    const html = page();
+    const trace = Array.from({ length: 12 }, (_, i) => `<li id="trace-${i}" hidden></li>`).join("");
+    expect(html).toContain(`<p id="now-result" class="clamp"></p><ol id="trace" aria-label="This item's last steps, newest first">${trace}</ol><dl class="counters">`);
+    expect(html).toContain("#trace{flex:1;min-height:0;display:flex;flex-flow:column-reverse wrap;align-content:flex-start;overflow:hidden;color:#7D99AA}");
+    expect(html).toContain("@media(max-height:600px){#trace{display:none}}");
+    expect(html).toMatch(/@media\(max-width:800px\)\{[^\n]*\n[^\n]*#now\{min-height:21rem\}#trace\{display:none\}/);
+  });
+
+  it("starts the playhead under the sky's legend, the found lines at the top, and keeps the buttons left with speeds and keys at the right", () => {
+    const html = page();
+    expect(html).toContain("#playhead{position:absolute;top:1.9rem;bottom:0;");
+    expect(html).toContain("#log[data-find=yes] #rows{justify-content:flex-end}");
+    expect(html).toContain(".controls{grid-area:keys;display:flex;align-items:center;justify-content:flex-start;gap:.4rem;white-space:nowrap}.speeds{margin-left:auto}");
+    expect(html).toMatch(/<fieldset class="speeds"[^\n]*<\/fieldset><button type="button" id="keys">Keys <kbd>\[\?\]<\/kbd><\/button><\/div>/);
+  });
+
+  it("finds the shell one folder above reportBaseUrl", () => {
+    expect(homeOf("https://o.example/night-crew/runs")).toBe("https://o.example/night-crew/");
+    expect(homeOf("https://o.example/night-crew/runs//")).toBe("https://o.example/night-crew/");
+    expect(homeOf("")).toBeUndefined();
+    expect(homeOf(undefined)).toBeUndefined();
+  });
+
+  it("is written as the last picture, for a visitor without JavaScript", () => {
+    const html = page();
+    expect(html).toContain('<span id="clock">00:30:10</span>');
+    expect(html).toContain("The night is over: 1 merged, 1 given up.");
+    expect(html).toContain("Wrote the morning report</span></button></li>");
+    expect(html).toContain("<noscript><style>.js{display:none!important}</style></noscript>");
+  });
+
+  it("raises a panel without a flash: less than 10% of white between dark and lit", () => {
     const luminance = (hex: string): number => {
       const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
-    expect(luminance(LIT_PANEL) - luminance(COLOURS.panel)).toBeLessThan(0.1);
+    expect(luminance(THEME.raised) - luminance(THEME.panel)).toBeLessThan(0.1);
+  });
+});
+
+describe("the marks", () => {
+  /** `n` merges, spread evenly over a night of 7 hours. */
+  const night = (n: number): ReplayData => {
+    const length = 7 * 3600;
+    const items = Array.from({ length: n }, (_, i) => ({ id: `NC-${String(i + 1).padStart(3, "0")}`, title: "", file: "", end: { kind: "merged" as const, t: ((i + 1) * length) / (n + 1), text: "" } }));
+    const events = items.map((i, n) => ({ t: i.end.t - 60 - n, agent: "builder" as const, item: i.id, event: "tirion_start", text: "" }));
+    return { ...replayData(runDir), length, items, events };
+  };
+
+  it("keeps 60 marks apart at 1280 pixels, at the same heights every time", () => {
+    const d = night(60);
+    const heights = markHeights(d);
+    expect(markHeights(d)).toEqual(heights);
+    // An item that ends later doesn't move the ones before it.
+    expect([...markHeights({ ...d, items: d.items.slice(0, 30) })]).toEqual([...heights].slice(0, 30));
+    const boxes = d.items.map((i) => ({ x: (i.end?.t ?? 0) / d.length * SKY.width, y: (heights.get(i.id) ?? Number.NaN) / 100 * SKY.height }));
+    const overlaps = boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) => Math.abs(a.x - b.x) < SKY.mark && Math.abs(a.y - b.y) < SKY.mark));
+    expect(overlaps).toEqual([]);
+    // Not a line: they use the whole height.
+    expect(Math.max(...heights.values()) - Math.min(...heights.values())).toBeGreaterThan(60);
+    expect(new Set(heights.values()).size).toBeGreaterThan(40);
+  });
+
+  it("still places every mark when there is no room", () => {
+    const d = night(30);
+    const crowded = { ...d, items: d.items.map((i) => ({ ...i, end: { kind: "merged" as const, t: 100, text: "" } })) };
+    for (const y of markHeights(crowded).values()) expect(y >= 9 && y <= 91).toBe(true);
+    expect(markHeights(crowded).size).toBe(30);
+  });
+
+  it("has three sizes, by how long the item took", () => {
+    expect([...starSizes(night(6)).values()]).toEqual([1, 1, 2, 2, 3, 3]);
   });
 });
 

@@ -33,7 +33,6 @@ import {
   offsetMinutes,
   postDiscord,
   quote,
-  renderHtml,
   renderMarkdown,
   reportMain,
   REPORTER_INSTRUCTIONS,
@@ -52,6 +51,7 @@ import {
   type ModelWords,
   type ReportOptions,
 } from "../../src/agents/reporter.js";
+import { renderHtml } from "../../src/agents/reporthtml.js";
 import { ALREADY_FIXED, STALE_CLOSED, type SonarReader } from "../../src/agents/scout.js";
 import { parseConfig, type CrewConfig } from "../../src/lib/config.js";
 import type { RunOptions, RunResult } from "../../src/lib/exec.js";
@@ -298,7 +298,7 @@ describe("the Markdown report", () => {
     );
     const html = renderHtml(f, templateWords(f));
     expect(html).toContain('<td><a href="https://github.com/ishan5608/boltons-nightcrew/pull/35">#35</a></td>');
-    expect(html).toContain("<b>1</b><span>still in flight</span>");
+    expect(html).toContain('<b class="amber">1</b> <span class="quiet">still in flight</span>');
   });
 
   it("counts an item that only waits to merge as in flight, and leaves the section out when nothing is", () => {
@@ -409,7 +409,7 @@ describe("what a person should do", () => {
       expect(md).not.toContain("Use the brief's line");
       const html = readFileSync(res.htmlPath, "utf8");
       expect(html).toContain("The diff uses &lt;is False&gt; instead");
-      expect(html).toContain('<td><a href="https://github.com/o/r/pull/102">#102</a></td></tr>');
+      expect(html).toContain('<span class="case-pr"><a href="https://github.com/o/r/pull/102">#102</a></span>');
     });
 
     it("also when Tirion then stood by its change, with the note the log kept", () => {
@@ -448,8 +448,8 @@ describe("what a person should do", () => {
       `| NC-005 | Adds a loop. | The loop is needed. | [#40](https://github.com/o/r/pull/40) | Compare both sides in PR [#40](https://github.com/o/r/pull/40).`,
     );
     const html = renderHtml(f, templateWords(f));
-    expect(html).toContain("<th>The Verifier says</th><th>Tirion says</th><th>PR</th>");
-    expect(html).toContain('<code class="cmd">npm run requeue -- <span class="id">NC-005</span></code>');
+    expect(html).toContain('<li class="case" id="case-0" data-kind="dispute" data-mark="▲"');
+    expect(html).toContain("<h3>The Verifier says</h3><p>Adds a loop.</p></div><div><h3>Tirion says</h3><p>The loop is needed.</p>");
 
     const silent = buildFacts(runDir, person(""));
     expect(renderMarkdown(silent, templateWords(silent))).toContain("| (no note) |");
@@ -526,7 +526,11 @@ describe("gate failures in plain words", () => {
 
 describe("the order of the report", () => {
   const titles = (md: string): string[] => md.split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3));
-  const htmlTitles = (html: string): string[] => [...html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => (m[1] ?? "").replace("&#39;", "'"));
+  // The title of `your turn` has two parts: its words, and the bar that a phone leaves out.
+  const htmlTitles = (html: string): string[] =>
+    [...html.matchAll(/<section class="panel" id="[a-z]+" aria-label="[^"]*"><h2 id="[a-z]+-title">(.*?)<\/h2>/g)].map((m) =>
+      (m[1] ?? "").replaceAll(/<[^>]+>/g, "").replace(" ░░░░░░░░░░", ""),
+    );
 
   it("puts what a person needs before the merged items, in Markdown and HTML alike", () => {
     const f = buildFacts(runDir, items);
@@ -536,7 +540,8 @@ describe("the order of the report", () => {
     expect(sectionOf(md, "Crew notes")).not.toContain("Known:");
     expect(sectionOf(md, "Small print")).toMatch(/^Small print\nKnown: checks 3\.8 and 3\.9 .*\n\nOther non-blocking checks/);
     const html = renderHtml(f, templateWords(f));
-    expect(htmlTitles(html)).toEqual(order);
+    // The items a person decides come first, in one panel; then the rest of the night.
+    expect(htmlTitles(html)).toEqual(["your turn ─ 0 of 2 decided", "crew notes", "hour by hour", "merged (4)", "still in flight (1)", "up next tonight", "small print"]);
     expect(html).toContain("The Scout also set aside 1 new finding for a person");
   });
 
@@ -547,7 +552,7 @@ describe("the order of the report", () => {
     const f = { ...aside, setAside: [], warnedChecks: [], omegaNewRuns: 0 };
     const order = ["Crew notes", "Hour by hour", "Didn't make it (1), and why", "What it fixed, by rule", "Merged (6)", "Up next tonight"];
     expect(titles(renderMarkdown(f, templateWords(f)))).toEqual(["Headline", ...order]);
-    expect(htmlTitles(renderHtml(f, templateWords(f)))).toEqual(order);
+    expect(htmlTitles(renderHtml(f, templateWords(f)))).toEqual(["your turn ─ 0 of 1 decided", "crew notes", "hour by hour", "merged (6)", "up next tonight"]);
   });
 });
 
@@ -616,11 +621,15 @@ describe("what it fixed, by rule", () => {
     );
     expect(md.indexOf("## What it fixed, by rule")).toBeLessThan(md.indexOf("## Merged ("));
     expect(md.indexOf("## Didn't make it")).toBeLessThan(md.indexOf("## What it fixed, by rule"));
+    // The page has every rule, as buttons that filter the merged list.
     const html = renderHtml(f, templateWords(f));
     expect(html).toContain(
-      "<h2>What it fixed, by rule</h2><table><thead><tr><th>Rule</th><th>Merged</th><th>Didn&#39;t make it</th></tr></thead><tbody><tr><td>python:S3626</td><td>20</td><td>1</td></tr><tr><td>coverage</td><td>5</td><td>2</td></tr>",
+      '<h3 class="quiet">what it fixed, by rule</h3><ul class="rules" id="rules"><li><button type="button" class="rule" id="rule-0" aria-pressed="false" ' +
+        'aria-label="20 a return that does nothing, python:S3626, 1 didn&#39;t make it" title="1 didn&#39;t make it"><b>20</b> a return that does nothing <span class="rule-id quiet">python:S3626</span></button></li>',
     );
-    expect(html).toContain('<p class="muted">and 3 more rules</p>\n<h2>Merged (');
+    expect(html).toContain('id="rule-10"');
+    expect(html).toContain('<button type="button" id="rules-more">+5 more</button>');
+    expect(html).not.toContain("more rules");
   });
 
   it("has no extra line for 8 rules or fewer, and says 'rule' for one left", () => {
@@ -635,7 +644,7 @@ describe("what it fixed, by rule", () => {
     const empty = buildFacts(join(root, "none"), []);
     expect(empty.attempted).toBe(0);
     expect(renderMarkdown(empty, templateWords(empty))).not.toContain("What it fixed");
-    expect(renderHtml(empty, templateWords(empty))).not.toContain("What it fixed");
+    expect(renderHtml(empty, templateWords(empty))).not.toContain("what it fixed");
     const f = buildFacts(runDir, items);
     const pending = { ...f, merged: [], skipped: [] };
     expect(renderMarkdown(pending, templateWords(pending))).not.toContain("What it fixed");
@@ -834,53 +843,6 @@ describe("what belongs to this run", () => {
   });
 });
 
-describe("the HTML page", () => {
-  it("shows an unchanged coverage once, and keeps tile values on one line", () => {
-    const f = buildFacts(runDir, items);
-    const html = renderHtml(f, templateWords(f));
-    expect(html).toContain('<div class="tile pair"><b>58.2% → 58.9%</b><span>coverage</span></div>');
-    expect(html).toMatch(/\.tile b\{[^}]*white-space:nowrap/);
-    const same = { ...f, coverage: { first: 88.8, last: 88.8 } };
-    expect(renderHtml(same, templateWords(same))).toContain("<b>88.8%</b><span>coverage, unchanged</span>");
-    const none = { ...f, coverage: { first: null, last: null } };
-    expect(renderHtml(none, templateWords(none))).toContain("<b>n/a → n/a</b><span>coverage</span>");
-  });
-
-  it("turns backticks into code after escaping, and leaves a lone one", () => {
-    const titled = items.map((i) => (i.id === "NC-001" ? { ...i, title: "Use `a<b>` and `__x__` in __y__" } : i.id === "NC-010" ? { ...i, title: "Call `f()` not `g…" } : i));
-    const f = buildFacts(runDir, titled);
-    const html = renderHtml(f, templateWords(f));
-    expect(html).toContain("<td>Use <code>a&lt;b&gt;</code> and <code>__x__</code> in __y__</td>");
-    expect(html).toContain("Call <code>f()</code> not `g…</li>");
-    expect(html).toContain("<code>actions/setup-python</code>");
-    expect(renderMarkdown(f, templateWords(f))).toContain("| Use `a<b>` and `__x__` in \\_\\_y\\_\\_ |");
-  });
-
-  it("gives the bars a box of their own, so 9, 8 and 7 merges differ in height", () => {
-    const f = { ...buildFacts(runDir, items), hours: [9, 8, 7, 0].map((merged, i) => ({ hour: `0${i}`, merged })) };
-    const html = renderHtml(f, templateWords(f));
-    expect(html).toContain('<div class="bar"><div class="col"><span>9</span><i style="height:100%"></i></div>00h</div>');
-    expect([...html.matchAll(/<i style="height:([\d.]+)%">/g)].map((m) => Number(m[1]))).toEqual([100, 88.89, 77.78, 0]);
-    expect(html).toMatch(/\.col\{height:120px;/);
-    expect(html).toContain(".col>*{flex:none}");
-  });
-
-  it("keeps a command on one line", () => {
-    const f = buildFacts(runDir, items);
-    const html = renderHtml(f, templateWords(f));
-    expect(html).toContain('<code class="cmd">npm run requeue -- <span class="id">NC-005</span></code>');
-    expect(html).toContain(".cmd{white-space:nowrap}");
-  });
-
-  it("never lets an item id wrap", () => {
-    const f = buildFacts(runDir, patched("NC-001", { retryOf: "NC-000" }));
-    const html = renderHtml(f, templateWords(f));
-    expect(html).toContain('<td><span class="id">NC-001</span> (retry of <span class="id">NC-000</span>)</td>');
-    expect(html).toContain(".id{white-space:nowrap}");
-    expect(html.replaceAll(/<span class="id">NC-\d+<\/span>/g, "")).not.toMatch(/NC-\d/);
-  });
-});
-
 describe("merged, confirmed and already fixed", () => {
   const scan = (ts: string): Partial<LogEvent> => ({ ts, event: "scout_scan" });
   const verified = (item: string): Partial<LogEvent> => ({ event: "item_verified", item });
@@ -956,7 +918,7 @@ describe("a Red gate during the run", () => {
     const md = readFileSync(res.markdownPath, "utf8");
     expect(md).toContain(`The gate on main is green. It was Red for 22 min during the run (${DUPLICATED}).\n\n**Your turn:**`);
     expect(md).toContain("Main still went Red for 22 min, and I'm not proud of it.");
-    expect(readFileSync(res.htmlPath, "utf8")).toContain("gate on main (Red for 22 min)");
+    expect(readFileSync(res.htmlPath, "utf8")).toContain("It was Red for 22 min during the run");
     expect(asked).toEqual([["/api/project_analyses/search", { project: config().sonar.targetProjectKey, category: "QUALITY_GATE", ps: 100 }]]);
   });
 
@@ -1188,8 +1150,8 @@ describe("words from the model", () => {
     const html = readFileSync(res.htmlPath, "utf8");
     expect(html.startsWith("<!doctype html>")).toBe(true);
     expect(html).toContain("<style>");
-    expect(html).not.toMatch(/<link|<script|src="http/);
-    expect(html).toContain('class="tile good"><b>4</b><span>fixes merged</span>');
+    expect(html).not.toMatch(/<link rel="stylesheet"|<script src|src="http/);
+    expect(html).toContain('<b class="cyan">4</b> <span class="quiet">merged</span>');
     expect(html).toContain("Split _format_rows into two small helpers");
     const written = events().at(-1);
     expect(written).toMatchObject({ agent: "reporter", event: "report_written", data: { trigger: "run_end", words: "model", consistent: true } });
@@ -1398,7 +1360,10 @@ describe("sharing", () => {
     const page = readFileSync(join(runDir, "REPLAY.html"), "utf8");
     expect(page).toContain("Wrote the morning report");
     expect(sectionOf(readFileSync(res.markdownPath, "utf8"), "Headline")).toMatch(/7 items tried\.\n\n\[Watch the night\]\(REPLAY\.html\)\n$/);
-    expect(readFileSync(res.htmlPath, "utf8")).toMatch(/<p class="headline">[^\n]*<\/p><p><a href="REPLAY\.html">Watch the night<\/a><\/p>\n<h2>Crew notes/);
+    const html = readFileSync(res.htmlPath, "utf8");
+    expect(html).toContain('items tried.</p><p><a href="REPLAY.html">Watch the night</a></p><p class="numbers">');
+    expect(html).toContain('<a href="REPLAY.html">2:replay</a>');
+    expect(html).toContain('<a class="replay" href="REPLAY.html#at=22:00&amp;play">replay 22:00</a>');
   });
 
   it("goes on without the link when the replay fails", async () => {
@@ -1406,7 +1371,9 @@ describe("sharing", () => {
     mkdirSync(join(runDir, "REPLAY.html"));
     const res = await writeReport(runDir, opts({ modelAllowed: () => false }));
     expect(readFileSync(res.markdownPath, "utf8")).not.toContain("Watch the night");
-    expect(readFileSync(res.htmlPath, "utf8")).not.toContain("Watch the night");
+    const html = readFileSync(res.htmlPath, "utf8");
+    expect(html).not.toContain("Watch the night");
+    expect(html).not.toContain("REPLAY.html");
     expect(events().slice(-2).map((e) => [e.event, e.data?.level])).toEqual([["warn", "warn"], ["report_written", undefined]]);
   });
 
@@ -1642,8 +1609,9 @@ describe("the morning report as a handover", () => {
       const md = renderMarkdown(f, templateWords(f));
       expect(md).toContain("**Your turn:** Nothing needs you. Go get a coffee.\n");
       const html = renderHtml(f, templateWords(f));
-      expect(html).toContain('<p class="headline"><b>Your turn:</b> Nothing needs you. Go get a coffee.</p>');
+      expect(html).toContain("<p><b>Your turn:</b> Nothing needs you. Go get a coffee.</p>");
       expect(html).not.toContain("need a person</span>");
+      expect(html).toContain('<span id="turn-words">your turn ─ nothing needs you</span><span class="turn-bar" id="turn-bar"></span></h2><p class="coffee">Nothing needs you. Go get a coffee.</p>');
     });
 
     it("says plainly when nothing merged", () => {
@@ -1726,8 +1694,10 @@ describe("the morning report as a handover", () => {
       expect(md).toContain("## Merged (4)");
       expect(md).toContain("1 merge wasn't checked for public API changes: the commit isn't in the local repo, or the check couldn't run in time.");
       const html = readFileSync(res.htmlPath, "utf8");
-      expect(html).toMatch(/<\/div>\n<h2>Look at these first \(2\)<\/h2><p class="muted">These passed every test/);
-      expect(html).toContain("<code>boltons/a.py</code>: f removed");
+      // The two come first in `your turn`, with what changed, once per change; they stay in the merged list too.
+      expect([...html.matchAll(/data-kind="([a-z]+)" data-mark="([^"]+)"/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual(["api !", "api !", "person ▲", "saidno ×"]);
+      expect(html).toContain("<p>In <code>boltons/a.py</code>: f removed</p><p>In <code>boltons/a.py</code>: g(x → y)</p>");
+      expect(html).toContain('<tr id="m-0">');
       // Only reads, in the target repo; test files are left out of the check.
       expect(calls.every((c) => c.opts.cwd === "/nowhere")).toBe(true);
       expect(calls.map((c) => c.cmd[1]).filter((s) => !["diff", "ls-tree", "cat-file", "-I"].includes(s ?? ""))).toEqual([]);
@@ -1813,10 +1783,10 @@ describe("the morning report as a handover", () => {
       expect(section).toContain("give the crew another try: `npm run requeue -- NC-021 NC-023`\n\nSonarQube or a check said no.");
       expect(section).toContain("| NC-022 | tests failed (exit 1): boom | Decide whether");
       expect(section).toMatch(/^Didn't make it \(3\), and why\n/);
+      // The page keeps the order of the rows: each is a case of its own, with its own choices.
       const html = renderHtml(f, templateWords(f));
-      expect(html).toContain("<th>The Verifier says</th><th>Tirion says</th><th>PR</th></tr>");
-      expect(html).toContain('give the crew another try: <code class="cmd">npm run requeue -- <span class="id">NC-021</span> <span class="id">NC-023</span></code></p>');
-      expect(html.indexOf(DISAGREE_INTRO)).toBeLessThan(html.indexOf(SAID_NO_INTRO));
+      expect([...html.matchAll(/data-kind="([a-z]+)"/g)].map((m) => m[1])).toEqual(["person", "saidno", "dispute", "dispute"]);
+      expect(html).toContain("<h3>The Verifier says</h3><p>No.</p></div><div><h3>Tirion says</h3><p>(no note)</p>");
     });
 
     it("shows each group alone", () => {
@@ -1829,6 +1799,7 @@ describe("the morning report as a handover", () => {
       expect(b).toContain(`${SAID_NO_INTRO}\n\n| Item | What went wrong | What a person should do |`);
       expect(b).not.toContain(DISAGREE_INTRO);
       expect(renderHtml(other, templateWords(other))).not.toContain("The Verifier says");
+      expect(renderHtml(only, templateWords(only))).toContain("The Verifier says");
     });
   });
 
@@ -1839,14 +1810,14 @@ describe("the morning report as a handover", () => {
     };
 
     it.each([
-      [10, "<details open>", "<details open>"],
-      [11, "<details>", "<details>"],
+      [10, "<details open>", '<details id="merged-all" open>'],
+      [11, "<details>", '<details id="merged-all">'],
     ])("with %i merges goes in %s, in Markdown and HTML", (n, md, html) => {
       const f = withMerged(n);
       const section = sectionOf(renderMarkdown(f, templateWords(f)), "Merged");
       expect(section).toMatch(new RegExp(`^Merged \\(${n}\\)\\n\\n${md}\\n<summary>All ${n} merged fixes</summary>\\n\\n\\| Item \\| What changed`));
       expect(section).toContain(`| NC-${99 + n} | t | - | 1 |\n\n</details>`);
-      expect(renderHtml(f, templateWords(f))).toContain(`<h2>Merged (${n})</h2>${html}<summary>All ${n} merged fixes</summary><table>`);
+      expect(renderHtml(f, templateWords(f))).toContain(`${html}<summary class="nojs">All ${n} merged fixes</summary><table>`);
     });
 
     it("has no details without merges, and says 'the one' for one", () => {
@@ -1870,13 +1841,21 @@ describe("the morning report as a handover", () => {
       expect(plain).toContain("\n\n[Watch the night](REPLAY.html)\n\n## Crew notes");
       expect(plain).not.toContain("Open this report as a page");
       expect(renderMarkdown(f, w, { replay: true, issue: true })).not.toContain("Watch the night");
-      expect(renderHtml(f, w, true)).toContain('<a href="REPLAY.html">Watch the night</a>');
+      expect(renderHtml(f, w, { replay: true })).toContain('<a href="REPLAY.html">Watch the night</a>');
     });
 
     it("come from the config in the written report", async () => {
       const res = await writeReport(runDir, opts({ config: config({ reportBaseUrl: "https://nc.example.org" }), modelAllowed: () => false }));
       expect(readFileSync(res.markdownPath, "utf8")).toContain(`[Open this report as a page](https://nc.example.org/${RUN_ID}/MORNING_REPORT.html)`);
-      expect(readFileSync(res.htmlPath, "utf8")).not.toContain("nc.example.org");
+      // The page links relatively; only the status bar's shell has an address of its own.
+      const html = readFileSync(res.htmlPath, "utf8");
+      expect(html).not.toContain(`nc.example.org/${RUN_ID}`);
+      expect(html).toContain('<a href="https://nc.example.org/">1:shell</a>');
+      expect(html).toContain('<a href="https://youtu.be/DqeYinEVyM8">5:video</a><a href="https://github.com/ishan5608/night-crew">6:code</a>');
+      // The replay that the Reporter writes has the same windows.
+      const replay = readFileSync(join(runDir, "REPLAY.html"), "utf8");
+      expect(replay).toContain('<a href="https://nc.example.org/">1:shell</a>');
+      expect(replay).toContain('<a href="https://github.com/ishan5608/night-crew">6:code</a>');
     });
   });
 });

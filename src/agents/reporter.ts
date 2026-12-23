@@ -12,7 +12,7 @@ import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "../lib/config.
 import { run } from "../lib/exec.js";
 import { Git } from "../lib/git.js";
 import { GitHub } from "../lib/github.js";
-import { COLOURS, escapeHtml } from "../lib/html.js";
+import { escapeHtml } from "../lib/html.js";
 import { readEvents, readMetrics, type RunLog } from "../lib/log.js";
 import { mask, maskItems } from "../lib/mask.js";
 import { mergedBefore, outagesOf, type Outage } from "../lib/night.js";
@@ -26,7 +26,7 @@ import {
   type ProviderFromModel,
 } from "../lib/omega.js";
 import { publicApiProblems, type PublicApiDeps } from "../lib/publicapi.js";
-import { REPLAY_HTML, writeReplay, type ReplayOptions } from "../lib/replay.js";
+import { linksOf, REPLAY_HTML, writeReplay, type ReplayOptions } from "../lib/replay.js";
 import { CrewStateStore, readJson } from "../lib/state.js";
 import { hms, localDate, minutesBetween, nowIso } from "../lib/time.js";
 import { SonarClient, trimTrailingSlashes } from "../lib/sonar.js";
@@ -34,6 +34,7 @@ import type { Runner } from "../lib/tirion.js";
 import type { CrewState, ItemState, LogEvent, MetricsSnapshot, WorkItem } from "../lib/types.js";
 import { NO_CHANGE, tirionSummaryPath } from "./builder.js";
 import { disagreement, GATE_FAILED, MAX_PR_ISSUES, TIMEOUT_REASON } from "./gatekeeper.js";
+import { renderHtml } from "./reporthtml.js";
 import { ALREADY_FIXED, isStaleSkip, mergedAtOf, originOf, recordMetrics, STALE_CLOSED, type ScanOptions } from "./scout.js";
 
 export { escapeHtml, readEvents, readMetrics };
@@ -1031,9 +1032,8 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 export const hm = (iso: string): string => hms(iso).slice(0, 5);
 export const money = (usd: number): string => `$${usd.toFixed(2)}`;
-const num = (n: number | null): string => (n === null ? "n/a" : String(n));
-const pct = (n: number | null): string => (n === null ? "n/a" : `${n}%`);
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+export const pct = (n: number | null): string => (n === null ? "n/a" : `${n}%`);
+export const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 function dayLabel(iso: string): { month: string; day: number } {
   const [, month, day] = localDate(iso).split("-").map(Number);
@@ -1229,11 +1229,11 @@ function table(header: string[], rows: string[][]): string[] {
 }
 
 /** The id, with the older item it continues: `NC-168 (retry of NC-060)`. */
-const idText = (f: ItemFact): string => (f.origin === undefined ? f.id : `${f.id} (${f.origin})`);
-const reasonText = (f: ItemFact): string => oneLine(f.reason ?? "no reason recorded");
+export const idText = (f: ItemFact): string => (f.origin === undefined ? f.id : `${f.id} (${f.origin})`);
+export const reasonText = (f: ItemFact): string => oneLine(f.reason ?? "no reason recorded");
 
 /** How a table cell is written: Markdown or HTML. The rows themselves are built once for both. */
-interface Show {
+export interface Show {
   text(s: string): string;
   code(s: string): string;
   /** A command to copy: code that never wraps. */
@@ -1242,7 +1242,7 @@ interface Show {
 }
 
 /** `text` cut at its backtick pairs; a backtick without a partner stays in the text. */
-function codeSpans(text: string): { text: string; code: boolean }[] {
+export function codeSpans(text: string): { text: string; code: boolean }[] {
   const parts = text.split("`");
   const lonely = parts.length % 2 === 0 ? parts.length - 1 : -1;
   return parts.map((p, i) => (i === lonely ? { text: `\`${p}`, code: false } : { text: p, code: i % 2 === 1 }));
@@ -1480,7 +1480,7 @@ export function adviceFor(f: ItemFact, show: Show = MARKDOWN): string {
 }
 
 /** Why a skipped item failed. A verdict says whose it is, also when the skip reason is only that Tirion stood by its change. */
-function wrongText(f: ItemFact): string {
+export function wrongText(f: ItemFact): string {
   const reason = f.reason ?? "no reason recorded";
   if (!f.dispute) return gateFailureText(reason) ?? reason;
   const stoodBy = reason.startsWith(NO_CHANGE) ? " Tirion then stood by its change." : "";
@@ -1489,7 +1489,7 @@ function wrongText(f: ItemFact): string {
 
 // ---- sections: the same titles, headers and rows for Markdown and HTML ----
 
-interface Table {
+export interface Table {
   intro?: string;
   header: string[];
   rows: string[][];
@@ -1497,7 +1497,7 @@ interface Table {
   outro?: string;
 }
 
-interface Section {
+export interface Section {
   title: string;
   /** Only tables with rows. */
   tables: Table[];
@@ -1526,7 +1526,7 @@ export const DISAGREE_INTRO = "Tirion and the Verifier disagree. One of them is 
 export const SAID_NO_INTRO = "SonarQube or a check said no.";
 
 /** Tirion's side of a disagreement, and that it stood by its change when that ended the item. */
-function tirionSide(f: ItemFact, d: Dispute): string {
+export function tirionSide(f: ItemFact, d: Dispute): string {
   const said = quote(d.tirion) || "(no note)";
   return (f.reason ?? "").startsWith(NO_CHANGE) ? `${said} It then stood by its change.` : said;
 }
@@ -1561,7 +1561,7 @@ export const API_INTRO =
 export const API_ADVICE = "Put the old name back, or release it as a breaking change.";
 
 /** `public API changed: a.py f removed` as `` `a.py`: f removed ``. */
-function apiProblemText(problem: string): string {
+export function apiProblemText(problem: string): string {
   const text = problem.startsWith(API_PREFIX) ? problem.slice(API_PREFIX.length) : problem;
   const space = text.indexOf(" ");
   const path = space === -1 ? "" : text.slice(0, space);
@@ -1615,7 +1615,7 @@ function ruleTable(facts: Facts, show: Show): Section | undefined {
   return more > 0 ? { ...section, note: show.text(`and ${plural(more, "more rule", "more rules")}`) } : section;
 }
 
-function inFlightTable(facts: Facts, show: Show): Section {
+export function inFlightTable(facts: Facts, show: Show): Section {
   const rows = facts.open.map((f) => [show.text(idText(f)), show.text(reasonText(f)), show.pr(f), adviceFor(f, show)]);
   return oneTable(`Still in flight (${rows.length})`, ["Item", "Where it stopped", "PR", "What happens next"], rows, "");
 }
@@ -1635,7 +1635,7 @@ function disputeTable(facts: Facts, show: Show): Table {
 }
 
 /** `The Scout also set aside 1 new finding for a person: NC-008 (weak hash).`, or undefined when it didn't. */
-function setAsideNote(facts: Facts, show: Show): string | undefined {
+export function setAsideNote(facts: Facts, show: Show): string | undefined {
   if (facts.setAside.length === 0) return undefined;
   const each = facts.setAside.map((f) => `${f.id} (${f.origin === undefined ? "" : `${f.origin}: `}${reasonText(f)})`);
   const also = facts.needsPerson.length > 0 ? "also " : "";
@@ -1697,12 +1697,12 @@ export function uncheckedLine(n: number): string | null {
   return `${plural(n, "merge", "merges")} ${n === 1 ? "wasn't" : "weren't"} checked for public API changes: the commit isn't in the local repo, or the check couldn't run in time.`;
 }
 
-function smallPrint(facts: Facts, words: Words): string[] {
+export function smallPrint(facts: Facts, words: Words): string[] {
   return [...housekeeping(facts), uncheckedLine(facts.apiUnchecked), templateSentence(words)].filter((l) => l !== null);
 }
 
 /** The links right under the greeting. */
-const WATCH = "Watch the night";
+export const WATCH = "Watch the night";
 const AS_PAGE = "Open this report as a page";
 
 export interface MarkdownOptions {
@@ -1753,127 +1753,6 @@ export function renderMarkdown(facts: Facts, words: Words, opts: MarkdownOptions
     ...(small.length > 0 ? [[`## ${SMALL_PRINT}`, small.join("\n\n")]] : []),
   ];
   return `${blocks.map((b) => b.join("\n")).join("\n\n")}\n`;
-}
-
-// ---- HTML ----
-
-const CSS = `
-body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;background:${COLOURS.page};color:${COLOURS.text}}
-main{max-width:1100px;margin:0 auto;padding:32px 24px}
-h1{font-size:30px;margin:0 0 4px}h2{font-size:20px;margin:32px 0 10px;color:${COLOURS.accent}}
-.sub{color:${COLOURS.muted};margin:0 0 20px}.warn{background:#5a2a00;border-left:6px solid #ff9f1c;padding:10px 14px;margin-bottom:16px}
-.tiles{display:flex;gap:12px}.tile{flex:1 1 0;background:${COLOURS.panel};border-radius:12px;padding:14px 12px}
-.tile b{display:block;font-size:26px;line-height:1.2;white-space:nowrap}.tile span{display:block;color:${COLOURS.muted};font-size:13px;line-height:1.3}
-@media(max-width:1099px){.tiles{display:grid;grid-template-columns:repeat(4,1fr)}}
-@media(max-width:800px){main{padding:24px 16px}table{display:block;overflow-x:auto}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile:last-child:nth-child(odd){grid-column:1/-1}
-.tile.pair b{font-size:clamp(15px,4.6vw,26px)}}
-.id{white-space:nowrap}code{font:.9em ui-monospace,Menlo,Consolas,monospace;background:${COLOURS.page};border-radius:4px;padding:1px 4px}.cmd{white-space:nowrap}.small{font-size:14px}
-.good b{color:${COLOURS.good}}.bad b{color:${COLOURS.bad}}.mid b{color:${COLOURS.mid}}
-.headline{font-size:19px;margin:16px 0 0}
-.bars{display:flex;gap:8px;padding:28px 8px 8px;background:${COLOURS.panel};border-radius:12px}
-.bar{flex:1;text-align:center;font-size:13px;color:${COLOURS.muted}}
-.col{height:120px;display:flex;flex-direction:column;justify-content:flex-end}.col>*{flex:none}
-.col i{display:block;background:linear-gradient(#7aa2ff,#4c6fff);border-radius:6px 6px 0 0;min-height:2px}
-table{border-collapse:collapse;width:100%;background:${COLOURS.panel};border-radius:12px;overflow:hidden}
-th,td{text-align:left;padding:8px 12px;border-bottom:1px solid ${COLOURS.line};vertical-align:top}th{color:${COLOURS.accent};font-weight:600}
-a{color:${COLOURS.accent}}.notes p{background:${COLOURS.panel};border-radius:12px;padding:10px 14px;margin:8px 0}.muted{color:${COLOURS.muted}}
-`;
-
-function tile(value: string, label: string, tone = ""): string {
-  return `<div class="tile ${tone}"><b>${escapeHtml(value)}</b><span>${escapeHtml(label)}</span></div>`;
-}
-
-const arrow = (c: Change | null, fmt: (n: number | null) => string): string => (c ? `${fmt(c.first)} → ${fmt(c.last)}` : "n/a");
-
-function coverageTile(c: Change | null): string {
-  const unchanged = c !== null && c.last !== null && c.first === c.last;
-  return unchanged ? tile(pct(c.last), "coverage, unchanged") : tile(arrow(c, pct), "coverage", "pair");
-}
-
-function tilesHtml(facts: Facts): string {
-  const gate = facts.gate === null ? "n/a" : GATE_WORDS[facts.gate];
-  const wasRed = facts.redGate === null ? "" : ` (Red for ${duration(facts.redGate.minutes)})`;
-  const greenTone = facts.redGate === null ? "good" : "mid";
-  return [
-    tile(String(facts.merged.length), "fixes merged", "good"),
-    tile(String(facts.skipped.length), "didn't make it", facts.skipped.length > 0 ? "bad" : ""),
-    ...(facts.open.length > 0 ? [tile(String(facts.open.length), "still in flight", "mid")] : []),
-    ...(facts.needsPerson.length > 0 ? [tile(String(facts.needsPerson.length), "need a person", "mid")] : []),
-    tile(arrow(facts.openIssues, num), "open issues", "pair"),
-    coverageTile(facts.coverage),
-    tile(gate, `gate on main${wasRed}`, facts.gate === "OK" ? greenTone : "bad"),
-    tile(money(facts.spentUsd), facts.budgetUsd === null ? "Tirion estimate" : `of ${money(facts.budgetUsd)} (Tirion estimate)`),
-  ].join("");
-}
-
-/** Each bar's height is a share of `.col`, a box of fixed height; its count stands on the bar and may rise above the box. */
-function barsHtml(hours: readonly HourBar[]): string {
-  if (hours.length === 0) return `<p class="muted">No hours recorded.</p>`;
-  const top = Math.max(1, ...hours.map((h) => h.merged));
-  const height = (merged: number): number => Math.round((merged / top) * 10_000) / 100;
-  const bars = hours.map((h) => `<div class="bar"><div class="col"><span>${h.merged}</span><i style="height:${height(h.merged)}%"></i></div>${h.hour}h</div>`);
-  return `<div class="bars">${bars.join("")}</div>`;
-}
-
-function tableHtml(header: string[], rows: string[][]): string {
-  const head = header.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
-  const body = rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("");
-  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
-}
-
-const prHtml = (f: ItemFact): string =>
-  f.prNumber === undefined ? "-" : f.prUrl ? `<a href="${escapeHtml(f.prUrl)}">#${f.prNumber}</a>` : `#${f.prNumber}`;
-
-/** Escaped text whose item ids never break at their hyphen. */
-const idsHtml = (text: string): string => escapeHtml(text).replace(/NC-\d+/g, '<span class="id">$&</span>');
-const codeHtml = (text: string): string => `<code>${idsHtml(text)}</code>`;
-const textHtml = (text: string): string =>
-  codeSpans(oneLine(text))
-    .map((p) => (p.code ? codeHtml(p.text) : idsHtml(p.text)))
-    .join("");
-
-const commandHtml = (text: string): string => `<code class="cmd">${idsHtml(text)}</code>`;
-
-const HTML: Show = { text: textHtml, code: codeHtml, command: commandHtml, pr: prHtml };
-
-/** `s.note` and the intros are already HTML: the note comes from `show.text`, the rest is fixed text. */
-function sectionHtml(s: Section): string {
-  const muted = (html: string | undefined): string => (html === undefined ? "" : `<p class="muted">${html}</p>`);
-  const body = `${s.tables.map((t) => `${muted(t.intro)}${tableHtml(t.header, t.rows)}${muted(t.outro)}`).join("")}${muted(s.note)}`;
-  if (s.fold === undefined) return `<h2>${escapeHtml(s.title)}</h2>${body}`;
-  return `<h2>${escapeHtml(s.title)}</h2><details${s.fold.open ? " open" : ""}><summary>${escapeHtml(s.fold.summary)}</summary>${body}</details>`;
-}
-
-function greetingHtml(facts: Facts): string {
-  const g = greeting(facts);
-  const details = g.details === "" ? "" : `<p class="muted">${textHtml(g.details)}</p>`;
-  return `<p class="headline">${textHtml(g.hello)}</p><p class="headline"><b>Your turn:</b> ${textHtml(g.turn)}</p>${details}`;
-}
-
-/** `MORNING_REPORT.html`: one self-contained page (inline CSS, no external files) with the same facts. */
-export function renderHtml(facts: Facts, words: Words, replay = false): string {
-  const e = escapeHtml;
-  const warning = consistencyWarning(facts);
-  const notes = [`Scout: ${words.notes.scout}`, `Gatekeeper: ${words.notes.gatekeeper}`, `Builder: ${words.notes.builder}`];
-  const small = smallPrint(facts, words).map((n) => `<p class="muted small">${textHtml(n)}</p>`);
-  const next = facts.upNext.map((f) => `<li>${textHtml(idText(f))} · ${e(f.rule ?? f.kind)} · ${textHtml(f.title)}</li>`).join("");
-  const api = apiSection(facts, HTML);
-  return [
-    "<!doctype html>",
-    `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`,
-    `<title>${e(titleLine(facts).slice(2))}</title><style>${CSS}</style></head><body><main>`,
-    warning ? `<div class="warn">${textHtml(warning.slice(2))}</div>` : "",
-    `<h1>${e(titleLine(facts).slice(2))}</h1><p class="sub">${e(runLine(facts))}</p>`,
-    `<div class="tiles">${tilesHtml(facts)}</div>${greetingHtml(facts)}${replay ? `<p><a href="${REPLAY_HTML}">${WATCH}</a></p>` : ""}`,
-    `<h2>Crew notes</h2><div class="notes">${notes.map((n) => `<p>${textHtml(n)}</p>`).join("")}</div>`,
-    api === undefined ? "" : sectionHtml(api),
-    `<h2>Hour by hour</h2>${barsHtml(facts.hours)}`,
-    ...itemSections(facts, words, HTML).map(sectionHtml),
-    `<h2>Up next tonight</h2>${next ? `<ul>${next}</ul>` : `<p class="muted">The queue is empty.</p>`}`,
-    small.length > 0 ? `<h2>${SMALL_PRINT}</h2>${small.join("")}` : "",
-    "</main></body></html>",
-    "",
-  ].join("\n");
 }
 
 // ---- sharing: GitHub issue and Discord ----
@@ -1988,7 +1867,7 @@ export function writeRunReplay(runDir: string, facts: Facts, opts: Omit<ReplayOp
 /** The replay is an extra: when it fails, the report goes on without it. */
 function replaySafely(runDir: string, facts: Facts, opts: ReportOptions, items: readonly WorkItem[]): boolean {
   try {
-    writeRunReplay(runDir, facts, { items, timezone: opts.config.timezone, env: opts.env ?? process.env });
+    writeRunReplay(runDir, facts, { items, timezone: opts.config.timezone, env: opts.env ?? process.env, ...linksOf(opts.config) });
     return true;
   } catch (err) {
     opts.log?.event("reporter", "warn", `Could not write the replay: ${errorText(err)}`, { data: { level: "warn" } });
@@ -2026,7 +1905,7 @@ export async function writeReport(runDir: string, opts: ReportOptions): Promise<
   const md = (w: Words, issue = false): string => mask(renderMarkdown(facts, w, { replay, baseUrl: config.reportBaseUrl, issue }), env);
   const save = (w: Words): void => {
     writeTextAtomic(markdownPath, md(w));
-    writeTextAtomic(htmlPath, mask(renderHtml(facts, w, replay), env));
+    writeTextAtomic(htmlPath, mask(renderHtml(facts, w, { replay, links: linksOf(config) }), env));
   };
   save(templateWords(facts));
   const runner = opts.runner ?? run;
