@@ -125,11 +125,13 @@ export class FakeElement {
 export class FakeDocument {
   listeners: Record<string, Listener[]> = {};
   body: FakeElement;
+  documentElement: FakeElement;
   activeElement: FakeElement | null = null;
   private readonly ids = new Map<string, FakeElement>();
 
   constructor() {
     this.body = new FakeElement("body", this);
+    this.documentElement = new FakeElement("html", this);
   }
 
   createElement(tag: string): FakeElement {

@@ -6,6 +6,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { replayData, replayHtml } from "../../src/lib/replay.js";
 import {
   actionOf, clockAt, findCount, logRows, nextMark, nowText, pipelineAt, searchEvents, signOf, spinnerAt, startFrom, startReplay, stateAt, stepState, timeOfClock,
+  traceAt, traceRows, traceText,
   type ReplayData, type ReplayEvent,
 } from "../../src/lib/replaypage.js";
 import { ITEMS, writeNight } from "../fixtures/replay.js";
@@ -113,6 +114,35 @@ describe("the pipeline", () => {
   it("shows only what happened by then", () => {
     expect(pipelineAt(data, "NC-001", timeOfClock(data, "23:08") ?? 0)).toMatchObject({ done: 1, failed: false, attempt: 2 });
     expect(pipelineAt(data, "NC-001", timeOfClock(data, "23:12") ?? 0)).toMatchObject({ done: 6, attempt: 2 });
+  });
+});
+
+describe("the item's trace", () => {
+  const t = (clock: string): number => timeOfClock(data, clock) ?? Number.NaN;
+
+  it("lists the item's own events up to the time, newest first, in a few words", () => {
+    expect(traceAt(data, "NC-001", t("23:05"), traceRows())).toEqual(["23:05 builder Tirion finished it", "23:03 builder Tirion is fixing it", "23:02 planner wrote the plan"]);
+    expect(traceAt(data, "NC-001", t("23:05"), 2)).toHaveLength(2);
+    expect(traceAt(data, "NC-001", t("23:01"), traceRows())).toEqual([]);
+    expect(traceAt(data, "NC-002", t("23:32"), traceRows())[0]).toBe("23:32 gatekeeper gave up on it");
+  });
+
+  it("says a look-up again in the right order and a give-up without its reason", () => {
+    const e = (text: string): ReplayEvent => ({ t: 0, agent: "scout", item: "NC-009", event: "x", text });
+    expect(traceText(e("Looked up NC-009 again after a merge"), "NC-009")).toBe("looked it up again after a merge");
+    expect(traceText(e("Gave up on NC-009: SonarQube said no"), "NC-009")).toBe("gave up on it");
+    expect(traceText(e("Opened PR #12 for NC-009, waiting for the checks"), "NC-009")).toBe("opened PR #12, waiting for the checks");
+  });
+
+  it("is drawn from the time in now, and empty when nobody works on an item", () => {
+    const b = browser("#at=23:05");
+    start(b);
+    expect(b.text("trace-0")).toBe("23:05 builder Tirion finished it");
+    expect(b.get("trace-2").hidden).toBe(false);
+    expect(b.get("trace-3").hidden).toBe(true);
+    b.window.nightSeek(1);
+    expect(b.get("trace-0").hidden).toBe(true);
+    expect(b.text("trace-0")).toBe("");
   });
 });
 

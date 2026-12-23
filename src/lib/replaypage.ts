@@ -225,6 +225,37 @@ export function spinnerAt(length: number, t: number): string {
   return "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".charAt(Math.floor((t * 600) / length) % 10);
 }
 
+// ---- the item's trace ----
+
+/** An event in a few words: `wrote the plan`, `opened PR #128, waiting for the checks`, `gave up on it`. */
+export function traceText(e: ReplayEvent, id: string): string {
+  // The reason of a give-up is in the result line right below it.
+  if (e.text.startsWith(`Gave up on ${id}`)) return "gave up on it";
+  const text = e.text
+    .replace(`Looked up ${id} again`, "Looked it up again")
+    .replace(` for ${id}`, "")
+    .replace(` (${id})`, "")
+    .replace(` that ${id} is`, " it is")
+    .replaceAll(id, "it");
+  const first = text.split(" ")[0] ?? "";
+  return ["Tirion", "SonarQube"].includes(first) ? text : text.charAt(0).toLowerCase() + text.slice(1);
+}
+
+/** How many lines of the trace the page has; the screen shows as many as fit. */
+export function traceRows(): number {
+  return 12;
+}
+
+/** The item's own events up to `t`, newest first, at most `max`, like `22:57 planner wrote the plan`. */
+export function traceAt(data: ReplayData, id: string, t: number, max: number): string[] {
+  const rows: string[] = [];
+  for (let i = countUpTo(data.events, t, (e) => e.t) - 1; i >= 0 && rows.length < max; i--) {
+    const e = data.events[i] as ReplayEvent;
+    if (e.item === id) rows.push(`${clockAt(data, e.t).slice(0, 5)} ${e.agent} ${traceText(e, id)}`);
+  }
+  return rows;
+}
+
 // ---- the item's pipeline ----
 
 export interface Pipeline {
@@ -388,6 +419,14 @@ export function drawLink(doc: Document, end: ReplayEnd | undefined): void {
   setText(doc, "now-link", end?.pr === undefined ? "Open the PR" : `Open PR #${end.pr}`);
 }
 
+/** The lines between the result and the counters, newest at the bottom; those that don't fit wrap out of sight. */
+export function drawTrace(doc: Document, rows: readonly string[]): void {
+  for (let i = 0; i < traceRows(); i++) {
+    setText(doc, `trace-${i}`, rows[i] ?? "");
+    setHidden(doc, `trace-${i}`, rows[i] === undefined);
+  }
+}
+
 export function drawNow(doc: Document, data: ReplayData, t: number, state: NightState, spinner: string): void {
   const now = nowText(state);
   const atWork = state.phase === "work" && state.item !== undefined;
@@ -398,6 +437,7 @@ export function drawNow(doc: Document, data: ReplayData, t: number, state: Night
   doc.getElementById("now")?.setAttribute("data-end", atWork ? (state.end?.kind ?? "") : "");
   drawPipeline(doc, atWork ? pipelineAt(data, state.item?.id ?? "", t) : undefined, spinner);
   drawLink(doc, atWork ? state.end : undefined);
+  drawTrace(doc, atWork ? traceAt(data, state.item?.id ?? "", t, traceRows()) : []);
   setText(doc, "merged", String(state.merged));
   setText(doc, "issues", state.issues === null ? "n/a" : String(state.issues));
   setText(doc, "given-up", String(state.givenUp));
@@ -786,6 +826,9 @@ export const PAGE_FUNCTIONS = [
   startFrom,
   nowText,
   spinnerAt,
+  traceText,
+  traceRows,
+  traceAt,
   attemptAfter,
   pipelineAfter,
   pipelineAt,
@@ -803,6 +846,7 @@ export const PAGE_FUNCTIONS = [
   drawCrew,
   drawPipeline,
   drawLink,
+  drawTrace,
   drawNow,
   drawRow,
   hideOverflow,

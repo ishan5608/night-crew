@@ -526,7 +526,11 @@ describe("gate failures in plain words", () => {
 
 describe("the order of the report", () => {
   const titles = (md: string): string[] => md.split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3));
-  const htmlTitles = (html: string): string[] => [...html.matchAll(/<section class="panel" id="[a-z]+" aria-label="[^"]*"><h2 id="[a-z]+-title">([^<]*)<\/h2>/g)].map((m) => (m[1] ?? "").replace(" ░░░░░░░░░░", ""));
+  // The title of `your turn` has two parts: its words, and the bar that a phone leaves out.
+  const htmlTitles = (html: string): string[] =>
+    [...html.matchAll(/<section class="panel" id="[a-z]+" aria-label="[^"]*"><h2 id="[a-z]+-title">(.*?)<\/h2>/g)].map((m) =>
+      (m[1] ?? "").replaceAll(/<[^>]+>/g, "").replace(" ░░░░░░░░░░", ""),
+    );
 
   it("puts what a person needs before the merged items, in Markdown and HTML alike", () => {
     const f = buildFacts(runDir, items);
@@ -620,9 +624,11 @@ describe("what it fixed, by rule", () => {
     // The page has every rule, as buttons that filter the merged list.
     const html = renderHtml(f, templateWords(f));
     expect(html).toContain(
-      '<h3 class="quiet">what it fixed, by rule</h3><ul class="rules"><li><button type="button" class="rule" id="rule-0" aria-pressed="false"><span>python:S3626</span> <b>20</b> <span class="quiet">a return that does nothing · 1 didn&#39;t make it</span></button></li>',
+      '<h3 class="quiet">what it fixed, by rule</h3><ul class="rules" id="rules"><li><button type="button" class="rule" id="rule-0" aria-pressed="false" ' +
+        'aria-label="20 a return that does nothing, python:S3626, 1 didn&#39;t make it" title="1 didn&#39;t make it"><b>20</b> a return that does nothing <span class="rule-id quiet">python:S3626</span></button></li>',
     );
     expect(html).toContain('id="rule-10"');
+    expect(html).toContain('<button type="button" id="rules-more">+5 more</button>');
     expect(html).not.toContain("more rules");
   });
 
@@ -1605,7 +1611,7 @@ describe("the morning report as a handover", () => {
       const html = renderHtml(f, templateWords(f));
       expect(html).toContain("<p><b>Your turn:</b> Nothing needs you. Go get a coffee.</p>");
       expect(html).not.toContain("need a person</span>");
-      expect(html).toContain('<h2 id="turn-title">your turn ─ nothing needs you</h2><p class="coffee">Nothing needs you. Go get a coffee.</p>');
+      expect(html).toContain('<span id="turn-words">your turn ─ nothing needs you</span><span class="turn-bar" id="turn-bar"></span></h2><p class="coffee">Nothing needs you. Go get a coffee.</p>');
     });
 
     it("says plainly when nothing merged", () => {
@@ -1688,9 +1694,9 @@ describe("the morning report as a handover", () => {
       expect(md).toContain("## Merged (4)");
       expect(md).toContain("1 merge wasn't checked for public API changes: the commit isn't in the local repo, or the check couldn't run in time.");
       const html = readFileSync(res.htmlPath, "utf8");
-      // The two come first in `your turn`, with what changed; they stay in the merged list too.
+      // The two come first in `your turn`, with what changed, once per change; they stay in the merged list too.
       expect([...html.matchAll(/data-kind="([a-z]+)" data-mark="([^"]+)"/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual(["api !", "api !", "person ▲", "saidno ×"]);
-      expect(html).toContain("In <code>boltons/a.py</code>: f removed; In <code>boltons/a.py</code>: g(x → y)");
+      expect(html).toContain("<p>In <code>boltons/a.py</code>: f removed</p><p>In <code>boltons/a.py</code>: g(x → y)</p>");
       expect(html).toContain('<tr id="m-0">');
       // Only reads, in the target repo; test files are left out of the check.
       expect(calls.every((c) => c.opts.cwd === "/nowhere")).toBe(true);

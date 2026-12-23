@@ -51,12 +51,14 @@ export interface Panel {
   body: string;
   /** What a screen reader calls it; the title when absent. */
   label?: string;
+  /** The title as HTML the page made itself, in place of `title`, for a title with parts. */
+  titleHtml?: string;
 }
 
 /** A box with its title in the top border. The title has the id `<id>-title`. */
-export function panelHtml({ id, title, body, label }: Panel): string {
+export function panelHtml({ id, title, body, label, titleHtml }: Panel): string {
   const e = escapeHtml;
-  return `<section class="panel" id="${e(id)}" aria-label="${e(label ?? title)}"><h2 id="${e(id)}-title">${e(title)}</h2>${body}</section>`;
+  return `<section class="panel" id="${e(id)}" aria-label="${e(label ?? title)}"><h2 id="${e(id)}-title">${titleHtml ?? e(title)}</h2>${body}</section>`;
 }
 
 /** A key like `[space]`. */

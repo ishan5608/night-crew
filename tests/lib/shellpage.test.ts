@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { readNight } from "../../src/lib/shell.js";
 import {
-  agentDeeds, chipsFor, commandOf, completions, editDistance, endedOf, findItem, ghostFor, historyRows, historyStep, logResult, markLine,
-  mistakeRows, nearestCommand, rowText, runCommand, sceneAnswer, showResult, skyHeadline, startShell, tabComplete, timeOfDay,
+  agentDeeds, chipsFor, commandOf, completions, editDistance, endedOf, findItem, ghostFor, helpShortRows, historyRows, historyStep, logResult, markLine,
+  mistakeRows, nearestCommand, noScriptRows, plugRow, rowText, runCommand, sceneAnswer, showResult, skyHeadline, skyHint, startShell, tabComplete, timeOfDay,
+  traceText,
   type Result, type Session, type ShellData,
 } from "../../src/lib/shellpage.js";
 import { FakeDocument, FakeWindow, type FakeElement, type FakeWindowOptions } from "../fixtures/fake-dom.js";
@@ -13,7 +14,7 @@ import { writeSite } from "../fixtures/shell.js";
 
 const root = mkdtempSync(join(tmpdir(), "nc-shellpage-"));
 const { runDir, plugDir } = writeSite(root);
-const data: ShellData = readNight(runDir, plugDir, {}).data;
+const data: ShellData = readNight(runDir, plugDir, {}, { video: "https://v.example/demo", code: "https://c.example/code" }).data;
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const fresh = (): Session => ({ history: [] });
@@ -32,17 +33,29 @@ describe("commands", () => {
     expect(commandOf("nope")).toBeUndefined();
   });
 
-  it("prints help in three groups, and the short help with its chips", () => {
+  it("prints help in three groups, and a short help that only points at the chips below", () => {
     const help = lines(run("help"));
     expect(help).toContain("look around");
     expect(help).toContain("open");
     expect(help).toContain("try");
     expect(help.some((l) => l.includes("show <id | #PR>"))).toBe(true);
     const short = run("help --short");
-    expect(lines(short)[0]).toBe("Type a command, or pick one:");
-    const chips = short.rows[1]?.filter((p) => p.run !== undefined) ?? [];
-    expect(chips.map((p) => p.run)).toEqual(["show NC-001", "agents", "mistakes", "replay", "report", "pull the plug"]);
-    expect(chips.at(-1)?.role).toBe("broke");
+    expect(lines(short)).toEqual(["Type a command, or pick one below. help lists them all."]);
+    expect(short.rows[0]?.flatMap((p) => (p.run === undefined ? [] : [p.run]))).toEqual(["help"]);
+    expect(short.rows).toEqual(helpShortRows());
+  });
+
+  it("links the pages that have an address when there is no JavaScript", () => {
+    const rows = noScriptRows(data);
+    expect(rowText(rows[0] ?? [])).toBe("This shell needs JavaScript. Open:");
+    expect(rows[1]?.flatMap((p) => (p.href === undefined ? [] : [p.href]))).toEqual([
+      "runs/2026-12-20-2300/REPLAY.html",
+      "runs/2026-12-20-2300/MORNING_REPORT.html",
+      "https://v.example/demo",
+      "https://c.example/code",
+    ]);
+    const bare = noScriptRows({ ...data, links: { ...data.links, video: "", code: "" } });
+    expect(rowText(bare[1] ?? [])).toBe("the replay  the report");
   });
 
   it("tells about the crew", () => {
@@ -91,11 +104,14 @@ describe("commands", () => {
     expect(replay.open).toBe("runs/2026-12-20-2300/REPLAY.html");
     expect(lines(replay)).toEqual(["Opening runs/2026-12-20-2300/REPLAY.html"]);
     expect(run("report").open).toBe("runs/2026-12-20-2300/MORNING_REPORT.html");
-    expect(run("video").open).toBe("https://youtu.be/DqeYinEVyM8");
-    expect(run("code").open).toBe("https://github.com/ishan5608/night-crew");
+    expect(run("video").open).toBe("https://v.example/demo");
+    expect(run("code").open).toBe("https://c.example/code");
     expect(run("sonar").open).toBe("https://sonarcloud.io/summary/overall?id=ishan5608_night-crew");
     expect(run("fulllog").open).toBe("runs/2026-12-20-2300/run.log");
     expect(run("tools").rows).toHaveLength(3);
+    const bare = runCommand({ ...data, links: { ...data.links, video: "" } }, "video", fresh());
+    expect(bare.open).toBeUndefined();
+    expect(lines(bare)).toEqual(["This site has no address for the video."]);
   });
 
   it("has effects for clear, sky and kill, and keeps quiet on an empty line", () => {
@@ -153,6 +169,13 @@ describe("show", () => {
     expect(lines(showResult(data, "NC-003")).some((l) => l.startsWith("Already fixed by another merge"))).toBe(true);
     const broke = lines(showResult({ ...data, mistakes: { ids: ["NC-001"], repair: "https://x/146" } }, "NC-001"));
     expect(broke).toContain("It renamed a public parameter and broke callers. Repaired in https://x/146");
+  });
+
+  it("tells a look-up again and a give-up in plain words, the give-up without its reason", () => {
+    const at = (text: string): string => traceText({ t: 0, agent: "scout", item: "NC-002", event: "x", text }, "NC-002");
+    expect(at("Looked up NC-002 again after a merge")).toBe("looked it up again after a merge");
+    expect(at("Gave up on NC-002: SonarQube said no: new coverage 15.8%")).toBe("gave up on it");
+    expect(at("SonarQube confirms that NC-002 is fixed")).toBe("SonarQube confirms it is fixed");
   });
 
   it("explains ids for an unknown item and names three real ones", () => {
@@ -285,11 +308,18 @@ function page(opts: FakeWindowOptions = {}) {
 }
 
 describe("startShell", () => {
-  it("starts with chips and the prompt focused, but not on a phone", () => {
+  it("starts with chips and the prompt focused, but not with a finger, where the sky says Tap", () => {
     const p = page();
     expect(p.chips()).toEqual(DEFAULT_CHIPS);
     expect(p.doc.activeElement).toBe(p.input);
-    expect(page({ phone: true }).doc.activeElement).toBeNull();
+    expect(p.text("sky-info")).toBe("Every star is a pull request that merged. Point at one.");
+    expect(p.doc.documentElement.getAttribute("data-js")).toBe("yes");
+    const phone = page({ phone: true });
+    expect(phone.doc.activeElement).toBeNull();
+    expect(phone.text("sky-info")).toBe("Every star is a pull request that merged. Tap one.");
+    phone.marks[0]?.fire("pointerover");
+    phone.sky.fire("pointerout");
+    expect(phone.text("sky-info")).toBe(skyHint(true));
   });
 
   it("runs a command on Enter, prints it with its output and changes the chips", () => {
@@ -449,6 +479,21 @@ describe("pull the plug", () => {
     expect(p.shell.scene).toBeUndefined();
     p.enter("agents");
     expect(p.last()).toContain("that night:");
+  });
+
+  it("keeps each line but resume on one line, in slate, with its whole text in the title", () => {
+    const line = { time: "00:32:10", agent: "builder", item: "NC-176", text: "Tirion is fixing NC-176", event: "tirion_start" };
+    const plain = plugRow(line);
+    expect(plain[0]?.cut).toBe(true);
+    expect(plain.every((x) => x.role === "quiet")).toBe(true);
+    const resume = plugRow({ ...line, event: "resume", text: "Resuming NC-176 at the gate" });
+    expect(resume[0]?.cut).toBeUndefined();
+    expect(resume.map((x) => x.role)).toEqual(["quiet", "plain", "good"]);
+    const p = page({ calm: true });
+    p.enter("kill");
+    const cut = p.scrollback.all().filter((el) => el.className === "row cut");
+    expect(cut.length).toBeGreaterThan(0);
+    expect(cut[0]?.getAttribute("title")).toBe(cut[0]?.textContent);
   });
 
   it("restarts with Enter on an empty prompt and with resume", () => {

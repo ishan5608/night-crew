@@ -9,10 +9,10 @@ import { z } from "zod";
 import { escapeHtml } from "./html.js";
 import { readEvents, readMetrics } from "./log.js";
 import { mask } from "./mask.js";
-import { jsonForScript, REPLAY_HTML, SKY_CSS, SKY_PHONE_CSS, skyParts } from "./replay.js";
+import { jsonForScript, REPLAY_HTML, safeUrl, SKY_CSS, SKY_PHONE_CSS, skyParts } from "./replay.js";
 import type { ReplayData } from "./replaypage.js";
 import {
-  aboutRows, helpShortRows, SHELL_FUNCTIONS, skyHeadline, skyHint,
+  aboutRows, helpShortRows, noScriptRows, rowText, SHELL_FUNCTIONS, skyHeadline, skyHint,
   type Part, type PlugLine, type PlugScene, type Row, type ShellData, type ShellLinks,
 } from "./shellpage.js";
 import { BASE_CSS, statusBarHtml, THEME } from "./theme.js";
@@ -21,11 +21,13 @@ import type { LogEvent } from "./types.js";
 export const SHELL_HTML = "index.html";
 /** The fixes of the night that broke callers, and the PR that repaired them (README, "What went wrong"). */
 export const MISTAKES = { ids: ["NC-013", "NC-004"], repair: "https://github.com/ishan5608/boltons-nightcrew/pull/146" } as const;
-export const SITE_LINKS = {
-  video: "https://youtu.be/DqeYinEVyM8",
-  code: "https://github.com/ishan5608/night-crew",
-  sonar: "https://sonarcloud.io/summary/overall?id=ishan5608_night-crew",
-} as const;
+export const SONAR_LINK = "https://sonarcloud.io/summary/overall?id=ishan5608_night-crew";
+
+/** The video and the code, from `siteLinks` in the config, as in the replay and the report; empty when not set. */
+export interface SiteLinks {
+  video?: string;
+  code?: string;
+}
 /** At most this many lines of the plug run before the restart. */
 const BEFORE_LINES = 10;
 
@@ -119,9 +121,9 @@ export function gateOf(runDir: string): string {
   return last === "ERROR" ? "failed" : "unknown";
 }
 
-export function linksOf(runId: string): ShellLinks {
+export function linksOf(runId: string, site: SiteLinks = {}): ShellLinks {
   const run = `runs/${encodeURIComponent(runId)}`;
-  return { replay: `${run}/${REPLAY_HTML}`, report: `${run}/MORNING_REPORT.html`, fulllog: `${run}/run.log`, ...SITE_LINKS };
+  return { replay: `${run}/${REPLAY_HTML}`, report: `${run}/MORNING_REPORT.html`, fulllog: `${run}/run.log`, video: safeUrl(site.video) ?? "", code: safeUrl(site.code) ?? "", sonar: SONAR_LINK };
 }
 
 export interface Night {
@@ -131,7 +133,7 @@ export interface Night {
 }
 
 /** Everything the page needs. Reads only; throws with a clear message when a folder, the replay or the restart is missing. */
-export function readNight(runDir: string, plugDir: string, env: NodeJS.ProcessEnv = process.env): Night {
+export function readNight(runDir: string, plugDir: string, env: NodeJS.ProcessEnv = process.env, site: SiteLinks = {}): Night {
   if (!existsSync(runDir)) throw new Error(`there is no run folder ${runDir}`);
   if (!existsSync(join(plugDir, "run.log.jsonl"))) throw new Error(`there is no run log in ${plugDir}`);
   const replay = readReplayData(runDir);
@@ -148,7 +150,7 @@ export function readNight(runDir: string, plugDir: string, env: NodeJS.ProcessEn
     open: first === undefined || last === undefined ? null : [first, last],
     restarts: replay.restarts.length,
     gate: gateOf(runDir),
-    links: linksOf(replay.runId),
+    links: linksOf(replay.runId, site),
     mistakes: { ids: [...MISTAKES.ids], repair: MISTAKES.repair },
     plug: plugScene(readEvents(plugDir), env),
   };
@@ -163,7 +165,8 @@ const CSS = `${BASE_CSS}${SKY_CSS}
 html,body{height:100%}body{overflow:hidden}
 main{display:flex;flex-direction:column;height:100%;padding-bottom:1.8rem}
 #scrollback{flex:1;min-height:0;overflow-y:auto;padding:1rem 1rem .4rem;overflow-wrap:anywhere;transition:opacity .15s}
-.block{margin:0 0 1.2rem;transition:opacity .15s}.block>*{max-width:120ch}
+.block{margin:0 0 1.2rem;transition:opacity .15s}.block>*{max-width:120ch}.block>#sky{max-width:none}[data-js] .nojs{display:none}
+@media(min-width:800px){.row.cut{white-space:pre;overflow:hidden;text-overflow:ellipsis}}
 .row{white-space:pre-wrap;min-height:1.55em}.cmd .ps1,#prompt .ps1{color:${T.cyan}}
 .r-quiet{color:${T.slate}}.r-good{color:${T.cyan}}.r-wait{color:${T.amber}}.r-broke{color:${T.coral}}.r-link{color:${T.blue}}.r-command{color:${T.blue}}
 .big{font-size:1.87rem;font-weight:700;letter-spacing:.3em;line-height:1.3}.large{font-size:1.2rem}
@@ -194,7 +197,8 @@ function partHtml(p: Part): string {
 }
 
 export function rowsHtml(rows: readonly Row[]): string {
-  return rows.map((r) => `<p class="row">${r.map(partHtml).join("")}</p>`).join("");
+  const head = (r: Row): string => (r[0]?.cut === true ? `<p class="row cut" title="${escapeHtml(rowText(r))}">` : `<p class="row">`);
+  return rows.map((r) => `${head(r)}${r.map(partHtml).join("")}</p>`).join("");
 }
 
 function blockHtml(command: string, body: string, id?: string): string {
@@ -233,8 +237,8 @@ export function shellHtml({ data, replay }: Night): string {
     { name: "4:log", href: data.links.fulllog },
     { name: "5:video", href: data.links.video },
     { name: "6:code", href: data.links.code },
-  ];
-  const help = helpShortRows(data);
+  ].filter((w) => w.href !== "");
+  const help = `<div class="js">${rowsHtml(helpShortRows())}</div><div class="nojs">${rowsHtml(noScriptRows(data))}</div>`;
   return [
     `<!doctype html>`,
     `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`,
@@ -245,7 +249,7 @@ export function shellHtml({ data, replay }: Night): string {
     `<div id="scrollback" role="log" aria-live="polite" aria-label="Night Crew shell">`,
     blockHtml("night-crew --about", rowsHtml(aboutRows())),
     skyBlockHtml(data, replay),
-    blockHtml("help --short", rowsHtml(help)),
+    blockHtml("help --short", help),
     `</div>${promptHtml()}<p id="said" class="said" role="status"></p></main>`,
     statusBarHtml(windows, `gate on main: ${data.gate}`),
     `<script type="application/json" id="data">${jsonForScript(data)}</script><script>${pageScript()}</script></body></html>`,

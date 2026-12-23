@@ -128,9 +128,28 @@ export function progressBar(decided: number, total: number, width: number): stri
   return "█".repeat(full) + "░".repeat(width - full);
 }
 
+/** The title's words; on a phone they are all of it, so that it stays on one line in the border. */
+export function progressWords(decided: number, total: number): string {
+  return total === 0 ? "your turn ─ nothing needs you" : `your turn ─ ${decided} of ${total} decided`;
+}
+
+/** The title's bar, after its words; empty when nothing needs deciding. */
+export function progressTail(decided: number, total: number): string {
+  return total === 0 ? "" : ` ${progressBar(decided, total, 10)}`;
+}
+
 export function progressTitle(decided: number, total: number): string {
-  if (total === 0) return "your turn ─ nothing needs you";
-  return `your turn ─ ${decided} of ${total} decided ${progressBar(decided, total, 10)}`;
+  return progressWords(decided, total) + progressTail(decided, total);
+}
+
+/** Without a filter, the rule chips show this many until `+N more`. */
+export function firstRules(): number {
+  return 6;
+}
+
+/** The text of the button that shows the other rule chips; empty when there are none. */
+export function moreRulesText(total: number): string {
+  return total > firstRules() ? `+${total - firstRules()} more` : "";
 }
 
 /** The status bar's text at the right. */
@@ -253,7 +272,8 @@ export function drawTurn(page: ReportPage): void {
   const total = data.cases.length;
   const decided = decidedCount(data.cases, choices);
   data.cases.forEach((_, i) => drawCase(page, i));
-  putText(doc, "turn-title", progressTitle(decided, total));
+  putText(doc, "turn-words", progressWords(decided, total));
+  putText(doc, "turn-bar", progressTail(decided, total));
   const status = doc.querySelector(".status-text");
   if (status !== null) status.textContent = decidedText(decided, total);
   const command = commandText(requeueIds(data.cases, choices));
@@ -344,6 +364,13 @@ export function filterBy(page: ReportPage, part: "rule" | "hour", value: string 
   if (value === undefined || filter[part] === value) delete filter[part];
   else filter[part] = value;
   drawMerged(page);
+}
+
+/** `+N more`: every rule chip shows, and the focus goes to the first one that was hidden. */
+export function showAllRules(page: ReportPage): void {
+  page.doc.getElementById("rules")?.setAttribute("data-all", "yes");
+  putHidden(page.doc, "rules-more", true);
+  page.doc.getElementById(`rule-${firstRules()}`)?.focus();
 }
 
 export function clearFilter(page: ReportPage): void {
@@ -439,6 +466,7 @@ export function wireMerged(page: ReportPage): void {
   data.rules.forEach((rule, i) => doc.getElementById(`rule-${i}`)?.addEventListener("click", () => filterBy(page, "rule", rule)));
   data.hours.forEach((hour, i) => doc.getElementById(`hour-${i}`)?.addEventListener("click", () => filterBy(page, "hour", hour)));
   doc.getElementById("clear")?.addEventListener("click", () => clearFilter(page));
+  doc.getElementById("rules-more")?.addEventListener("click", () => showAllRules(page));
   doc.getElementById("show-all")?.addEventListener("click", () => {
     page.filter.all = true;
     drawMerged(page);
@@ -475,7 +503,11 @@ export const REPORT_PAGE_FUNCTIONS = [
   saveChoices,
   decidedCount,
   progressBar,
+  progressWords,
+  progressTail,
   progressTitle,
+  firstRules,
+  moreRulesText,
   decidedText,
   requeueIds,
   commandText,
@@ -499,6 +531,7 @@ export const REPORT_PAGE_FUNCTIONS = [
   selectCommand,
   copyCommand,
   filterBy,
+  showAllRules,
   clearFilter,
   focusedCase,
   moveCase,

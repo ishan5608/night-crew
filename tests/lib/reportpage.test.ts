@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { templateWords } from "../../src/agents/reporter.js";
 import { renderHtml } from "../../src/agents/reporthtml.js";
 import {
-  choicesOf, commandText, countText, decidedText, handoverEnd, handoverWords, mergedMatches, nextOpen, prOf, progressBar, progressTitle, readChoices,
+  choicesOf, commandText, countText, decidedText, firstRules, handoverEnd, handoverWords, mergedMatches, moreRulesText, nextOpen, prOf, progressBar,
+  progressTail, progressTitle, progressWords, readChoices,
   reportAction, requeueIds, saveChoices, shownRows, startReport, storageKey, storageOf, type CaseRow, type Filter, type MergedRow,
 } from "../../src/lib/reportpage.js";
 import { caseFacts, fixtureFacts } from "../fixtures/report.js";
@@ -51,6 +52,9 @@ describe("choices and the handover", () => {
 
   it("has nothing to decide on a quiet night", () => {
     expect(progressTitle(0, 0)).toBe("your turn ─ nothing needs you");
+    expect(progressWords(3, 5)).toBe("your turn ─ 3 of 5 decided");
+    expect(progressTail(3, 5)).toBe(" ██████░░░░");
+    expect(progressTail(0, 0)).toBe("");
     expect(decidedText(0, 0)).toBe("nothing to decide");
     expect(handoverEnd(0, 0)).toBe("Nothing needs you. Go get a coffee.");
     expect(nextOpen([], {}, 0)).toBe(-1);
@@ -245,10 +249,12 @@ function browser(html: string, opts: BrowserOptions = {}) {
     fire(`choice-${i}-${n}`, "change");
   };
   const text = (id: string): string => get(id).textContent;
+  /** The panel's title: its words, then the bar that a phone leaves out. */
+  const title = (): string => text("turn-words") + text("turn-bar");
   const open = (): number[] => [...ids].filter(([id, el]) => id.startsWith("case-body-") && !el.hidden).map(([id]) => Number(id.slice(10)));
   const shown = (): number[] => [...ids].filter(([id, el]) => /^m-\d+$/.test(id) && !el.hidden).map(([id]) => Number(id.slice(2)));
   const start = (): void => startReport(document as unknown as Document, window as unknown as Window);
-  return { document, window, root, get, text, press, fire, choose, open, shown, start, saved, copied, timers, selected, links, statusText, owner };
+  return { document, window, root, get, text, title, press, fire, choose, open, shown, start, saved, copied, timers, selected, links, statusText, owner };
 }
 
 const caseHtml = (): string => {
@@ -268,7 +274,7 @@ describe("startReport", () => {
     const b = started();
     expect(b.open()).toEqual([0]);
     expect(b.get("case-head-1").attributes["aria-expanded"]).toBe("false");
-    expect(b.text("turn-title")).toBe("your turn ─ 0 of 4 decided ░░░░░░░░░░");
+    expect(b.title()).toBe("your turn ─ 0 of 4 decided ░░░░░░░░░░");
     expect(b.statusText.textContent).toBe("0 of 4 decided");
     expect(b.root.attributes["data-js"]).toBe("yes");
     expect(b.get("merged-all").open).toBe(true);
@@ -284,7 +290,7 @@ describe("startReport", () => {
     expect(b.open()).toEqual([1]);
     expect(b.owner.activeElement?.id).toBe("case-head-1");
     expect(b.get("undo-0").hidden).toBe(false);
-    expect(b.text("turn-title")).toBe("your turn ─ 1 of 4 decided ███░░░░░░░");
+    expect(b.title()).toBe("your turn ─ 1 of 4 decided ███░░░░░░░");
     expect(b.statusText.textContent).toBe("1 of 4 decided");
     expect(b.text("handover-words")).toBe("Put the old name back: NC-100.");
     expect(b.get("handover-cmd").hidden).toBe(true);
@@ -303,7 +309,7 @@ describe("startReport", () => {
     expect(b.text("handover-words")).toBe("By hand: NC-005. Release as a breaking change: NC-100.");
     expect(b.text("handover-end")).toBe("All decided. Go get a coffee.");
     expect(b.owner.activeElement?.id).toBe("handover");
-    expect(b.text("turn-title")).toBe("your turn ─ 4 of 4 decided ██████████");
+    expect(b.title()).toBe("your turn ─ 4 of 4 decided ██████████");
   });
 
   it("takes a choice back with Undo", () => {
@@ -335,7 +341,7 @@ describe("startReport", () => {
     expect(b.open()).toEqual([0]);
     b.choose(0, 0);
     expect(b.text("case-mark-0")).toBe("✓");
-    expect(b.text("turn-title")).toBe("your turn ─ 1 of 4 decided ███░░░░░░░");
+    expect(b.title()).toBe("your turn ─ 1 of 4 decided ███░░░░░░░");
   });
 
   it("opens and closes a row on click", () => {
@@ -487,12 +493,29 @@ describe("keys", () => {
   });
 });
 
+describe("the rule chips", () => {
+  it("shows the first 6 and a button for the rest", () => {
+    expect(firstRules()).toBe(6);
+    expect(moreRulesText(12)).toBe("+6 more");
+    expect(moreRulesText(7)).toBe("+1 more");
+    expect(moreRulesText(6)).toBe("");
+  });
+
+  it("shows every chip on +N more, hides the button and moves the focus to the first chip that was hidden", () => {
+    const b = started();
+    b.fire("rules-more", "click");
+    expect(b.get("rules").attributes["data-all"]).toBe("yes");
+    expect(b.get("rules-more").hidden).toBe(true);
+    expect(b.owner.activeElement?.id).toBe("rule-6");
+  });
+});
+
 describe("the page with nothing to decide, and the page in the file", () => {
   it("draws a quiet night without rows", () => {
     const f = { ...fixtureFacts(), skipped: [], needsPerson: [], open: [] };
     const b = browser(renderHtml(f, templateWords(f)));
     b.start();
-    expect(b.text("turn-title")).toBe("your turn ─ nothing needs you");
+    expect(b.title()).toBe("your turn ─ nothing needs you");
     expect(b.statusText.textContent).toBe("nothing to decide");
     expect(b.press("j")).toBe(true);
     expect(b.owner.activeElement).toBeNull();
@@ -513,7 +536,7 @@ describe("the page with nothing to decide, and the page in the file", () => {
     runInNewContext(script, { document: inPage.document, window: inPage.window, JSON });
     const direct = started();
     expect(inPage.open()).toEqual(direct.open());
-    expect(inPage.text("turn-title")).toBe(direct.text("turn-title"));
+    expect(inPage.title()).toBe(direct.title());
     inPage.choose(0, 1);
     expect(inPage.text("handover-words")).toBe("Release as a breaking change: NC-100.");
   });

@@ -25,6 +25,16 @@ describe("npm run site", () => {
     expect(readFileSync(join(root, "index.html"), "utf8")).toContain("<title>Night Crew</title>");
   });
 
+  it("takes the video and the code from siteLinks in the config", async () => {
+    writeSite(root);
+    const paths: string[] = [];
+    const loadConfig = (path: string) => (paths.push(path), { siteLinks: { video: "https://v.example/", code: "https://c.example/" } });
+    expect(await siteMain([REPLAY_RUN, "--plug", PLUG_RUN], { root, env: {}, out: (l) => lines.push(l), loadConfig })).toBe(0);
+    expect(paths).toEqual([join(root, "config", "crew.config.json")]);
+    const html = readFileSync(join(root, "index.html"), "utf8");
+    expect(html).toContain('<a href="https://v.example/">5:video</a><a href="https://c.example/">6:code</a>');
+  });
+
   it("fails with a clear message when a run folder or its replay is missing", async () => {
     expect(await site([REPLAY_RUN, "--plug", PLUG_RUN])).toBe(2);
     expect(lines.at(-1)).toMatch(/^Could not write the site: there is no run folder .*2026-12-20-2300\.$/);

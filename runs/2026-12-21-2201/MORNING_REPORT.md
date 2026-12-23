@@ -1,5 +1,5 @@
 # Night Crew morning report · night of Dec 21 to 22
-Ran 22:01 to 05:01 (7 h 0 min) · no restarts · spent $7.02 of $40.00 (Tirion's estimate, covered by the Claude plan) · written again on Dec 23, 03:01 from the same log
+Ran 22:01 to 05:01 (7 h 0 min) · no restarts · spent $7.02 of $40.00 (Tirion's estimate, covered by the Claude plan) · written again on Dec 23, 05:29 from the same log
 
 ## Headline
 Good morning. While you slept, the crew merged 44 fixes and took SonarQube from 260 open issues to 187. The gate on main is green.
@@ -70,50 +70,50 @@ and 4 more rules
 
 | Item | What changed | PR | Tries |
 | --- | --- | --- | --- |
-| NC-038 | Replaced dict() call with a dictionary literal in update_wrapper in boltons/funcutils.py. | [#95](https://github.com/ishan5608/boltons-nightcrew/pull/95) | 1 |
-| NC-040 | Removed two redundant trailing return statements in FunctionBuilder.\_\_init\_\_ and remove_arg. | [#96](https://github.com/ishan5608/boltons-nightcrew/pull/96) | 1 |
-| NC-013 | Renamed parameter E to other in OrderedMultiDict.update and two helpers. | [#97](https://github.com/ishan5608/boltons-nightcrew/pull/97) | 1 |
-| NC-042 | Replaced list comprehensions inside tuple() calls with generator expressions in boltons/funcutils.py. | [#98](https://github.com/ishan5608/boltons-nightcrew/pull/98) | 1 |
+| NC-038 | Replaced dict() with literal in update_wrapper in boltons/funcutils.py. | [#95](https://github.com/ishan5608/boltons-nightcrew/pull/95) | 1 |
+| NC-040 | Removed redundant returns in FunctionBuilder.\_\_init\_\_ and FunctionBuilder.remove_arg. | [#96](https://github.com/ishan5608/boltons-nightcrew/pull/96) | 1 |
+| NC-013 | Renamed parameter E to other in OrderedMultiDict.update and helpers. | [#97](https://github.com/ishan5608/boltons-nightcrew/pull/97) | 1 |
+| NC-042 | Passed generator expressions to tuple() in get_arg_names and remove_arg. | [#98](https://github.com/ishan5608/boltons-nightcrew/pull/98) | 1 |
 | NC-014 | Removed redundant return at end of OrderedMultiDict.update in boltons/dictutils.py. | [#99](https://github.com/ishan5608/boltons-nightcrew/pull/99) | 1 |
 | NC-043 | Removed try/except re-raise clause from FunctionBuilder._compile in boltons/funcutils.py. | [#100](https://github.com/ishan5608/boltons-nightcrew/pull/100) | 1 |
-| NC-008 | Removed five redundant trailing return statements in boltons/debugutils.py functions. | [#103](https://github.com/ishan5608/boltons-nightcrew/pull/103) | 1 |
-| NC-074 | Replaced unused step local variable with _ in BarrelList.\_\_setitem\_\_ in boltons/listutils.py. | [#105](https://github.com/ishan5608/boltons-nightcrew/pull/105) | 1 |
-| NC-079 | Replaced dict() calls with dict literals in namedtuple and namedlist in boltons/namedutils.py. | [#106](https://github.com/ishan5608/boltons-nightcrew/pull/106) | 1 |
+| NC-008 | Removed five redundant trailing returns across multiple functions in boltons/debugutils.py. | [#103](https://github.com/ishan5608/boltons-nightcrew/pull/103) | 1 |
+| NC-074 | Replaced unused variable step with _ in BarrelList.\_\_setitem\_\_. | [#105](https://github.com/ishan5608/boltons-nightcrew/pull/105) | 1 |
+| NC-079 | Replaced dict() calls with dictionary literals in namedtuple and namedlist. | [#106](https://github.com/ishan5608/boltons-nightcrew/pull/106) | 1 |
 | NC-095 | Removed redundant bare return at end of Stats.clear_cache in boltons/statsutils.py. | [#107](https://github.com/ishan5608/boltons-nightcrew/pull/107) | 1 |
-| NC-100 | Removed redundant bare return at end of iter_splitlines in boltons/strutils.py. | [#108](https://github.com/ishan5608/boltons-nightcrew/pull/108) | 1 |
+| NC-100 | Removed redundant bare return from iter_splitlines generator in boltons/strutils.py. | [#108](https://github.com/ishan5608/boltons-nightcrew/pull/108) | 1 |
 | NC-108 | Removed redundant trailing return at end of Table._fill in boltons/tableutils.py. | [#110](https://github.com/ishan5608/boltons-nightcrew/pull/110) | 1 |
-| NC-113 | Updated _DeferredLine.\_\_ne\_\_ to use standard != operator instead of inverted ==. | [#111](https://github.com/ishan5608/boltons-nightcrew/pull/111) | 1 |
-| NC-114 | Removed redundant return statements in ContextualCallpoint context/local helper methods. | [#113](https://github.com/ishan5608/boltons-nightcrew/pull/113) | 1 |
+| NC-113 | Updated _DeferredLine.\_\_ne\_\_ to compare directly using != operator. | [#111](https://github.com/ishan5608/boltons-nightcrew/pull/111) | 1 |
+| NC-114 | Removed redundant returns from _populate_context_lines and _populate_local_reprs in boltons/tbutils.py. | [#113](https://github.com/ishan5608/boltons-nightcrew/pull/113) | 1 |
 | NC-123 | Removed redundant bare return at end of register_scheme in boltons/urlutils.py. | [#114](https://github.com/ishan5608/boltons-nightcrew/pull/114) | 1 |
-| NC-003 | Removed three redundant return statements in _print_ll, \_\_setitem\_\_, update in boltons/cacheutils.py. | [#115](https://github.com/ishan5608/boltons-nightcrew/pull/115) | 1 |
-| NC-131 | Replaced negated equality check with != operator in URL.\_\_eq\_\_ in boltons/urlutils.py. | [#117](https://github.com/ishan5608/boltons-nightcrew/pull/117) | 1 |
-| NC-133 | Replaced list comprehensions with generator expressions in tuple() in boltons/urlutils.py. | [#118](https://github.com/ishan5608/boltons-nightcrew/pull/118) | 1 |
-| NC-134 | Removed redundant return statements from path setter and normalize() in boltons/urlutils.py. | [#119](https://github.com/ishan5608/boltons-nightcrew/pull/119) | 1 |
-| NC-136 | Replaced string slice equality checks with startswith calls in URL.to_text. | [#120](https://github.com/ishan5608/boltons-nightcrew/pull/120) | 1 |
-| NC-153 | Renamed E parameter to e in _update_from_omd in boltons/urlutils.py. | [#121](https://github.com/ishan5608/boltons-nightcrew/pull/121) | 1 |
+| NC-003 | Removed redundant returns from _print_ll, \_\_setitem\_\_, and update in boltons/cacheutils.py. | [#115](https://github.com/ishan5608/boltons-nightcrew/pull/115) | 1 |
+| NC-131 | Used != operator instead of not == in URL.\_\_eq\_\_. | [#117](https://github.com/ishan5608/boltons-nightcrew/pull/117) | 1 |
+| NC-133 | Passed generator expressions to tuple() in URL.\_\_init\_\_ and path setter. | [#118](https://github.com/ishan5608/boltons-nightcrew/pull/118) | 1 |
+| NC-134 | Removed redundant returns in path setter and normalize() in boltons/urlutils.py. | [#119](https://github.com/ishan5608/boltons-nightcrew/pull/119) | 1 |
+| NC-136 | Replaced string slicing checks with startswith calls in URL.to_text. | [#120](https://github.com/ishan5608/boltons-nightcrew/pull/120) | 1 |
+| NC-153 | Renamed parameter E to e in _update_from_omd in boltons/urlutils.py. | [#121](https://github.com/ishan5608/boltons-nightcrew/pull/121) | 1 |
 | NC-004 | Renamed parameter E to other_map in LRI.update in boltons/cacheutils.py. | [#122](https://github.com/ishan5608/boltons-nightcrew/pull/122) | 1 |
-| NC-012 | Removed redundant return statement from deprecate_module_member in boltons/deprutils.py. | [#123](https://github.com/ishan5608/boltons-nightcrew/pull/123) | 1 |
-| NC-006 | Removed redundant return statement at end of ThresholdCounter.add in boltons/cacheutils.py. | [#124](https://github.com/ishan5608/boltons-nightcrew/pull/124) | 1 |
-| NC-028 | Removed five redundant trailing return statements across functions in boltons/fileutils.py. | [#125](https://github.com/ishan5608/boltons-nightcrew/pull/125) | 1 |
-| NC-007 | Replaced unused loop index i with _ in ThresholdCounter.update in boltons/cacheutils.py. | [#126](https://github.com/ishan5608/boltons-nightcrew/pull/126) | 1 |
+| NC-012 | Removed redundant return at end of deprecate_module_member in boltons/deprutils.py. | [#123](https://github.com/ishan5608/boltons-nightcrew/pull/123) | 1 |
+| NC-006 | Removed redundant return at end of ThresholdCounter.add in boltons/cacheutils.py. | [#124](https://github.com/ishan5608/boltons-nightcrew/pull/124) | 1 |
+| NC-028 | Removed five redundant trailing returns across functions in boltons/fileutils.py. | [#125](https://github.com/ishan5608/boltons-nightcrew/pull/125) | 1 |
+| NC-007 | Replaced unused loop index i with _ in ThresholdCounter.update. | [#126](https://github.com/ishan5608/boltons-nightcrew/pull/126) | 1 |
 | NC-030 | Removed redundant trailing returns from six functions in boltons/fileutils.py. | [#127](https://github.com/ishan5608/boltons-nightcrew/pull/127) | 1 |
-| NC-045 | Replaced list comprehensions with generator expressions in MultiFileReader.\_\_init\_\_ in boltons/ioutils.py. | [#128](https://github.com/ishan5608/boltons-nightcrew/pull/128) | 1 |
-| NC-055 | Removed redundant return statement from GUIDerator.reseed in boltons/iterutils.py. | [#129](https://github.com/ishan5608/boltons-nightcrew/pull/129) | 1 |
-| NC-071 | Removed redundant trailing return at end of _main in boltons/jsonutils.py. | [#130](https://github.com/ishan5608/boltons-nightcrew/pull/130) | 1 |
-| NC-058 | Replaced loop with yield from iterator in lstrip_iter in boltons/iterutils.py. | [#131](https://github.com/ishan5608/boltons-nightcrew/pull/131) | 1 |
-| NC-081 | Replaced unused local variable count with _ in _cull in boltons/queueutils.py. | [#132](https://github.com/ishan5608/boltons-nightcrew/pull/132) | 1 |
-| NC-059 | Replaced dict() list call with [] literal in rstrip_iter in boltons/iterutils.py. | [#133](https://github.com/ishan5608/boltons-nightcrew/pull/133) | 1 |
-| NC-060 | Removed redundant trailing return statement in unique_iter in boltons/iterutils.py. | [#134](https://github.com/ishan5608/boltons-nightcrew/pull/134) | 1 |
-| NC-082 | Replaced inverted in operator check with not in in _ComplementSet.\_\_contains\_\_. | [#135](https://github.com/ishan5608/boltons-nightcrew/pull/135) | 1 |
-| NC-089 | Removed four redundant return statements from BufferedSocket methods in boltons/socketutils.py. | [#136](https://github.com/ishan5608/boltons-nightcrew/pull/136) | 1 |
-| NC-085 | Replaced dict() constructor call with {} literal in IndexedSet.\_\_init\_\_ in boltons/setutils.py. | [#138](https://github.com/ishan5608/boltons-nightcrew/pull/138) | 1 |
-| NC-086 | Removed redundant trailing returns from iter_intersection and iter_difference in boltons/setutils.py. | [#139](https://github.com/ishan5608/boltons-nightcrew/pull/139) | 1 |
-| NC-090 | Combined nested with statements into single with statement in BufferedSocket methods. | [#140](https://github.com/ishan5608/boltons-nightcrew/pull/140) | 1 |
-| NC-117 | Replaced unused local variable bbound with underscore in decimal_relative_time in boltons/timeutils.py. | [#141](https://github.com/ishan5608/boltons-nightcrew/pull/141) | 1 |
-| NC-154 | Replaced directory loop in iter_find_files with yield from in boltons/fileutils.py. | [#142](https://github.com/ishan5608/boltons-nightcrew/pull/142) | 1 |
+| NC-045 | Changed list comprehensions to generator expressions in MultiFileReader.\_\_init\_\_. | [#128](https://github.com/ishan5608/boltons-nightcrew/pull/128) | 1 |
+| NC-055 | Removed redundant return at end of GUIDerator.reseed in boltons/iterutils.py. | [#129](https://github.com/ishan5608/boltons-nightcrew/pull/129) | 1 |
+| NC-071 | Removed redundant trailing return at line 302 of _main. | [#130](https://github.com/ishan5608/boltons-nightcrew/pull/130) | 1 |
+| NC-058 | Replaced for loop with yield from iterator in lstrip_iter. | [#131](https://github.com/ishan5608/boltons-nightcrew/pull/131) | 1 |
+| NC-081 | Replaced unused local variable count with _ in _cull. | [#132](https://github.com/ishan5608/boltons-nightcrew/pull/132) | 1 |
+| NC-059 | Replaced list() constructor call with literal [] in rstrip_iter. | [#133](https://github.com/ishan5608/boltons-nightcrew/pull/133) | 1 |
+| NC-060 | Removed redundant trailing return at line 955 of unique_iter. | [#134](https://github.com/ishan5608/boltons-nightcrew/pull/134) | 1 |
+| NC-082 | Used not in operator instead of not in _ComplementSet.\_\_contains\_\_. | [#135](https://github.com/ishan5608/boltons-nightcrew/pull/135) | 1 |
+| NC-089 | Removed four redundant trailing returns from BufferedSocket methods in boltons/socketutils.py. | [#136](https://github.com/ishan5608/boltons-nightcrew/pull/136) | 1 |
+| NC-085 | Replaced dict() constructor call with literal {} in IndexedSet.\_\_init\_\_. | [#138](https://github.com/ishan5608/boltons-nightcrew/pull/138) | 1 |
+| NC-086 | Removed redundant trailing returns from iter_intersection and iter_difference. | [#139](https://github.com/ishan5608/boltons-nightcrew/pull/139) | 1 |
+| NC-090 | Combined nested with lock statements into a single with statement. | [#140](https://github.com/ishan5608/boltons-nightcrew/pull/140) | 1 |
+| NC-117 | Replaced unused variable bbound with underscore in decimal_relative_time. | [#141](https://github.com/ishan5608/boltons-nightcrew/pull/141) | 1 |
+| NC-154 | Replaced directory loop in iter_find_files with yield from _iter_matching. | [#142](https://github.com/ishan5608/boltons-nightcrew/pull/142) | 1 |
 | NC-118 | Removed redundant trailing return at end of daterange() in boltons/timeutils.py. | [#143](https://github.com/ishan5608/boltons-nightcrew/pull/143) | 1 |
-| NC-156 | Replaced for loop with yield from _split_groups in split_iter in boltons/iterutils.py. | [#144](https://github.com/ishan5608/boltons-nightcrew/pull/144) | 1 |
-| NC-157 | Replaced for loop with yield from in _reverse_raw_lines in boltons/jsonutils.py. | [#145](https://github.com/ishan5608/boltons-nightcrew/pull/145) | 1 |
+| NC-156 | Replaced for loop in split_iter with yield from _split_groups. | [#144](https://github.com/ishan5608/boltons-nightcrew/pull/144) | 1 |
+| NC-157 | Replaced for loop in _reverse_raw_lines with yield from. | [#145](https://github.com/ishan5608/boltons-nightcrew/pull/145) | 1 |
 
 </details>
 

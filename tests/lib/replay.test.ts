@@ -190,6 +190,23 @@ describe("replayHtml", () => {
     expect(html).toContain("@container now (min-width:70ch){#pipeline{font-size:1.2rem}}");
   });
 
+  it("has room for the item's trace between the result and the counters, empty in the last picture and none on small screens", () => {
+    const html = page();
+    const trace = Array.from({ length: 12 }, (_, i) => `<li id="trace-${i}" hidden></li>`).join("");
+    expect(html).toContain(`<p id="now-result" class="clamp"></p><ol id="trace" aria-label="This item's last steps, newest first">${trace}</ol><dl class="counters">`);
+    expect(html).toContain("#trace{flex:1;min-height:0;display:flex;flex-flow:column-reverse wrap;align-content:flex-start;overflow:hidden;color:#7D99AA}");
+    expect(html).toContain("@media(max-height:600px){#trace{display:none}}");
+    expect(html).toMatch(/@media\(max-width:800px\)\{[^\n]*\n[^\n]*#now\{min-height:21rem\}#trace\{display:none\}/);
+  });
+
+  it("starts the playhead under the sky's legend, the found lines at the top, and keeps the buttons left with speeds and keys at the right", () => {
+    const html = page();
+    expect(html).toContain("#playhead{position:absolute;top:1.9rem;bottom:0;");
+    expect(html).toContain("#log[data-find=yes] #rows{justify-content:flex-end}");
+    expect(html).toContain(".controls{grid-area:keys;display:flex;align-items:center;justify-content:flex-start;gap:.4rem;white-space:nowrap}.speeds{margin-left:auto}");
+    expect(html).toMatch(/<fieldset class="speeds"[^\n]*<\/fieldset><button type="button" id="keys">Keys <kbd>\[\?\]<\/kbd><\/button><\/div>/);
+  });
+
   it("finds the shell one folder above reportBaseUrl", () => {
     expect(homeOf("https://o.example/night-crew/runs")).toBe("https://o.example/night-crew/");
     expect(homeOf("https://o.example/night-crew/runs//")).toBe("https://o.example/night-crew/");

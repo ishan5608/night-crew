@@ -6,7 +6,10 @@
  * A command's output is rows of text parts, each with a role that says how it looks; a part with `run` runs a command
  * when clicked, one with `href` opens a page. Texts always go in with `textContent`.
  */
-import type { ReplayEvent, ReplayItem } from "./replaypage.js";
+import { traceText, type ReplayEvent, type ReplayItem } from "./replaypage.js";
+
+// The replay's own function, so that `show` and the replay's `now` tell an item's steps in the same words.
+export { traceText };
 
 export type Role = "plain" | "quiet" | "good" | "wait" | "broke" | "link" | "command";
 
@@ -18,6 +21,8 @@ export interface Part {
   href?: string;
   /** `big` is 28px, `large` 18px. */
   size?: "big" | "large";
+  /** On the first part of a row: from 800px on, the row stays on one line, cut with an ellipsis, its whole text in `title`. */
+  cut?: boolean;
 }
 
 export type Row = Part[];
@@ -25,6 +30,7 @@ export type Row = Part[];
 export interface ShellLinks {
   replay: string;
   report: string;
+  /** Empty when the config has no address for it. */
   video: string;
   code: string;
   sonar: string;
@@ -253,7 +259,7 @@ export function runCommand(data: ShellData, line: string, session: Session): Res
 export function commandResult(data: ShellData, name: string, args: string[], session: Session): Result {
   switch (name) {
     case "help":
-      return { rows: args[0] === "--short" ? helpShortRows(data) : helpRows(), chips: chipsFor(data, "help") };
+      return { rows: args[0] === "--short" ? helpShortRows() : helpRows(), chips: chipsFor(data, "help") };
     case "about":
       return { rows: aboutRows(), chips: chipsFor(data, "about") };
     case "agents":
@@ -294,6 +300,7 @@ export function unknownResult(data: ShellData, word: string): Result {
 
 export function openResult(data: ShellData, name: string): Result {
   const href = data.links[name as keyof ShellLinks];
+  if (href === "") return { rows: [[part(`This site has no address for the ${name}.`, "quiet")]], chips: chipsFor(data, "open") };
   return { rows: [[part("Opening ", "plain"), part(href, "link", { href })]], chips: chipsFor(data, "open"), open: href };
 }
 
@@ -322,9 +329,21 @@ export function sampleId(data: ShellData): string {
   return data.items.some((i) => i.id === "NC-018") ? "NC-018" : (endedOf(data)[0]?.id ?? data.items[0]?.id ?? "NC-001");
 }
 
-export function helpShortRows(data: ShellData): Row[] {
-  const chips = [`show ${sampleId(data)}`, "agents", "mistakes", "replay", "report", "pull the plug"];
-  return [[part("Type a command, or pick one:", "plain")], chips.flatMap((c, i) => [...(i === 0 ? [] : [part("  ", "plain")]), cmdPart(c)])];
+/** The choices are the row above the prompt, so this only points at them. */
+export function helpShortRows(): Row[] {
+  return [[part("Type a command, or pick one below. ", "plain"), cmdPart("help"), part(" lists them all.", "plain")]];
+}
+
+/** Without JavaScript there is no prompt: links to the pages instead, those with an address. */
+export function noScriptRows(data: ShellData): Row[] {
+  const pages: [string, string][] = [
+    ["the replay", data.links.replay],
+    ["the report", data.links.report],
+    ["the video", data.links.video],
+    ["the code", data.links.code],
+  ];
+  const links = pages.filter(([, href]) => href !== "").flatMap(([text, href], i) => [...(i === 0 ? [] : [part("  ", "plain")]), part(text, "link", { href })]);
+  return [[part("This shell needs JavaScript. Open:", "plain")], links];
 }
 
 /** `44 merged  8 given up  260 → 187 open issues  7 h, nobody watching`. */
@@ -336,8 +355,9 @@ export function skyHeadline(data: ShellData): Row {
   return [part(`${merged} merged`, "good"), part(`  ${ended.length - merged} given up`, "wait"), ...open, part(hours, "quiet")];
 }
 
-export function skyHint(): string {
-  return "Every star is a pull request that merged. Point at one.";
+/** `touch`: the main pointer is a finger. */
+export function skyHint(touch = false): string {
+  return `Every star is a pull request that merged. ${touch ? "Tap" : "Point at"} one.`;
 }
 
 // ---- agents, tools, mistakes ----
@@ -416,13 +436,6 @@ export function findItem(data: ShellData, arg: string): ReplayItem | undefined {
   const digits = text.startsWith("NC-") ? text.slice(3) : text.replace("NC", "");
   const id = digits !== "" && Number.isInteger(Number(digits)) ? `NC-${digits.padStart(3, "0")}` : text;
   return data.items.find((i) => i.id === id);
-}
-
-/** An event in a few words: `wrote the plan`, `opened PR #128, waiting for the checks`. */
-export function traceText(e: ReplayEvent, id: string): string {
-  const text = e.text.replace(` for ${id}`, "").replace(` (${id})`, "").replace(` that ${id} is`, " it is").replaceAll(id, "it");
-  const first = text.split(" ")[0] ?? "";
-  return ["Tirion", "SonarQube"].includes(first) ? text : text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 export function resultRow(data: ShellData, item: ReplayItem): Row {
@@ -608,9 +621,11 @@ export function historyStep(history: string[], at: number, step: number): number
 
 // ---- pull the plug ----
 
+/** A line of the plug run: in slate and on one line, except `resume`, which may wrap and stands out. */
 export function plugRow(line: PlugLine): Row {
-  const role: Role = line.event === "resume" ? "good" : "plain";
-  return [part(line.time, "quiet"), part(`  ${line.agent.padEnd(10)}  ${line.item.padEnd(6)}  `, "plain"), part(line.text, role)];
+  const resume = line.event === "resume";
+  const who = part(`  ${line.agent.padEnd(10)}  ${line.item.padEnd(6)}  `, resume ? "plain" : "quiet");
+  return [part(line.time, "quiet", resume ? {} : { cut: true }), who, part(line.text, resume ? "good" : "quiet")];
 }
 
 export interface Scene {
@@ -646,6 +661,8 @@ export interface Shell {
   session: Session;
   /** `prefers-reduced-motion`. */
   calm: boolean;
+  /** The main pointer is a finger. */
+  touch?: boolean;
   /** Where Up and Down are in the history, and the line typed before. */
   at: number;
   draft: string;
@@ -675,7 +692,9 @@ export function partElement(doc: Document, p: Part): HTMLElement {
 
 export function rowElement(doc: Document, row: Row): HTMLElement {
   const p = doc.createElement("p");
-  p.className = "row";
+  const cut = row[0]?.cut === true;
+  p.className = cut ? "row cut" : "row";
+  if (cut) p.setAttribute("title", rowText(row));
   p.append(...row.map((x) => partElement(doc, x)));
   return p;
 }
@@ -911,7 +930,7 @@ export function marksOf(shell: Shell): HTMLElement[] {
 export function pointAt(shell: Shell, mark: HTMLElement | null): void {
   const item = shell.data.items.find((i) => i.id === mark?.dataset.item);
   const info = shell.doc.getElementById("sky-info");
-  if (info !== null) info.textContent = item === undefined ? skyHint() : markLine(shell.data, item);
+  if (info !== null) info.textContent = item === undefined ? skyHint(shell.touch === true) : markLine(shell.data, item);
 }
 
 /** Arrow keys from star to star while the sky has the focus. */
@@ -974,7 +993,7 @@ export function revealStars(shell: Shell): void {
 
 export function startShell(doc: Document, win: Window): Shell {
   const data = JSON.parse(doc.getElementById("data")?.textContent ?? "") as ShellData;
-  const shell: Shell = { doc, win, data, session: { history: [] }, calm: win.matchMedia("(prefers-reduced-motion: reduce)").matches, at: 0, draft: "", sky: doc.getElementById("sky-block") };
+  const shell: Shell = { doc, win, data, session: { history: [] }, calm: win.matchMedia("(prefers-reduced-motion: reduce)").matches, touch: win.matchMedia("(pointer: coarse)").matches, at: 0, draft: "", sky: doc.getElementById("sky-block") };
   const input = inputOf(shell);
   input.addEventListener("keydown", (e) => promptKey(shell, e));
   for (const type of ["input", "select", "keyup", "click"]) input.addEventListener(type, () => drawPrompt(shell));
@@ -983,12 +1002,14 @@ export function startShell(doc: Document, win: Window): Shell {
     const run = (e.target as HTMLElement | null)?.closest?.("[data-run]")?.getAttribute("data-run");
     if (run !== null && run !== undefined) submit(shell, run);
   });
+  doc.documentElement.setAttribute("data-js", "yes");
   wireSky(shell);
   revealStars(shell);
   setChips(shell, chipsFor(data, ""));
   drawPrompt(shell);
-  // On a phone the keyboard would cover the page: the chips are the way in there.
-  if (!win.matchMedia("(pointer: coarse)").matches) input.focus({ preventScroll: true });
+  pointAt(shell, null);
+  // With a finger the keyboard would cover the page: the chips are the way in there.
+  if (shell.touch !== true) input.focus({ preventScroll: true });
   return shell;
 }
 
@@ -1001,7 +1022,7 @@ export function sceneAnswer(line: string): "restart" | "refuse" {
 export const SHELL_FUNCTIONS = [
   part, cmdPart, rowText, clockOf, timeOfDay, endedOf, signOfKind, markLine, agentNames, plural,
   commandList, commandWords, commandOf, jokeFor, editDistance, nearestCommand, wordsOf, runCommand, commandResult, unknownResult, openResult,
-  aboutRows, helpRows, sampleId, helpShortRows, skyHeadline, skyHint,
+  aboutRows, helpRows, sampleId, helpShortRows, noScriptRows, skyHeadline, skyHint,
   countEvents, agentDeeds, agentJobs, agentRows, toolRows, prLink, mistakeRows, historyRows,
   findItem, traceText, resultRow, unknownItemRows, showResult, showChips, listRows,
   logResult, logRow, logPage, chipsFor, argOptions, completions, commonStart, tabComplete, ghostFor, historyStep,

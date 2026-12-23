@@ -10,7 +10,7 @@ import { readEvents, readMetrics } from "./log.js";
 import { mask } from "./mask.js";
 import { mergedBefore, outagesOf } from "./night.js";
 import {
-  clockAt, endedItems, logRows, markText, nowText, PAGE_FUNCTIONS, signOf, stateAt, unbroken,
+  clockAt, endedItems, logRows, markText, nowText, PAGE_FUNCTIONS, signOf, stateAt, traceRows, unbroken,
   type EndedItem, type EndKind, type NightState, type Point, type ReplayData, type ReplayEnd, type ReplayEvent, type ReplayItem,
 } from "./replaypage.js";
 import { trimTrailingSlashes } from "./sonar.js";
@@ -347,27 +347,29 @@ header{grid-area:head;display:flex;justify-content:space-between;align-items:cen
 #pipeline li{color:${T.slate}}#pipeline [data-state=done]>span{color:${T.cyan}}#pipeline [data-state=running]{color:${T.text}}#pipeline [data-state=running]>span{color:${T.cyan}}#pipeline [data-state=failed]{color:${T.amber}}
 #try{margin-left:1rem;color:${T.amber}}
 .said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#trace{flex:1;min-height:0;display:flex;flex-flow:column-reverse wrap;align-content:flex-start;overflow:hidden;color:${T.slate}}#trace li{width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-height:600px){#trace{display:none}}
 .counters{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:.8rem;margin-top:auto}.counters div{display:flex;flex-direction:column-reverse}
 .counters dd{font-size:1.87rem;font-weight:700;line-height:1.2}.counters dt{font-size:.87rem}#merged{color:${T.cyan}}#given-up{color:${T.amber}}
 #log{grid-area:log;display:flex;flex-direction:column;gap:.3rem;line-height:1.35}
 #rows{position:relative;flex:1;min-height:0;display:flex;flex-flow:column-reverse wrap;align-content:flex-start;overflow:hidden}#rows li{width:100%}
 #rows button{display:grid;grid-template-columns:5ch 10ch 1ch minmax(0,1fr);gap:.6ch;width:100%;padding:.05rem .2rem;border:0;text-align:left;background:none}
 #rows button:hover,#rows [data-chosen=yes] button{background:${T.raised}}#rows [data-chosen=yes] .when{color:${T.cyan}}.when{color:${T.slate}}.agent-name{color:${T.blue}}
-.sign{color:${T.amber}}[data-sign="●"] .sign{color:${T.cyan}}#log[data-find=yes] .clamp{-webkit-line-clamp:1}
+.sign{color:${T.amber}}[data-sign="●"] .sign{color:${T.cyan}}#log[data-find=yes] .clamp{-webkit-line-clamp:1}#log[data-find=yes] #rows{justify-content:flex-end}
 #find-box{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.2rem .5rem}#find-box>span{color:${T.cyan}}#find-count{grid-column:1/-1;color:${T.slate}}
 #sky{grid-area:sky;padding:0;cursor:crosshair;touch-action:pan-y;user-select:none}#sky:has(#seek:focus-visible){outline:2px solid ${T.cyan};outline-offset:1px}
 #told{position:absolute;top:.55rem;left:.8rem;right:.8rem;line-height:1.3;pointer-events:none}#sky-info,#legend{width:fit-content;max-width:100%;background:${T.panel}}#sky-info{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #legend{display:flex;gap:1.5rem;color:${T.slate}}#legend i{font-style:normal;color:${T.amber}}#legend i.star{color:${T.cyan}}
 #plot{position:absolute;inset:0 1.2rem}#field{position:absolute;inset:2rem 0 1.6rem}
-#playhead{position:absolute;top:0;bottom:0;left:100%;width:2px;margin-left:-1px;background:${T.cyan};pointer-events:none}
+#playhead{position:absolute;top:1.9rem;bottom:0;left:100%;width:2px;margin-left:-1px;background:${T.cyan};pointer-events:none}
 #seek{position:absolute;inset:auto 0 0;width:100%;height:1.6rem;margin:0;opacity:0;pointer-events:none}
-.controls{grid-area:keys;display:flex;align-items:center;justify-content:space-between;gap:.4rem;white-space:nowrap}#play-text{display:inline-block;min-width:5ch}
+.controls{grid-area:keys;display:flex;align-items:center;justify-content:flex-start;gap:.4rem;white-space:nowrap}.speeds{margin-left:auto}#play-text{display:inline-block;min-width:5ch}
 .speeds{display:flex;align-items:center;gap:.25rem;border:0;color:${T.slate}}.speeds label{position:relative;display:flex;align-items:center;padding:.2rem .4rem;border:1px solid ${T.line};border-radius:2px;color:${T.text};cursor:pointer}
 .speeds input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}.speeds label:has(:checked){border-color:${T.cyan};color:${T.cyan}}.speeds label:has(:focus-visible){outline:2px solid ${T.cyan};outline-offset:1px}
 #keys-box{max-width:min(40rem,calc(100vw - 2rem));padding:1rem 1.2rem;color:${T.text};background:${T.panel};border:1px solid ${T.cyan};border-radius:2px}#keys-box::backdrop{background:${T.night};opacity:.7}
 #keys-box dl{display:grid;grid-template-columns:auto 1fr;gap:.2rem 1.2rem;margin:.6rem 0 1rem}#keys-box dt{color:${T.slate}}
 @media(max-width:800px){html{font-size:15px}main{height:auto;min-height:0;padding:.8rem .8rem calc(40px + .8rem);gap:1.1rem;grid-template:"head" auto "now" auto "sky" 160px "keys" auto "crew" auto "log" auto/minmax(0,1fr)}
-header{flex-direction:column-reverse;align-items:flex-start;gap:.3rem}h1{overflow-wrap:anywhere}#now{min-height:21rem}.clamp{-webkit-line-clamp:4}.counters{grid-template-columns:repeat(2,1fr)}
+header{flex-direction:column-reverse;align-items:flex-start;gap:.3rem}h1{overflow-wrap:anywhere}#now{min-height:21rem}#trace{display:none}.clamp{-webkit-line-clamp:4}.counters{grid-template-columns:repeat(2,1fr)}
 #agents{height:auto;grid-template-rows:none}#agents button{min-height:4.6rem;padding:.3rem .4rem}.does{-webkit-line-clamp:2}
 .controls{flex-wrap:wrap;justify-content:flex-start;gap:.5rem}.controls label{min-height:40px}.speeds{flex-wrap:wrap}
 #rows{flex-wrap:nowrap}#rows li:nth-child(n+9){display:none}#rows button{padding:.3rem .2rem}#sky-info{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}#legend{gap:.8rem;font-size:.87rem}#legend .tip{display:none}
@@ -412,6 +414,8 @@ function nowHtml(state: NightState): string {
   const now = nowText(state);
   const e = escapeHtml;
   const steps = STEPS.map((s, i) => `<li id="step-${i}" data-state="waiting"><span id="sign-${i}" aria-hidden="true">·</span> ${s}<span class="said" id="said-${i}"></span></li>`);
+  // Filled by the page's script for the item at work; the night's last picture has none.
+  const trace = Array.from({ length: traceRows() }, (_, i) => `<li id="trace-${i}" hidden></li>`);
   const counters: [string, string, string][] = [
     ["merged", "merged", String(state.merged)],
     ["issues", "open issues", state.issues === null ? "n/a" : String(state.issues)],
@@ -422,6 +426,7 @@ function nowHtml(state: NightState): string {
     `<div class="top"><span id="now-id">${e(now.id)}</span><a id="now-link" target="_blank" rel="noopener" hidden></a></div>`,
     `<p id="now-finding" class="clamp">${e(now.title)}</p><p id="now-file" class="quiet">${e(now.file)}</p>`,
     `<ol id="pipeline" aria-label="Steps of this item" data-show="no">${steps.join("")}<span id="try"></span></ol><p id="now-result" class="clamp">${e(now.result)}</p>`,
+    `<ol id="trace" aria-label="This item's last steps, newest first">${trace.join("")}</ol>`,
     `<dl class="counters">${counters.map(([id, label, value]) => `<div><dt class="quiet">${label}</dt><dd id="${id}">${value}</dd></div>`).join("")}</dl>`,
   ];
   return panelHtml({ id: "now", title: "now", label: "The item the crew works on now", body: body.join("") });

@@ -99,6 +99,15 @@ describe("gateOf and the small helpers", () => {
     expect(rowsHtml([[{ text: "<i>", role: "quiet" }, { text: "go", role: "command", run: 'show "x"' }, { text: "PR", role: "link", href: "https://x/?a=1&b" }]])).toBe(
       '<p class="row"><span class="r-quiet">&lt;i&gt;</span><button type="button" class="r-command" data-run="show &quot;x&quot;">go</button><a class="r-link" href="https://x/?a=1&amp;b" target="_blank" rel="noopener">PR</a></p>',
     );
+    expect(rowsHtml([[{ text: "00:32", role: "quiet", cut: true }, { text: " a<b", role: "quiet" }]])).toBe(
+      '<p class="row cut" title="00:32 a&lt;b"><span class="r-quiet">00:32</span><span class="r-quiet"> a&lt;b</span></p>',
+    );
+  });
+
+  it("takes the video and the code from the config's siteLinks, and only web addresses", () => {
+    expect(linksOf("r", { video: "https://v.example/", code: "https://c.example/" })).toMatchObject({ video: "https://v.example/", code: "https://c.example/" });
+    expect(linksOf("r")).toMatchObject({ video: "", code: "" });
+    expect(linksOf("r", { video: "", code: "javascript:alert(1)" })).toMatchObject({ video: "", code: "" });
   });
 });
 
@@ -120,6 +129,23 @@ describe("shellHtml", () => {
     expect(html).toContain("gate on main: passed");
     expect(html).toContain("startShell(document, window);");
     expect(html).not.toMatch(/src="http|href="\/\//);
+  });
+
+  it("says only where the choices are with JavaScript, and links the pages without it", () => {
+    const html = shellHtml(readNight(runDir, plugDir, {}, { video: "https://v.example/", code: "https://c.example/" }));
+    expect(html).toContain('<div class="js"><p class="row"><span class="r-plain">Type a command, or pick one below. </span><button type="button" class="r-command" data-run="help">help</button>');
+    expect(html).toContain('<div class="nojs"><p class="row"><span class="r-plain">This shell needs JavaScript. Open:</span></p>');
+    expect(html).toContain('<a class="r-link" href="https://v.example/" target="_blank" rel="noopener">the video</a>');
+    expect(html).toContain("[data-js] .nojs{display:none}");
+    expect(html).toContain('<a href="https://v.example/">5:video</a><a href="https://c.example/">6:code</a>');
+  });
+
+  it("gives the sky the page's whole width, and cuts the plug scene's lines from 800px on", () => {
+    const html = shellHtml(readNight(runDir, plugDir, {}));
+    expect(html).toContain(".block>#sky{max-width:none}");
+    expect(html).toContain("@media(min-width:800px){.row.cut{white-space:pre;overflow:hidden;text-overflow:ellipsis}}");
+    expect(html).not.toContain("5:video");
+    expect(html).not.toContain("6:code");
   });
 
   it("escapes every text from the log", () => {

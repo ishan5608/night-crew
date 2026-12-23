@@ -1,17 +1,26 @@
 /**
  * `npm run site -- <run-id> --plug <run-id>`: write `index.html`, the front page, from `runs/<run-id>` (its replay) and
- * the plug run's log. Reads only those two folders, never `state/`.
+ * the plug run's log, with the video and code links from the config. Reads only those, never `state/`.
  */
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { RUN_ID } from "./agents/reporter.js";
-import { readNight, SHELL_HTML, shellHtml } from "./lib/shell.js";
+import { DEFAULT_CONFIG_PATH, loadConfig, type CrewConfig } from "./lib/config.js";
+import { readNight, SHELL_HTML, shellHtml, type SiteLinks } from "./lib/shell.js";
 import { writeTextAtomic } from "./lib/state.js";
 
 export interface SiteCliDeps {
   root?: string;
   out?: (line: string) => void;
   env?: NodeJS.ProcessEnv;
+  loadConfig?: (path: string) => Partial<Pick<CrewConfig, "siteLinks">>;
+}
+
+/** The video and the code from `siteLinks` in the config, as for the replay and the report; none without a config file. */
+function siteLinksOf(root: string, deps: SiteCliDeps): SiteLinks {
+  const path = resolve(root, DEFAULT_CONFIG_PATH);
+  if (deps.loadConfig === undefined && !existsSync(path)) return {};
+  return (deps.loadConfig ?? loadConfig)(path).siteLinks ?? {};
 }
 
 const USAGE = "usage: npm run site -- <run-id> --plug <run-id>, for example 2026-12-21-2201 --plug 2026-12-23-0032";
@@ -41,7 +50,7 @@ export async function siteMain(argv: readonly string[], deps: SiteCliDeps = {}):
     return 2;
   }
   try {
-    const night = readNight(join(root, "runs", args.runId), join(root, "runs", args.plugId), deps.env ?? process.env);
+    const night = readNight(join(root, "runs", args.runId), join(root, "runs", args.plugId), deps.env ?? process.env, siteLinksOf(root, deps));
     const path = join(root, SHELL_HTML);
     writeTextAtomic(path, shellHtml(night));
     out(`Wrote ${path} (${Math.round(statSync(path).size / 1024)} KB).`);

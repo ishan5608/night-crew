@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { templateWords, type Facts } from "../../src/agents/reporter.js";
-import { casesOf, mergedRows, numbersHtml, renderHtml, reportData, RULE_WORDS, shortText, textHtml } from "../../src/agents/reporthtml.js";
+import {
+  BAR_PER_MERGE, casesOf, findingOf, KIND_WORDS, mergedRows, numbersHtml, renderHtml, reportData, ruleHtml, RULE_WORDS, shortText, textHtml, turnWords,
+} from "../../src/agents/reporthtml.js";
 import { PAGE_CSP } from "../../src/lib/replay.js";
-import { caseFacts, DISPUTED, fixtureFacts } from "../fixtures/report.js";
+import { caseFacts, DISPUTED, fixtureFacts, merged } from "../fixtures/report.js";
 
 const page = (f: Facts, opts: Parameters<typeof renderHtml>[2] = {}): string => renderHtml(f, templateWords(f), opts);
 /** The page's body without its script and data, where the markup is. */
@@ -15,10 +17,12 @@ describe("the top of the page", () => {
     expect(page({ ...fixtureFacts(), dryRun: true })).toContain("· night of Dec 20 to 21 · dry run</span>");
   });
 
-  it("shows the greeting's first sentence large, then the rest of it and one row of numbers without boxes", () => {
+  it("shows the whole greeting as the large lead, then your turn pointing at the first row, and one row of numbers without boxes", () => {
     const html = page(fixtureFacts());
-    expect(html).toContain('<p class="hello">Good morning.</p><p>While you slept, the crew merged 4 fixes');
-    expect(html).toContain("<p><b>Your turn:</b> 1 item needs a person, 1 item didn&#39;t make it, and 1 item is still in flight. Start with the first table.</p>");
+    expect(html).toMatch(/<p class="hello">Good morning\. While you slept, the crew merged 4 fixes[^<]*<\/p><p><b>Your turn:<\/b>/);
+    expect(html).toContain("<p><b>Your turn:</b> 1 item needs a person, 1 item didn&#39;t make it, and 1 item is still in flight. Start with the first one.</p>");
+    expect(turnWords("2 items didn't make it. Start with the first table.")).toBe("2 items didn't make it. Start with the first one.");
+    expect(turnWords("Nothing needs you. Go get a coffee.")).toBe("Nothing needs you. Go get a coffee.");
     expect(numbersHtml(fixtureFacts())).toBe(
       [
         '<span class="num"><b class="cyan">4</b> <span class="quiet">merged</span></span>',
@@ -47,16 +51,30 @@ describe("the top of the page", () => {
 });
 
 describe("your turn", () => {
-  it("has one row per item to decide, in the order of the Markdown report, with mark, id, a short sentence and the PR", () => {
+  it("has one row per item to decide, in the order of the Markdown report, with mark, id, the finding, the kind of case and the PR", () => {
     const f = caseFacts();
     expect(casesOf(f).map((c) => `${c.mark} ${c.f.id} ${c.kind}`)).toEqual(["! NC-100 api", "▲ NC-006 person", "× NC-005 saidno", "× NC-021 dispute"]);
     const html = page(f);
-    expect(html).toContain('<section class="panel" id="turn" aria-label="Your turn"><h2 id="turn-title">your turn ─ 0 of 4 decided ░░░░░░░░░░</h2>');
+    expect(html).toContain(
+      '<section class="panel" id="turn" aria-label="Your turn"><h2 id="turn-title"><span id="turn-words">your turn ─ 0 of 4 decided</span><span class="turn-bar" id="turn-bar"> ░░░░░░░░░░</span></h2>',
+    );
     expect(html).toContain(
       '<li class="case" id="case-0" data-kind="api" data-mark="!" data-decided="no"><div class="case-top"><button type="button" class="case-head" id="case-head-0" aria-expanded="true" aria-controls="case-body-0">' +
-        '<span class="mark" id="case-mark-0">!</span><span class="case-id"><span class="id">NC-100</span></span><span class="short">In <code>boltons/f0.py</code>: slugify removed</span></button>' +
+        '<span class="mark" id="case-mark-0">!</span><span class="case-id"><span class="id">NC-100</span></span><span class="short">Fix number 0 in boltons/f0.py</span><span class="kind quiet">changed the public API</span></button>' +
         '<span class="case-pr"><a href="https://github.com/o/r/pull/90">#90</a></span></div>',
     );
+    const kinds = [...html.matchAll(/<span class="kind quiet">([^<]+)<\/span>/g)].map((m) => m[1]);
+    expect(kinds).toEqual(["changed the public API", "needs a person", "SonarQube said no", "disagreement"]);
+    expect(html).toContain('<span class="id">NC-021</span></span><span class="short">t</span><span class="kind quiet">disagreement</span>');
+    expect(html).not.toContain("Tirion and the Verifier disagree.");
+  });
+
+  it("takes the finding from the title without its file", () => {
+    expect(findingOf('boltons/cacheutils.py:686 Use the opposite operator ("!=") instead.')).toBe('Use the opposite operator ("!=") instead.');
+    expect(findingOf("setup.py Remove this.")).toBe("Remove this.");
+    expect(findingOf("Fix number 0 in boltons/f0.py")).toBe("Fix number 0 in boltons/f0.py");
+    expect(findingOf("t")).toBe("t");
+    expect(KIND_WORDS).toEqual({ dispute: "disagreement", saidno: "SonarQube said no", api: "changed the public API", person: "needs a person" });
   });
 
   it("shows each kind of case with its own two choices, as radio buttons", () => {
@@ -72,7 +90,8 @@ describe("your turn", () => {
       "30 Tirion is right: try again",
       "31 The Verifier is right: leave it",
     ]);
-    expect(html).toContain('<p><span class="quiet">What changed:</span> In <code>boltons/f0.py</code>: slugify removed</p><p><span class="quiet">Why it matters:</span> It passed every test');
+    expect(html).toContain('<div class="case-body" id="case-body-0"><p>In <code>boltons/f0.py</code>: slugify removed</p><p><span class="quiet">Why it matters:</span> It passed every test');
+    expect(html).not.toContain("What changed:");
     expect(html).toContain('<p><span class="quiet">Why:</span> the hash is a cache key, not security; marking it safe is a person&#39;s call</p>');
     expect(html).toContain('<p><span class="quiet">Advice:</span> Review the finding in SonarQube and decide by hand; the crew never marks it safe.</p>');
     expect(html).toContain('<p><span class="quiet">What went wrong:</span> Tests failed twice: the fix changed rounding output</p>');
@@ -92,7 +111,7 @@ describe("your turn", () => {
   it("says that nothing needs you when there is nothing to decide, without rows or handover", () => {
     const f = { ...fixtureFacts(), skipped: [], needsPerson: [], open: [] };
     const html = page(f);
-    expect(html).toContain('<h2 id="turn-title">your turn ─ nothing needs you</h2><p class="coffee">Nothing needs you. Go get a coffee.</p>');
+    expect(html).toContain('<span id="turn-words">your turn ─ nothing needs you</span><span class="turn-bar" id="turn-bar"></span></h2><p class="coffee">Nothing needs you. Go get a coffee.</p>');
     expect(markup(html)).not.toMatch(/class="case"|id="handover"/);
     expect(html).toContain('<span class="status-text">nothing to decide</span>');
   });
@@ -111,15 +130,28 @@ describe("the other panels", () => {
     expect(html).toContain('<span class="agent">builder</span>');
   });
 
-  it("draws an hour as a bar of blocks with the number after it, and links to the replay at that hour when there is one", () => {
+  it("draws an hour as a bar of 4 blocks per merge with the number after it, and links to the replay at that hour when there is one", () => {
     const f = caseFacts();
     const html = page(f, { replay: true });
-    expect(html).toContain('<li><button type="button" class="hour" id="hour-1" aria-pressed="false"><span class="quiet">01h</span> <span class="bar">█████</span> 5</button><a class="replay" href="REPLAY.html#at=01:00&amp;play">replay 01:00</a></li>');
+    expect(html).toContain(
+      '<li><button type="button" class="hour" id="hour-1" aria-pressed="false" aria-label="01h: 5 merged"><span class="quiet">01h</span>' +
+        `<span class="bar" style="--n:5" aria-hidden="true">${"█".repeat(20)}</span><span class="n">5</span></button><a class="replay" href="REPLAY.html#at=01:00&amp;play">replay 01:00</a></li>`,
+    );
+    expect(html).toContain('<ol class="hours" style="--top:5">');
     expect(page(f)).not.toContain("REPLAY.html");
     const busy = { ...f, hours: [{ hour: "03", merged: 80 }, { hour: "04", merged: 1 }, { hour: "05", merged: 0 }] };
-    const bars = [...page(busy).matchAll(/<span class="bar">([^<]+)<\/span> (\d+)/g)].map((m) => `${(m[1] ?? "").length} ${m[2]}`);
-    expect(bars).toEqual(["40 80", "1 1", "1 0"]);
+    const bars = [...page(busy).matchAll(/<span class="bar" style="--n:(\d+)" aria-hidden="true">([^<]+)<\/span>/g)].map((m) => `${m[1]} ${(m[2] ?? "").length}`);
+    expect(bars).toEqual(["80 320", "1 4", "0 1"]);
     expect(page({ ...f, hours: [] })).toContain("No hours recorded.");
+  });
+
+  it("lines the bars, numbers and replay links up at the same columns, and halves the bars on a phone", () => {
+    const html = page(caseFacts(), { replay: true });
+    expect(BAR_PER_MERGE).toBe(4);
+    expect(html).toContain(".hours{--per:4ch}");
+    expect(html).toContain(".hour{display:grid;grid-template-columns:3ch min(calc(var(--top) * var(--per)),calc(100vw - 30ch)) 3ch;");
+    expect(html).toContain(".hour .bar{width:calc(var(--n) / var(--top) * 100%);");
+    expect(html).toMatch(/@media\(max-width:800px\)\{[^}]*\}[^@]*\.hours\{--per:2ch\}/);
   });
 
   it("lists the merged fixes with time, id, what changed, rule and PR, and the rules as buttons with their counts", () => {
@@ -127,10 +159,19 @@ describe("the other panels", () => {
     const html = page(f);
     expect(html).toContain('<h2 id="merged-title">merged (12)</h2>');
     expect(html).toContain("<thead><tr><th>time</th><th>id</th><th>what changed</th><th>rule</th><th>PR</th></tr></thead>");
-    expect(html).toMatch(/<tr id="m-0"><td class="quiet">00:05<\/td><td><span class="id">NC-100<\/span><\/td><td>[^<]+<\/td><td class="quiet">python:S3626<\/td><td><a href="https:\/\/github.com\/o\/r\/pull\/90">#90<\/a><\/td><\/tr>/);
-    expect(html).toContain('<button type="button" class="rule" id="rule-0" aria-pressed="false"><span>python:S117</span> <b>6</b> <span class="quiet">names of parameters and variables</span></button>');
-    expect(html).toContain('<button type="button" class="rule" id="rule-2" aria-pressed="false"><span>python:S1244</span> <b>0</b> <span class="quiet">1 didn&#39;t make it</span></button>');
-    expect(html).toContain('<span>python:S1940</span> <b>0</b> <span class="quiet">a comparison turned around · 1 didn&#39;t make it</span>');
+    expect(html).toMatch(
+      /<tr id="m-0"><td class="quiet c-time">00:05<\/td><td class="c-id"><span class="id">NC-100<\/span><\/td><td class="c-text">[^<]+<\/td><td class="quiet c-rule">python:S3626<\/td><td class="c-pr"><a href="https:\/\/github.com\/o\/r\/pull\/90">#90<\/a><\/td><\/tr>/,
+    );
+    expect(html).toContain(
+      '<button type="button" class="rule" id="rule-0" aria-pressed="false" aria-label="6 names of parameters and variables, python:S117"><b>6</b> names of parameters and variables <span class="rule-id quiet">python:S117</span></button>',
+    );
+    expect(html).toContain(
+      '<button type="button" class="rule" id="rule-2" aria-pressed="false" aria-label="0 python:S1244, 1 didn&#39;t make it" title="1 didn&#39;t make it"><b>0</b> python:S1244</button>',
+    );
+    expect(html).toContain(
+      'aria-label="0 a comparison turned around, python:S1940, 1 didn&#39;t make it" title="1 didn&#39;t make it"><b>0</b> a comparison turned around <span class="rule-id quiet">python:S1940</span>',
+    );
+    expect(html).not.toContain('id="rules-more"');
     expect(html).toContain('<input id="filter-input" type="search"');
     expect(html).toContain('<button type="button" id="show-all" class="js" hidden>Show all 12</button>');
     expect(RULE_WORDS.size).toBe(12);
@@ -172,8 +213,31 @@ describe("the other panels", () => {
   it("shows the rules as plain text when nothing merged but something didn't make it", () => {
     const f = { ...fixtureFacts(), merged: [] };
     const html = markup(page(f));
-    expect(html).toContain('<ul class="rules"><li class="rule">');
+    expect(html).toContain('<ul class="rules" id="rules"><li class="rule"');
     expect(html).not.toContain('class="rule" id="rule-');
+    expect(html).not.toContain('id="rules-more"');
+    expect(ruleHtml({ rule: "python:S1940", merged: 0, skipped: 2 }, 0, false)).toBe(
+      '<li class="rule" title="2 didn&#39;t make it"><b>0</b> a comparison turned around <span class="rule-id quiet">python:S1940</span><span class="said">, 2 didn&#39;t make it</span></li>',
+    );
+  });
+
+  it("flows the rule chips in rows, shows the first 6 and +N more for the rest, and hides the rule ids on a phone", () => {
+    const f = caseFacts();
+    const rules = [...RULE_WORDS.keys()];
+    const many = { ...f, skipped: [], needsPerson: [], merged: rules.map((rule, i) => merged(i, "01:00", rule)) };
+    const html = page(many);
+    expect(html).toContain('<li class="js more-line"><button type="button" id="rules-more">+6 more</button></li></ul>');
+    expect([...markup(html).matchAll(/class="rule" id="rule-\d+"/g)]).toHaveLength(12);
+    expect(html).toContain(".panel .rules{display:flex;flex-flow:row wrap;");
+    expect(html).toContain("[data-js] #rules:not([data-all]) li:nth-child(n+7):not(.more-line),[data-all] .more-line{display:none}");
+    expect(html).toMatch(/@media\(max-width:800px\)\{[^@]*\.turn-bar,\.keys-line,\.rule-id\{display:none\}/);
+  });
+
+  it("puts time, id and PR on the first line of a merged row on a phone, and what changed under it", () => {
+    const html = page(caseFacts());
+    expect(html).toContain("#merged thead,#merged .c-rule{display:none}");
+    expect(html).toContain(".c-time{grid-area:1/1}.c-id{grid-area:1/2}.c-pr{grid-area:1/3}.c-text{grid-area:2/1/3/4}");
+    expect(html).toContain("#turn-title{white-space:nowrap}");
   });
 });
 
@@ -209,7 +273,7 @@ describe("the page as a whole", () => {
     expect(markup(html)).not.toMatch(/id="case-body-\d"[^>]* hidden/);
     expect(html).toMatch(/<fieldset class="choices js">/);
     expect(html).toContain('<div class="tools js">');
-    expect(html).toContain('<p class="js"><button type="button" id="keys">');
+    expect(html).toContain('<p class="js keys-line"><button type="button" id="keys">');
     expect(html).toContain('<details id="merged-all"><summary class="nojs">All 12 merged fixes</summary>');
     expect(html).toContain("[data-js] .nojs{display:none}");
     expect([...markup(html).matchAll(/<tr id="m-\d+"/g)]).toHaveLength(12);
